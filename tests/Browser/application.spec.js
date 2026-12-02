@@ -465,7 +465,11 @@ test('budget simulation compares signed IDR amounts without creating or changing
     const opId = await op.getAttribute('value');
     const allowanceId = await allowance.getAttribute('value');
     await first.selectOption(opId);
-    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(`#${allowanceId}`);
+    const search = panel.getByLabel('Cari baris disetujui', { exact: true });
+    await search.fill('#99999999');
+    await expect(first.locator('option')).toHaveCount(2);
+    await expect(first).toHaveValue(opId);
+    await search.fill(`#${allowanceId}`);
     await expect(first.locator('option')).toHaveCount(3);
     await expect(first).toHaveValue(opId);
     await second.selectOption(allowanceId);

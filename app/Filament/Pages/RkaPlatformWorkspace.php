@@ -698,6 +698,7 @@ class RkaPlatformWorkspace extends Page
         $this->budgetSimulationResult = app(\App\Services\RkaPlatform\BudgetChangePreview::class)->preview(
             $this->cycle(), (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationLines,
         );
+        $this->dispatch('rka-budget-simulated');
     }
 
     public function approveBudget(int $id): void
