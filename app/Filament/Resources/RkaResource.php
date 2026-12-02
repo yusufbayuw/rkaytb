@@ -148,7 +148,7 @@ class RkaResource extends Resource
                 SelectFilter::make('unit_nama')->label('Unit')->options($units)->visible(fn () => RkaEntryAccess::superadmin()),
             ])->recordActions([
                 Actions\Action::make('duplikat')->label('Duplikat')->icon('heroicon-o-document-duplicate')
-                    ->visible(fn (RkaEntry $record) => static::canEdit($record))
+                    ->authorize(fn (RkaEntry $record): bool => static::canEdit($record))
                     ->action(function (RkaEntry $record): void {
                         abort_unless(static::canEdit($record), 403);
                         $copy = $record->replicate(['depth', 'path', 'document_number', 'origin_source', 'origin_id', 'origin_snapshot', 'migration_hash', 'migration_issues']);
@@ -156,9 +156,16 @@ class RkaResource extends Resource
                         $copy->uraian .= ' COPY';
                         $copy->save();
                     }),
-                Actions\ViewAction::make(), Actions\EditAction::make(), Actions\DeleteAction::make(),
+                Actions\ViewAction::make()->authorize(fn (RkaEntry $record): bool => static::canView($record)),
+                Actions\EditAction::make()->authorize(fn (RkaEntry $record): bool => static::canEdit($record)),
+                Actions\DeleteAction::make()->authorize(fn (RkaEntry $record): bool => static::canDelete($record)),
             ])->headerActions([LegacyExportAction::make('export')])
-            ->toolbarActions([Actions\DeleteBulkAction::make()->authorizeIndividualRecords()->databaseTransaction()]);
+            ->toolbarActions([
+                Actions\DeleteBulkAction::make()
+                    ->authorize(fn (): bool => static::canDeleteAny())
+                    ->authorizeIndividualRecords(fn (RkaEntry $record): bool => static::canDelete($record))
+                    ->databaseTransaction(),
+            ]);
     }
 
     public static function getPages(): array { return ['index' => RkaResource\Pages\ManageRkas::route('/')]; }
