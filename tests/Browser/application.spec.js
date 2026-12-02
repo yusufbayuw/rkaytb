@@ -4,14 +4,18 @@ import fs from 'node:fs';
 const password = 'Browser-test-password-2026!';
 const routes = () => JSON.parse(fs.readFileSync('.tools/browser-fixtures.json', 'utf8')).resources;
 
-async function login(page, email = 'admin@example.test') {
+async function submitLogin(page, email, secret) {
     await page.goto('/admin/login');
     await expect(page.locator('input[type=email]')).toBeVisible();
     // A rendered form can precede Livewire's input listeners.
     await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
     await page.locator('input[type=email]').fill(email);
-    await page.locator('input[type=password]').fill(password);
-    await page.locator('button[type=submit]').click();
+    await page.locator('input[type=password]').fill(secret);
+    await page.getByRole('button', { name: 'Masuk', exact: true }).click();
+}
+
+async function login(page, email = 'admin@example.test') {
+    await submitLogin(page, email, password);
     await expect(page).toHaveURL(/\/admin$/, { timeout: 45000 });
     await expect(page.locator('h1').first()).toBeVisible();
 }
@@ -31,7 +35,13 @@ async function categoryFilter(page, name) {
     }
 }
 
-test.beforeEach(async ({ page }) => {
+let browserClientOrdinal = 0;
+test.beforeEach(async ({ page }, info) => {
+    // Each independent browser fixture gets its own test-router loopback identity.
+    // Multiple logins inside one scenario still share its real limiter bucket.
+    const ordinal = ++browserClientOrdinal;
+    if (info.workerIndex > 255 || ordinal > 255) throw new Error('Browser fixture address space exhausted.');
+    await page.context().setExtraHTTPHeaders({ 'X-RKA-Browser-Client': `127.42.${info.workerIndex}.${ordinal}` });
     page._applicationErrors = [];
     page.on('pageerror', error => page._applicationErrors.push(error.message));
     page.on('response', response => {
@@ -148,6 +158,16 @@ test('logout invalidates the browser session', async ({ page }) => {
     await page.locator('.fi-account-widget-logout-form button[type=submit]:visible').click();
     await expect(page).toHaveURL(/\/admin\/login$/);
     await page.goto('/admin/profile');
+    await expect(page).toHaveURL(/\/admin\/login$/);
+});
+
+test('Filament limits repeated sign-in attempts from the same synthetic browser', async ({ page }) => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+        await submitLogin(page, 'admin@example.test', 'invalid-synthetic-browser-password');
+        await expect(page.getByText('Kredensial yang diberikan tidak dapat ditemukan.', { exact: true })).toBeVisible();
+    }
+    await submitLogin(page, 'admin@example.test', password);
+    await expect(page.getByText('Terlalu banyak permintaan', { exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/admin\/login$/);
 });
 
