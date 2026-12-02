@@ -39,6 +39,14 @@ class RkaPlatformWorkspace extends Page
     public ?int $sectionId = null;
     #[Locked]
     public ?int $reviewBudgetId = null;
+    public string $budgetSimulationUnit = '';
+    public string $budgetSimulationSearch = '';
+    public array $budgetSimulationLines = [
+        ['id' => '', 'amount' => ''],
+        ['id' => '', 'amount' => ''],
+    ];
+    #[Locked]
+    public array $budgetSimulationResult = [];
 
     public string $orgName = '';
     public string $orgBrand = '';
@@ -664,6 +672,34 @@ class RkaPlatformWorkspace extends Page
         $this->dispatch('rka-budget-review-focused', id: $this->reviewBudgetId);
     }
 
+    public function updatedBudgetSimulationUnit(): void
+    {
+        $this->reset('budgetSimulationLines', 'budgetSimulationSearch', 'budgetSimulationResult');
+        $this->resetValidation(['budgetSimulation', 'budgetSimulationUnit', 'budgetSimulationLines.*']);
+    }
+
+    public function updatedBudgetSimulationLines(): void
+    {
+        $this->reset('budgetSimulationResult');
+        $this->resetValidation(['budgetSimulation', 'budgetSimulationLines.*']);
+    }
+
+    public function simulateBudgetChanges(): void
+    {
+        $this->reset('budgetSimulationResult');
+        $this->validate([
+            'budgetSimulationUnit' => 'required|integer|min:1',
+            'budgetSimulationLines' => 'required|array|max:2',
+            'budgetSimulationLines.*' => 'required|array:id,amount',
+            'budgetSimulationLines.*.id' => 'nullable|string|max:18',
+            'budgetSimulationLines.*.amount' => 'nullable|string|max:32',
+        ]);
+
+        $this->budgetSimulationResult = app(\App\Services\RkaPlatform\BudgetChangePreview::class)->preview(
+            $this->cycle(), (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationLines,
+        );
+    }
+
     public function approveBudget(int $id): void
     {
         $line = BudgetLine::query()->where('organization_id', $this->orgId())
@@ -1064,7 +1100,7 @@ class RkaPlatformWorkspace extends Page
             'units' => collect(), 'users' => collect(), 'cycles' => collect(), 'questions' => collect(),
             'instances' => collect(), 'invitations' => collect(), 'answers' => collect(), 'syntheses' => collect(),
             'books' => collect(), 'bookSections' => collect(), 'templates' => collect(),
-            'budgets' => collect(), 'pools' => collect(), 'batches' => collect(), 'conflicts' => collect(),
+            'budgets' => collect(), 'budgetSimulationChoices' => collect(), 'pools' => collect(), 'batches' => collect(), 'conflicts' => collect(),
             'myTasks' => [],
         ];
         if (!$this->organizationId) return $data;
@@ -1202,6 +1238,16 @@ class RkaPlatformWorkspace extends Page
                 ? Book::where('organization_id', $orgId)->where('cycle_id', $cycle->id)->latest()->get()
                 : collect();
             if ($data['isFinance']) {
+                if ($data['org']->currency === 'IDR' &&
+                    preg_match('/^[1-9][0-9]{0,17}$/D', $this->budgetSimulationUnit) &&
+                    $data['units']->contains('id', (int) $this->budgetSimulationUnit)) {
+                    $selected = collect($this->budgetSimulationLines)->pluck('id')->filter(
+                        fn ($id) => is_string($id) && preg_match('/^[1-9][0-9]{0,17}$/D', $id)
+                    )->take(2)->map(fn ($id) => (int) $id)->all();
+                    $data['budgetSimulationChoices'] = app(\App\Services\RkaPlatform\BudgetChangePreview::class)->choices(
+                        $cycle, (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationSearch, $selected,
+                    );
+                }
                 $scope = BudgetLine::where('organization_id', $orgId)->where('cycle_id', $cycle->id);
                 $data['budgets'] = (clone $scope)->orderByDesc('id')->limit(30)->get();
                 $focusedBudget = $this->reviewBudgetId ? $scope->find($this->reviewBudgetId) : null;

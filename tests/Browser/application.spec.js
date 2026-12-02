@@ -440,6 +440,82 @@ test('budget inbox opens the exact older draft and does not approve the near dup
     await expect(matching).toHaveCount(0);
 });
 
+test('budget simulation compares signed IDR amounts without creating or changing a budget', async ({ page }, info) => {
+    await login(page, 'inbox-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const budget = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    const opener = page.locator('summary').filter({ hasText: /^Simulasi perubahan anggaran$/ });
+    const open = async (element) => {
+        if (info.project.name === 'mobile') await element.tap();
+        else { await element.focus(); await element.press('Enter'); }
+    };
+    await open(budget);
+    const panel = opener.locator('..');
+    await expect(panel.getByText('Simulasi saja.', { exact: false })).toBeHidden();
+    await open(opener);
+    const unit = panel.getByLabel('Unit simulasi', { exact: true });
+    await unit.selectOption({ label: 'Unit Inbox A' });
+    const first = panel.getByLabel('Anggaran disetujui 1', { exact: true });
+    const second = panel.getByLabel('Anggaran disetujui 2', { exact: true });
+    const options = first.locator('option');
+    const op = options.filter({ hasText: /^Pagu simulasi fiktif · operasional · #/ });
+    const allowance = options.filter({ hasText: /^Pagu simulasi fiktif · tunjangan · #/ });
+    await expect(op).toHaveCount(1);
+    await expect(allowance).toHaveCount(1);
+    const opId = await op.getAttribute('value');
+    const allowanceId = await allowance.getAttribute('value');
+    await first.selectOption(opId);
+    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(`#${allowanceId}`);
+    await expect(first.locator('option')).toHaveCount(3);
+    await expect(first).toHaveValue(opId);
+    await second.selectOption(allowanceId);
+    const amount1 = panel.getByLabel('Nominal usulan 1 (IDR)', { exact: true });
+    const amount2 = panel.getByLabel('Nominal usulan 2 (IDR)', { exact: true });
+    await amount1.fill('10000000.00');
+    await amount2.fill('2000000.00');
+    const simulate = panel.getByRole('button', { name: 'Lihat simulasi', exact: true });
+    await expect(panel.locator('button:visible')).toHaveCount(1);
+    await simulate.click();
+    const result = panel.getByRole('status', { name: 'Hasil simulasi anggaran' });
+    await expect(result).toContainText('Rp 12.000.000,00');
+    await expect(result).toContainText('Rp 10.000.000,00');
+    await expect(result).toContainText('−Rp 2.000.000,00');
+    await expect(result).toContainText('+Rp 2.000.000,00');
+    await expect(result).toContainText(/Rp 12\.000\.000,00\s*→\s*Rp 12\.000\.000,00 · Selisih Rp 0,00/);
+    await panel.screenshot({ path: info.outputPath('budget-preview.png') });
+
+    await second.selectOption(opId);
+    await simulate.click();
+    await expect(panel.getByRole('alert')).toContainText('Pilih baris anggaran yang berbeda');
+    await expect(result).toHaveCount(0);
+    await second.selectOption(allowanceId);
+    await amount1.fill('10000000.001');
+    await simulate.click();
+    await expect(panel.getByRole('alert')).toContainText('maksimal 2 angka desimal');
+    await expect(result).toHaveCount(0);
+
+    await unit.selectOption({ label: 'Unit Inbox B' });
+    await expect(result).toHaveCount(0);
+    await expect(options.filter({ hasText: /^Pagu simulasi fiktif · tunjangan · #/ })).toHaveCount(0);
+    const otherOp = options.filter({ hasText: /^Pagu simulasi fiktif · operasional · #/ });
+    await expect(otherOp).toHaveCount(1);
+    const otherId = await otherOp.getAttribute('value');
+    expect(otherId).not.toBe(opId);
+    await first.selectOption(otherId);
+    await amount1.fill('5000000.00');
+    await simulate.click();
+    await expect(result).toContainText(/Rp 5\.000\.000,00\s*→\s*Rp 5\.000\.000,00 · Selisih Rp 0,00/);
+    await page.reload();
+    await expect(result).toHaveCount(0);
+    await open(budget);
+    await open(opener);
+    await unit.selectOption({ label: 'Unit Inbox A' });
+    await first.selectOption(opId);
+    await amount1.fill('12000000.00');
+    await simulate.click();
+    await expect(result).toContainText(/Rp 12\.000\.000,00\s*→\s*Rp 12\.000\.000,00 · Selisih Rp 0,00/);
+});
+
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {
     await login(page, 'finance@example.test');
     await rkaCategory(page, 'Gaji');
