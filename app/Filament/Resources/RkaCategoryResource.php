@@ -52,7 +52,8 @@ class RkaCategoryResource extends Resource
             TextColumn::make('direction')->label('Jenis')->formatStateUsing(fn ($state) => $state === 'income' ? 'Pendapatan' : 'Belanja'),
             TextColumn::make('calculation_mode')->label('Perhitungan')->formatStateUsing(fn ($state) => $state === 'manual' ? 'Total manual' : 'Volume × harga satuan'),
             IconColumn::make('is_active')->label('Aktif')->boolean(),
-        ])->recordActions([Actions\EditAction::make(), Actions\DeleteAction::make()]);
+        ])->recordActions([Actions\EditAction::make()->authorize(fn (RkaCategory $record): bool => static::canEdit($record)),
+            Actions\DeleteAction::make()->authorize(fn (RkaCategory $record): bool => static::canDelete($record))]);
     }
 
     public static function getPages(): array { return ['index' => RkaCategoryResource\Pages\ManageRkaCategories::route('/')]; }

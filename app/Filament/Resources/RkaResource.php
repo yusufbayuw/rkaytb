@@ -148,6 +148,7 @@ class RkaResource extends Resource
                 SelectFilter::make('unit_nama')->label('Unit')->options($units)->visible(fn () => RkaEntryAccess::superadmin()),
             ])->recordActions([
                 Actions\Action::make('duplikat')->label('Duplikat')->icon('heroicon-o-document-duplicate')
+                    ->authorize(fn (RkaEntry $record): bool => static::canEdit($record))
                     ->visible(fn (RkaEntry $record) => static::canEdit($record))
                     ->action(function (RkaEntry $record): void {
                         abort_unless(static::canEdit($record), 403);
@@ -156,9 +157,14 @@ class RkaResource extends Resource
                         $copy->uraian .= ' COPY';
                         $copy->save();
                     }),
-                Actions\ViewAction::make(), Actions\EditAction::make(), Actions\DeleteAction::make(),
+                Actions\ViewAction::make()->authorize(fn (RkaEntry $record): bool => static::canView($record)),
+                Actions\EditAction::make()->authorize(fn (RkaEntry $record): bool => static::canEdit($record))
+                    ->visible(fn (RkaEntry $record): bool => static::canEdit($record)),
+                Actions\DeleteAction::make()->authorize(fn (RkaEntry $record): bool => static::canDelete($record))
+                    ->visible(fn (RkaEntry $record): bool => static::canDelete($record)),
             ])->headerActions([LegacyExportAction::make('export')])
-            ->toolbarActions([Actions\DeleteBulkAction::make()->authorizeIndividualRecords()->databaseTransaction()]);
+            ->toolbarActions([Actions\DeleteBulkAction::make()->authorize(fn (): bool => RkaEntryAccess::canWrite())
+                ->visible(fn (): bool => RkaEntryAccess::canWrite())->authorizeIndividualRecords()->databaseTransaction()]);
     }
 
     public static function getPages(): array { return ['index' => RkaResource\Pages\ManageRkas::route('/')]; }

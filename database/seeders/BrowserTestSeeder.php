@@ -21,7 +21,7 @@ class BrowserTestSeeder extends Seeder
         Setting::initializeDefaults();
         \App\Support\StandardPermissions::sync();
         \Spatie\Permission\Models\Permission::findOrCreate('Keep:Browser', 'web');
-        file_put_contents(storage_path('logs/browser-plugin-fixture.log'), '[2026-11-12 10:00:00] browser-testing.ERROR: Browser plugin log'.PHP_EOL);
+        file_put_contents(storage_path('logs/browser-plugin-fixture.log'), '['.now()->format('Y-m-d H:i:s').'] browser-testing.ERROR: Browser plugin log'.PHP_EOL);
         $password = Hash::make('Browser-test-password-2026!');
         $a = Unit::create(['nama' => 'Unit Uji A']);
         $b = Unit::create(['nama' => 'Unit Uji B']);

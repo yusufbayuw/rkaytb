@@ -195,6 +195,29 @@ class UnifiedRkaTest extends TestCase
         }
     }
 
+    public function test_finance_has_no_mutation_actions_even_on_visible_salary_records(): void
+    {
+        $a = Unit::create(['nama' => 'Finance action scope']);
+        $b = Unit::create(['nama' => 'Other salary unit']);
+        $entry = $this->entry($this->category('salary'), $b);
+        $finance = User::factory()->create(['unit_id' => $a->id]);
+        $finance->assignRole(Role::findOrCreate('admin-keuangan', 'web'));
+        $this->actingAs($finance);
+        $page = Livewire::test(RkaResource::getPages()['index']->getPage());
+        $page->assertCanSeeTableRecords([$entry])
+            ->assertTableActionHidden('edit', $entry)
+            ->assertTableActionHidden('delete', $entry)
+            ->assertTableActionHidden('duplikat', $entry)
+            ->assertTableBulkActionHidden('delete');
+        $before = $entry->fresh()->getAttributes();
+        $page->callTableAction('edit', $entry, data: ['uraian' => 'Unauthorized edit']);
+        $page->callTableAction('delete', $entry);
+        $page->callTableAction('duplikat', $entry);
+        $page->callTableBulkAction('delete', [$entry->id]);
+        $this->assertSame($before, $entry->fresh()->getAttributes());
+        $this->assertSame(1, RkaEntry::where('category_id', $entry->category_id)->count());
+    }
+
     public function test_parent_category_unit_cycles_and_source_identity_cannot_be_forged(): void
     {
         $a = Unit::create(['nama' => 'Ancestry A']); $b = Unit::create(['nama' => 'Ancestry B']);
