@@ -55,6 +55,9 @@
                             <div class="min-w-0 flex-1">
                                 <div class="font-medium">{{ $task['title'] }}</div>
                                 <p class="text-xs text-gray-500 mt-1">{{ \Illuminate\Support\Str::limit($task['detail'], 160) }}</p>
+                                @if($task['action'] === 'review_budget')
+                                    <p class="text-xs text-gray-700 dark:text-gray-200 mt-1">Unit: {{ $task['unit'] }} · Kategori: {{ $task['category'] }}</p>
+                                @endif
                                 @if($task['due'])
                                     @php $overdue = \Illuminate\Support\Carbon::parse($task['due'])->isPast(); @endphp
                                     <p class="text-xs {{ $overdue ? 'text-red-700 font-semibold' : 'text-amber-700' }} mt-1">
@@ -64,6 +67,8 @@
                             </div>
                             @if($task['action'] === 'open_question')
                                 <button type="button" wire:click="selectInstance({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Buka tugas</button>
+                            @elseif($task['action'] === 'review_budget')
+                                <button type="button" wire:click="focusBudgetReview({{ $task['id'] }})" class="min-h-11 rounded-lg border px-3 py-2 font-medium">Tinjau anggaran</button>
                             @elseif($task['action'] === 'accept_invite')
                                 <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
                             @else
@@ -414,7 +419,15 @@
                             </div>
                         @endif
                     </details>
-                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self x-data
+                        x-on:rka-budget-review-focused.window="
+                            const id = $event.detail.id;
+                            $el.open = true;
+                            $nextTick(() => {
+                                const row = document.getElementById('rka-budget-review-' + id);
+                                if (row) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'center' }); }
+                            });
+                        " class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Anggaran dan Sharing Budget</summary>
                         <div class="mt-4 space-y-3" aria-label="Baris anggaran terakhir">
                             <h4 class="font-medium text-sm">Baris Anggaran Terakhir</h4>
@@ -424,9 +437,13 @@
                                     $isOwnDraft = $budget->created_by !== null && (int) $budget->created_by === (int) auth()->id();
                                     $canApproveLine = $isFinance && $cycleAcceptsApproval && $budget->status === 'draft' && !$isOwnDraft;
                                 @endphp
-                                <article class="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm dark:border-gray-600" wire:key="budget-review-{{ $budget->id }}">
+                                <article id="rka-budget-review-{{ $budget->id }}" tabindex="-1"
+                                    aria-labelledby="rka-budget-title-{{ $budget->id }}"
+                                    class="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm dark:border-gray-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+                                    wire:key="budget-review-{{ $budget->id }}">
                                     <div class="min-w-0 space-y-1">
-                                        <h5 class="font-medium break-words">{{ $budget->name }}</h5>
+                                        <h5 id="rka-budget-title-{{ $budget->id }}" class="font-medium break-words">{{ $budget->name }}</h5>
+                                        <p class="text-xs text-gray-700 dark:text-gray-200">Unit: {{ $budget->unit_id ? ($units->firstWhere('id', $budget->unit_id)?->name ?? 'Tidak tercatat') : 'Tanpa unit' }} · Kategori: {{ $budget->category }}</p>
                                         <p>{{ $budget->amount }} ·
                                             @switch($budget->status)
                                                 @case('draft') Draf, belum disetujui @break

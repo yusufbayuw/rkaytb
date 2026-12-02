@@ -2,7 +2,7 @@
 
 namespace App\Services\RkaPlatform;
 
-use App\Models\RkaPlatform\{Answer, ApprovalRequest, BookSection, BudgetLine, Cycle, EvidenceRecord, Invitation, Membership, QuestionInstance, SharedPool, Synthesis};
+use App\Models\RkaPlatform\{Answer, ApprovalRequest, BookSection, BudgetLine, Cycle, EvidenceRecord, Invitation, Membership, QuestionInstance, SharedPool, Synthesis, Unit};
 use Illuminate\Support\Facades\DB;
 
 /** Read-only, tenant-scoped tasks. A task never grants a permission or an approval. */
@@ -12,14 +12,16 @@ class TaskInboxService
     {
         $member = Membership::where('organization_id', $org)->where('user_id', $user)
             ->where('active', true)->first();
-        if (!$member || !Cycle::where('organization_id', $org)->whereKey($cycle)->exists()) return [];
+        if (!$member) return [];
+        $currentCycle = Cycle::where('organization_id', $org)->find($cycle);
+        if (!$currentCycle) return [];
         $roles = $member->roles ?? [];
         $manager = (bool)array_intersect($roles, ['owner', 'admin']);
         $finance = (bool)array_intersect($roles, ['owner', 'admin', 'finance']);
         $reviewer = (bool)array_intersect($roles, ['owner', 'admin', 'reviewer']);
         $tasks = [];
-        $add = static function (string $key, string $title, string $detail, string $action, int $id, ?string $due = null) use (&$tasks) {
-            $tasks[] = compact('key','title','detail','action','id','due');
+        $add = static function (string $key, string $title, string $detail, string $action, int $id, ?string $due = null, array $context = []) use (&$tasks) {
+            $tasks[] = compact('key','title','detail','action','id','due') + $context;
         };
 
         $invites = Invitation::where('organization_id', $org)->where('invited_user_id', $user)
@@ -72,9 +74,17 @@ class TaskInboxService
         }
 
         if ($finance) {
-            foreach (BudgetLine::where('organization_id', $org)->where('cycle_id', $cycle)
-                ->where('status','draft')->where('created_by','!=',$user)->limit(25)->get() as $line) {
-                $add('budget:'.$line->id, 'Periksa anggaran', $line->name, 'finance', $line->id);
+            $budgets = $currentCycle->status === 'draft'
+                ? BudgetLine::where('organization_id', $org)->where('cycle_id', $cycle)
+                    ->where('status','draft')->where('created_by','!=',$user)->limit(25)->get()
+                : collect();
+            $unitNames = $budgets->isEmpty() ? collect() : Unit::where('organization_id', $org)
+                ->whereIn('id', $budgets->pluck('unit_id')->filter()->unique())->pluck('name', 'id');
+            foreach ($budgets as $line) {
+                $add('budget:'.$line->id, 'Periksa anggaran', $line->name, 'review_budget', $line->id, null, [
+                    'unit' => $line->unit_id ? ($unitNames[$line->unit_id] ?? 'Tidak tercatat') : 'Tanpa unit',
+                    'category' => $line->category,
+                ]);
             }
             foreach (SharedPool::where('organization_id', $org)->where('cycle_id', $cycle)
                 ->where('status','draft')->where('created_by','!=',$user)->limit(25)->get() as $pool) {

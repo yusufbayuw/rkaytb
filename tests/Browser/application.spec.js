@@ -406,6 +406,40 @@ test('budget review gives one primary action without hiding available setup', as
     await expect(row.getByRole('button')).toHaveCount(0);
 });
 
+test('budget inbox opens the exact older draft and does not approve the near duplicate', async ({ page }, info) => {
+    await login(page, 'inbox-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const name = `Uji anggaran sama ${info.project.name}`;
+    const task = page.locator('#rka-my-tasks > div').filter({ has: page.getByText(name, { exact: true }) });
+    await expect(task).toContainText('Unit: Unit Inbox A · Kategori: fixture-expense');
+    const summary = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    const section = summary.locator('..');
+    const matching = section.getByRole('article', { name, exact: true });
+    await summary.click();
+    await expect(matching).toHaveCount(1);
+    await expect(matching).toContainText('Unit: Unit Inbox B');
+    await summary.click();
+    const open = task.getByRole('button', { name: 'Tinjau anggaran', exact: true });
+    if (info.project.name === 'mobile') await open.tap();
+    else { await open.focus(); await open.press('Enter'); }
+    const selected = matching.filter({ hasText: 'Unit: Unit Inbox A' });
+    const nearby = matching.filter({ hasText: 'Unit: Unit Inbox B' });
+    await expect(selected).toBeFocused();
+    await expect(selected).toBeInViewport();
+    await expect(selected).toContainText('Draf, belum disetujui');
+    await expect(nearby).toContainText('Disetujui');
+    await expect(nearby.getByRole('button')).toHaveCount(0);
+    await selected.getByRole('button', { name: 'Setujui anggaran', exact: true }).click();
+    await expect(selected).toContainText('Disetujui');
+    await expect(selected).toContainText('1234.56');
+    await expect(nearby).toContainText('Disetujui');
+    await expect(nearby).toContainText('1234.56');
+    await expect(task).toHaveCount(0);
+    await page.getByRole('combobox', { name: 'Siklus RKA' }).selectOption({ label: 'Siklus Inbox Lama — 2025' });
+    await expect(section.getByText('Belum ada baris anggaran untuk siklus ini.', { exact: true })).toBeVisible();
+    await expect(matching).toHaveCount(0);
+});
+
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {
     await login(page, 'finance@example.test');
     await rkaCategory(page, 'Gaji');
