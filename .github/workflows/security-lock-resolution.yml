@@ -1,57 +1,28 @@
-name: Resolve RKA security lockfiles (temporary)
-
+name: Inspect baseline browser failure contexts (temporary)
 on:
   push:
     branches: [chore/rka-security-lock-resolution]
-
 permissions:
   contents: read
-
+  actions: read
 jobs:
-  resolve:
+  inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          persist-credentials: false
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: mbstring, dom, fileinfo, pdo_sqlite, sqlite3, zip, gd, intl, bcmath
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Resolve affected PHP packages without major upgrades or script execution
+          name: browser-results
+          run-id: 43389519908
+          github-token: ${{ github.token }}
+          path: baseline-browser-results
+      - name: Inspect synthetic failure snapshots
         run: |
-          composer update 'filament/*' league/csv symfony/html-sanitizer symfony/http-kernel symfony/mailer symfony/routing --with-all-dependencies --minimal-changes --no-install --no-scripts --no-interaction --no-progress
-          composer validate --strict --no-check-publish
-          composer audit --locked
-      - name: Resolve npm advisories without forcing breaking upgrades
-        run: |
-          if ! npm audit --package-lock-only --audit-level=moderate; then
-            npm audit fix --package-lock-only --ignore-scripts --audit-level=moderate
-            npm audit --package-lock-only --audit-level=moderate
-          fi
-      - name: Emit verified lockfile changes for review
-        run: |
-          git diff --stat -- composer.lock package-lock.json
           python3 - <<'PY'
-          import json, pathlib, subprocess
-          for path in ('composer.lock', 'package-lock.json'):
-              if subprocess.run(['git', 'diff', '--quiet', '--', path]).returncode == 0:
-                  print('RKA_LOCK_UNCHANGED ' + path)
-                  continue
-              data = pathlib.Path(path).read_text(encoding='utf-8')
-              print('RKA_LOCK_BEGIN ' + path + ' ' + subprocess.check_output(['git', 'hash-object', path], text=True).strip())
-              for i in range(0, len(data), 2048):
-                  print('RKA_LOCK_CHUNK ' + json.dumps(data[i:i+2048], ensure_ascii=True))
-              print('RKA_LOCK_END ' + path)
+          from pathlib import Path
+          for p in sorted(Path('baseline-browser-results').rglob('error-context.md')):
+              if 'retry' in str(p) or 'desktop' in str(p):
+                  print('RKA_FAILURE_CONTEXT_BEGIN', str(p))
+                  print(p.read_text(encoding='utf-8', errors='replace')[:24000])
+                  print('RKA_FAILURE_CONTEXT_END')
           PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: resolved-lockfiles
-          path: |
-            composer.lock
-            package-lock.json
