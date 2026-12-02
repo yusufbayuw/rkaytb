@@ -501,6 +501,7 @@ test('budget simulation compares signed IDR amounts without creating or changing
     await unit.selectOption({ label: 'Unit Inbox B' });
     await expect(result).toHaveCount(0);
     await expect(options.filter({ hasText: /^Pagu simulasi fiktif · tunjangan · #/ })).toHaveCount(0);
+    await search.fill('Pagu simulasi fiktif');
     const otherOp = options.filter({ hasText: /^Pagu simulasi fiktif · operasional · #/ });
     await expect(otherOp).toHaveCount(1);
     const otherId = await otherOp.getAttribute('value');
