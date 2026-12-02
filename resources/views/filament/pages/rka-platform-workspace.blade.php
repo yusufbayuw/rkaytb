@@ -608,8 +608,10 @@
                                 <div class="border dark:border-gray-700 rounded-lg p-4">
                                     <div class="flex gap-2 flex-wrap justify-between items-center">
                                         <strong>Versi {{ $run->version }} · {{ $run->status }} · #{{ $run->id }}</strong>
-                                        @if($run->status === 'draft' && $run->prepared_by !== auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
-                                            <button type="button" wire:click="verifyReconciliation({{ $run->id }})" class="border rounded px-3 py-1">Sahkan Rekonsiliasi</button>
+                                        @if($loop->first && $cycleCurrent?->status === 'draft' && $run->status === 'draft' && $run->prepared_by !== auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
+                                            <button type="button" wire:click="verifyReconciliation({{ $run->id }})" class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Sahkan Rekonsiliasi</button>
+                                        @elseif(!$loop->first)
+                                            <span class="text-xs text-gray-600 dark:text-gray-300">Riwayat rekonsiliasi</span>
                                         @endif
                                     </div>
                                     <p class="text-sm mt-2">Jurnal posted: {{ $run->report_data['posted_line_count'] ?? 0 }} · Blocker: <strong>{{ $run->report_data['blocker_count'] ?? '-' }}</strong></p>
