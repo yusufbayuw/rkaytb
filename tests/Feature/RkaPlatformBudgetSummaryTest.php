@@ -3,16 +3,16 @@
 namespace Tests\Feature;
 
 use App\Models\RkaPlatform\{Organization, Unit, Cycle, BudgetLine, SharedPool};
-use App\Services\RkaPlatform\KpiBudgetPreviewService;
+use App\Services\RkaPlatform\BudgetSummaryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
-class RkaPlatformKpiPreviewTest extends TestCase
+class RkaPlatformBudgetSummaryTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_white_label_kpi_is_preview_only_and_does_not_double_count_shared_cost(): void
+    public function test_white_label_budget_summary_is_preview_only_and_does_not_double_count_shared_cost(): void
     {
         $org = Organization::create(['name' => 'Generic Company', 'slug' => 'generic-company']);
         $unit = Unit::create(['organization_id' => $org->id, 'code' => 'U-1', 'name' => 'Department One']);
@@ -41,7 +41,7 @@ class RkaPlatformKpiPreviewTest extends TestCase
             'amount' => '500.00', 'method' => 'equal',
         ]);
 
-        $result = app(KpiBudgetPreviewService::class)->preview($cycle, [
+        $result = app(BudgetSummaryService::class)->preview($cycle, [
             'income_categories' => ['REV_CUSTOM'],
             'expense_categories' => ['COST_CUSTOM'],
         ]);
@@ -55,10 +55,25 @@ class RkaPlatformKpiPreviewTest extends TestCase
         $this->assertSame(1, $result['shared_pools']);
     }
 
+    public function test_profile_reads_legacy_settings_without_mutating_them_and_prefers_new_key(): void
+    {
+        $old = ['income_categories' => ['OLD_REV'], 'expense_categories' => ['OLD_COST']];
+        $new = ['income_categories' => ['NEW_REV'], 'expense_categories' => ['NEW_COST']];
+        $cycle = new Cycle(['settings' => ['kpi_profile' => $old]]);
+        $before = $cycle->settings;
+        $this->assertSame($old, BudgetSummaryService::profileFor($cycle));
+        $this->assertSame($before, $cycle->settings);
+        $cycle->settings = ['kpi_profile' => $old, 'budget_profile' => $new];
+        $this->assertSame($new, BudgetSummaryService::profileFor($cycle));
+        $this->assertNull(BudgetSummaryService::profileFor(null));
+        $cycle->settings = ['kpi_profile' => $old, 'budget_profile' => null];
+        $this->assertNull(BudgetSummaryService::profileFor($cycle));
+    }
+
     public function test_profile_disallows_overlapping_income_and_expense_categories(): void
     {
         $this->expectException(ValidationException::class);
-        app(KpiBudgetPreviewService::class)->validateProfile([
+        app(BudgetSummaryService::class)->validateProfile([
             'income_categories' => ['CATEGORY-A'],
             'expense_categories' => ['CATEGORY-A'],
         ]);

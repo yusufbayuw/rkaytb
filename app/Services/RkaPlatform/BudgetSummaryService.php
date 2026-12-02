@@ -5,40 +5,49 @@ namespace App\Services\RkaPlatform;
 use App\Models\RkaPlatform\{Cycle, BudgetLine, SharedPool, Unit};
 use Illuminate\Validation\ValidationException;
 
-class KpiBudgetPreviewService
+class BudgetSummaryService
 {
+    // Read-only compatibility: never rewrite historical cycle settings (part of closing source hashes).
+    public static function profileFor(?Cycle $cycle): mixed
+    {
+        $settings = $cycle?->settings ?? [];
+        return array_key_exists('budget_profile', $settings)
+            ? $settings['budget_profile']
+            : ($settings['kpi_profile'] ?? null);
+    }
+
     public function validateProfile(array $profile): void
     {
         if (array_diff(array_keys($profile), ['income_categories','expense_categories','sharing_already_in_expense','excluded_income_categories'])) {
-            throw ValidationException::withMessages(['kpiProfileJson' => 'Profil KPI memiliki field yang tidak dikenal.']);
+            throw ValidationException::withMessages(['budgetProfileJson' => 'Profil anggaran memiliki field yang tidak dikenal.']);
         }
         foreach (['income_categories','expense_categories'] as $key) {
             $values = $profile[$key] ?? null;
             if (!is_array($values) || !array_is_list($values) || count($values) < 1 || count($values) > 100) {
-                throw ValidationException::withMessages(['kpiProfileJson' => 'Kategori pendapatan dan biaya masing-masing harus diisi.']);
+                throw ValidationException::withMessages(['budgetProfileJson' => 'Kategori pendapatan dan biaya masing-masing harus diisi.']);
             }
             if (count(array_unique($values)) !== count($values)) {
-                throw ValidationException::withMessages(['kpiProfileJson' => 'Kategori tidak boleh duplikat.']);
+                throw ValidationException::withMessages(['budgetProfileJson' => 'Kategori tidak boleh duplikat.']);
             }
             foreach ($values as $value) {
                 if (!is_string($value) || trim($value) === '' || mb_strlen($value) > 80) {
-                    throw ValidationException::withMessages(['kpiProfileJson' => 'Kategori tidak valid.']);
+                    throw ValidationException::withMessages(['budgetProfileJson' => 'Kategori tidak valid.']);
                 }
             }
         }
         if (array_key_exists('sharing_already_in_expense', $profile) &&
             !is_bool($profile['sharing_already_in_expense'])) {
-            throw ValidationException::withMessages(['kpiProfileJson' => 'Kebijakan biaya sharing harus boolean.']);
+            throw ValidationException::withMessages(['budgetProfileJson' => 'Kebijakan biaya sharing harus boolean.']);
         }
         if (array_key_exists('excluded_income_categories', $profile)) {
             $excluded = $profile['excluded_income_categories'];
             if (!is_array($excluded) || !array_is_list($excluded) ||
                 count(array_diff($excluded, $profile['income_categories'])) > 0) {
-                throw ValidationException::withMessages(['kpiProfileJson' => 'Kategori pengecualian harus bagian dari pendapatan.']);
+                throw ValidationException::withMessages(['budgetProfileJson' => 'Kategori pengecualian harus bagian dari pendapatan.']);
             }
         }
         if (array_intersect($profile['income_categories'], $profile['expense_categories'])) {
-            throw ValidationException::withMessages(['kpiProfileJson' => 'Kategori pendapatan dan biaya tidak boleh tumpang tindih.']);
+            throw ValidationException::withMessages(['budgetProfileJson' => 'Kategori pendapatan dan biaya tidak boleh tumpang tindih.']);
         }
     }
 
@@ -83,7 +92,7 @@ class KpiBudgetPreviewService
             'shared_pools' => SharedPool::where('organization_id', $cycle->organization_id)
                 ->where('cycle_id', $cycle->id)->count(),
             'status' => 'PREVIEW_ONLY',
-            'warning' => 'KPI dasar ini hanya menggunakan anggaran disetujui sebelum alokasi biaya bersama; tidak mencakup jurnal realisasi, eliminasi internal, atau data legacy.',
+            'warning' => 'Ringkasan anggaran ini hanya menggunakan anggaran disetujui sebelum alokasi biaya bersama; tidak mencakup jurnal realisasi, eliminasi internal, atau data legacy.',
         ];
     }
 

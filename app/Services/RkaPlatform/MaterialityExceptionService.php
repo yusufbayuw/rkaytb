@@ -70,11 +70,11 @@ class MaterialityExceptionService
         if (mb_strlen(trim($reason)) < 10) $this->fail('Alasan pengecualian minimal 10 karakter.');
         $budget = BudgetLine::where('organization_id',$cycle->organization_id)->where('cycle_id',$cycle->id)
             ->where('status','approved')->findOrFail($budgetId);
-        $profile = ($cycle->settings ?? [])['kpi_profile'] ?? null;
+        $profile = BudgetSummaryService::profileFor($cycle);
         if (!is_array($profile) ||
             in_array($budget->category, array_merge($profile['income_categories'] ?? [],
                 $profile['expense_categories'] ?? []),true)) {
-            $this->fail('Pengecualian hanya untuk kategori anggaran yang belum dipetakan ke KPI.');
+            $this->fail('Pengecualian hanya untuk kategori anggaran yang belum dipetakan ke klasifikasi anggaran.');
         }
         $amount = $this->money->toMinor((string)$budget->amount);
         if ($amount <= 0) $this->fail('Pengecualian hanya untuk nilai positif.');
@@ -113,7 +113,7 @@ class MaterialityExceptionService
             $budget = BudgetLine::where('organization_id',$cycle->organization_id)
                 ->where('cycle_id',$cycle->id)->where('status','approved')
                 ->findOrFail($exception->budget_line_id);
-            $profile = ($locked->settings ?? [])['kpi_profile'] ?? null;
+            $profile = BudgetSummaryService::profileFor($locked);
             if (!is_array($profile) || in_array($budget->category,
                 array_merge($profile['income_categories'] ?? [],$profile['expense_categories'] ?? []),true)) {
                 $this->fail('Kategori bukan lagi kategori yang dikecualikan.');
