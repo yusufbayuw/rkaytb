@@ -210,10 +210,17 @@ class UnifiedRkaTest extends TestCase
             ->assertTableActionHidden('duplikat', $entry)
             ->assertTableBulkActionHidden('delete');
         $before = $entry->fresh()->getAttributes();
-        $page->callTableAction('edit', $entry, data: ['uraian' => 'Unauthorized edit']);
-        $page->callTableAction('delete', $entry);
-        $page->callTableAction('duplikat', $entry);
-        $page->callTableBulkAction('delete', [$entry->id]);
+        // Invoke the actual Livewire endpoints, bypassing Filament's test helper
+        // which refuses to call a hidden action before sending the request.
+        foreach (['edit', 'delete', 'duplikat'] as $action) {
+            $page->call('mountAction', $action, [], ['table' => true, 'recordKey' => $entry->getKey()])
+                ->assertSet('mountedActions', [])
+                ->call('callMountedAction');
+        }
+        $page->selectTableRecords([$entry])
+            ->call('mountAction', 'delete', [], ['table' => true, 'bulk' => true])
+            ->assertSet('mountedActions', [])
+            ->call('callMountedAction');
         $this->assertSame($before, $entry->fresh()->getAttributes());
         $this->assertSame(1, RkaEntry::where('category_id', $entry->category_id)->count());
     }
