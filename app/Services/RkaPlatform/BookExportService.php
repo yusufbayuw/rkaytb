@@ -115,7 +115,7 @@ class BookExportService
             } else {
                 $table = $this->blocks()->table($type, $snapshot);
                 if ($table) $html .= $this->htmlTable($table);
-                if ($type === 'unit_kpi' && !$hasChart) {
+                if (in_array($type, ['unit_budget', 'unit_kpi'], true) && !$hasChart) {
                     $chart = $this->blocks()->chartPng($snapshot);
                     if ($chart) {
                         $html .= '<p><img class="chart" src="data:image/png;base64,'.base64_encode($chart).'" alt="Grafik perbandingan surplus" /></p>';
@@ -157,11 +157,14 @@ class BookExportService
             if ($financial) {
                 $con = $book->createSheet(); $con->setTitle('Konsolidasi');
                 $this->fill($con, $this->blocks()->table('consolidated', $snapshot), [1]);
-                $kpi = $book->createSheet(); $kpi->setTitle('KPI Budget');
-                $this->fill($kpi, $this->blocks()->table('unit_kpi', $snapshot), [1,2,3,4,5,6]);
+                $unitBudget = $book->createSheet();
+                // Keep the original worksheet name for frozen, pre-refactor publications.
+                $unitBudget->setTitle(($snapshot['reporting_schema_version'] ?? 1) >= 2
+                    ? 'Anggaran dan Realisasi' : 'KPI Budget');
+                $this->fill($unitBudget, $this->blocks()->table('unit_budget', $snapshot), [1,2,3,4,5,6]);
                 $recon = $book->createSheet(); $recon->setTitle('Rekonsiliasi');
                 $this->fill($recon, $this->blocks()->table('reconciliation', $snapshot), []);
-                $this->addKpiChart($kpi, count($financial['unit_managerial'] ?? []));
+                $this->addBudgetChart($unitBudget, count($financial['unit_managerial'] ?? []));
             }
             $narrative = $book->createSheet(); $narrative->setTitle('Narasi');
             $narrative->fromArray(['Bagian','Jenis','Isi'], null, 'A1');
@@ -207,26 +210,27 @@ class BookExportService
         $sheet->setAutoFilter('A1:'.\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($columns).max(2,count($table['rows']) + 1));
     }
 
-    private function addKpiChart(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, int $count): void
+    private function addBudgetChart(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, int $count): void
     {
         if ($count < 1 || !class_exists(Chart::class)) return;
         $end = $count + 1;
+        $sheetName = $sheet->getTitle();
         $labels = [
-            new DataSeriesValues(DataSeriesValues::DATASERIES_TYPE_STRING, "'KPI Budget'!\$E\$1", null, 1),
-            new DataSeriesValues(DataSeriesValues::DATASERIES_TYPE_STRING, "'KPI Budget'!\$F\$1", null, 1),
+            new DataSeriesValues(DataSeriesValues::DATASERIES_TYPE_STRING, "'{$sheetName}'!\$E\$1", null, 1),
+            new DataSeriesValues(DataSeriesValues::DATASERIES_TYPE_STRING, "'{$sheetName}'!\$F\$1", null, 1),
         ];
         $categories = [new DataSeriesValues(DataSeriesValues::DATASERIES_TYPE_STRING,
-            "'KPI Budget'!\$A\$2:\$A\$$end", null, $count)];
+            "'{$sheetName}'!\$A\$2:\$A\$$end", null, $count)];
         $values = [
             new DataSeriesValues(DataSeriesValues::DATASERIES_TYPE_NUMBER,
-                "'KPI Budget'!\$E\$2:\$E\$$end", null, $count),
+                "'{$sheetName}'!\$E\$2:\$E\$$end", null, $count),
             new DataSeriesValues(DataSeriesValues::DATASERIES_TYPE_NUMBER,
-                "'KPI Budget'!\$F\$2:\$F\$$end", null, $count),
+                "'{$sheetName}'!\$F\$2:\$F\$$end", null, $count),
         ];
         $series = new DataSeries(DataSeries::TYPE_BARCHART, DataSeries::GROUPING_CLUSTERED,
             [0,1], $labels, $categories, $values);
         $series->setPlotDirection(DataSeries::DIRECTION_COL);
-        $chart = new Chart('kpi-surplus', new Title('Surplus Rencana dan Aktual'),
+        $chart = new Chart('budget-surplus', new Title('Surplus Rencana dan Aktual'),
             new Legend(Legend::POSITION_BOTTOM), new PlotArea(null, [$series]), true);
         $chart->setTopLeftPosition('I3');
         $chart->setBottomRightPosition('S22');
@@ -273,7 +277,7 @@ class BookExportService
     private function wordChartDrawing(): string
     {
         return '<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'.
-            '<wp:extent cx="5486400" cy="2743200"/><wp:docPr id="1" name="Grafik KPI"/>'.
+            '<wp:extent cx="5486400" cy="2743200"/><wp:docPr id="1" name="Grafik Surplus"/>'.
             '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'.
             '<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="kpi-chart.png"/><pic:cNvPicPr/></pic:nvPicPr>'.
             '<pic:blipFill><a:blip r:embed="rIdKpi"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'.
@@ -299,7 +303,7 @@ class BookExportService
             } else {
                 $table = $this->blocks()->table($type, $snapshot);
                 if ($table) $xml .= $this->wordTable($table);
-                if ($type === 'unit_kpi' && !$chart) {
+                if (in_array($type, ['unit_budget', 'unit_kpi'], true) && !$chart) {
                     $chart = $this->blocks()->chartPng($snapshot);
                     if ($chart) $xml .= $this->wordChartDrawing();
                 }

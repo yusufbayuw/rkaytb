@@ -195,6 +195,36 @@ class UnifiedRkaTest extends TestCase
         }
     }
 
+    public function test_finance_has_no_mutation_actions_even_on_visible_salary_records(): void
+    {
+        $a = Unit::create(['nama' => 'Finance action scope']);
+        $b = Unit::create(['nama' => 'Other salary unit']);
+        $entry = $this->entry($this->category('salary'), $b);
+        $finance = User::factory()->create(['unit_id' => $a->id]);
+        $finance->assignRole(Role::findOrCreate('admin-keuangan', 'web'));
+        $this->actingAs($finance);
+        $page = Livewire::test(RkaResource::getPages()['index']->getPage());
+        $page->assertCanSeeTableRecords([$entry])
+            ->assertTableActionHidden('edit', $entry)
+            ->assertTableActionHidden('delete', $entry)
+            ->assertTableActionHidden('duplikat', $entry)
+            ->assertTableBulkActionHidden('delete');
+        $before = $entry->fresh()->getAttributes();
+        // Invoke the actual Livewire endpoints, bypassing Filament's test helper
+        // which refuses to call a hidden action before sending the request.
+        foreach (['edit', 'delete', 'duplikat'] as $action) {
+            $page->call('mountAction', $action, [], ['table' => true, 'recordKey' => $entry->getKey()])
+                ->assertSet('mountedActions', [])
+                ->call('callMountedAction');
+        }
+        $page->selectTableRecords([$entry])
+            ->call('mountAction', 'delete', [], ['table' => true, 'bulk' => true])
+            ->assertSet('mountedActions', [])
+            ->call('callMountedAction');
+        $this->assertSame($before, $entry->fresh()->getAttributes());
+        $this->assertSame(1, RkaEntry::where('category_id', $entry->category_id)->count());
+    }
+
     public function test_parent_category_unit_cycles_and_source_identity_cannot_be_forged(): void
     {
         $a = Unit::create(['nama' => 'Ancestry A']); $b = Unit::create(['nama' => 'Ancestry B']);

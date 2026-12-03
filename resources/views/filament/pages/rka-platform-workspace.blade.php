@@ -376,41 +376,41 @@
 
                 @if($isFinance)
                     <details wire:ignore.self id="rka-finance-workflow" open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
-                        <summary class="font-semibold cursor-pointer">KPI Budget — Pratinjau Sebelum Sharing Budget</summary>
-                        <form wire:submit.prevent="saveKpiProfile" class="space-y-2 mt-3">
+                        <summary class="font-semibold cursor-pointer">Ringkasan Anggaran — Pratinjau Sebelum Sharing Budget</summary>
+                        <form wire:submit.prevent="saveBudgetProfile" class="space-y-2 mt-3">
                             <label class="text-sm font-medium block">Kategori pendapatan dan biaya untuk siklus ini</label>
                             <p class="text-xs text-gray-500">Gunakan kode kategori yang berlaku di organisasi Anda, pisahkan dengan koma. Profil baru dapat disimpan sebelum anggaran disetujui.</p>
                             <div class="grid md:grid-cols-2 gap-3">
-                                <div><label class="block text-xs mb-1">Kategori pendapatan</label><input wire:model="kpiIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: TUITION, GRANT" /></div>
-                                <div><label class="block text-xs mb-1">Kategori biaya</label><input wire:model="kpiExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
-                                <div><label class="block text-xs mb-1">Pendapatan yang dikecualikan (opsional)</label><input wire:model="kpiExcludedIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Harus termasuk kategori pendapatan" /></div>
-                                <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="kpiSharingAlreadyInExpense" /> Biaya bersama sudah tercakup dalam kategori biaya</label>
+                                <div><label class="block text-xs mb-1">Kategori pendapatan</label><input wire:model="budgetIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: TUITION, GRANT" /></div>
+                                <div><label class="block text-xs mb-1">Kategori biaya</label><input wire:model="budgetExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
+                                <div><label class="block text-xs mb-1">Pendapatan yang dikecualikan (opsional)</label><input wire:model="budgetExcludedIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Harus termasuk kategori pendapatan" /></div>
+                                <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="budgetSharingAlreadyInExpense" /> Biaya bersama sudah tercakup dalam kategori biaya</label>
                             </div>
                             <details wire:ignore.self class="border dark:border-gray-600 rounded-lg p-3">
                                 <summary class="cursor-pointer text-xs">Pengaturan lanjutan (JSON, opsional)</summary>
-                                <label class="flex gap-2 items-center mt-3 text-sm"><input type="checkbox" wire:model.live="kpiAdvanced" /> Gunakan format JSON saat menyimpan</label>
-                                @if($kpiAdvanced)
-                                    <textarea wire:model="kpiProfileJson" rows="4" class="w-full border rounded-lg p-2 mt-3 font-mono text-xs dark:bg-gray-900"></textarea>
+                                <label class="flex gap-2 items-center mt-3 text-sm"><input type="checkbox" wire:model.live="budgetAdvanced" /> Gunakan format JSON saat menyimpan</label>
+                                @if($budgetAdvanced)
+                                    <textarea wire:model="budgetProfileJson" rows="4" class="w-full border rounded-lg p-2 mt-3 font-mono text-xs dark:bg-gray-900"></textarea>
                                 @endif
                             </details>
-                            <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Profil KPI</button>
+                            <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Klasifikasi Anggaran</button>
                         </form>
-                        @if($kpiPreview)
+                        @if($budgetPreview)
                             <div class="mt-4 space-y-2">
-                                <p class="text-xs text-amber-700 font-medium">{{ $kpiPreview['warning'] }}</p>
-                                <p class="text-xs text-gray-500">Draft: {{ $kpiPreview['pending_lines'] }} baris; kategori tidak dipetakan: {{ $kpiPreview['unmapped_lines'] }} baris; Cost Pool belum direkonsiliasi: {{ $kpiPreview['shared_pools'] }}.</p>
+                                <p class="text-xs text-amber-700 font-medium">{{ $budgetPreview['warning'] }}</p>
+                                <p class="text-xs text-gray-500">Draft: {{ $budgetPreview['pending_lines'] }} baris; kategori tidak dipetakan: {{ $budgetPreview['unmapped_lines'] }} baris; Cost Pool belum direkonsiliasi: {{ $budgetPreview['shared_pools'] }}.</p>
                                 <div class="overflow-x-auto"><table class="w-full text-sm">
                                     <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan</th><th class="p-2">Biaya langsung</th><th class="p-2">Surplus sebelum sharing</th></tr></thead>
                                     <tbody>
-                                        @foreach($kpiPreview['rows'] as $kpiRow)
-                                            <tr class="border-t dark:border-gray-700"><td class="p-2">{{ $kpiRow['unit'] }}</td>
-                                                <td class="p-2">{{ $kpiRow['income'] }}</td>
-                                                <td class="p-2">{{ $kpiRow['cost'] }}</td>
-                                                <td class="p-2">{{ $kpiRow['surplus_before_sharing'] }}</td></tr>
+                                        @foreach($budgetPreview['rows'] as $budgetRow)
+                                            <tr class="border-t dark:border-gray-700"><td class="p-2">{{ $budgetRow['unit'] }}</td>
+                                                <td class="p-2">{{ $budgetRow['income'] }}</td>
+                                                <td class="p-2">{{ $budgetRow['cost'] }}</td>
+                                                <td class="p-2">{{ $budgetRow['surplus_before_sharing'] }}</td></tr>
                                         @endforeach
                                     </tbody>
                                 </table></div>
-                                <p class="text-sm font-semibold">Total organisasi: {{ $kpiPreview['surplus_before_sharing'] }} (sebelum biaya bersama)</p>
+                                <p class="text-sm font-semibold">Total organisasi: {{ $budgetPreview['surplus_before_sharing'] }} (sebelum biaya bersama)</p>
                             </div>
                         @endif
                     </details>
@@ -512,7 +512,7 @@
                                     @endforeach
                                 </select>
                             </div>
-                            <div><label class="block text-xs mb-1">Kategori pendapatan akuntansi (opsional, untuk KPI dengan/tanpa kategori khusus)</label>
+                            <div><label class="block text-xs mb-1">Kategori pendapatan akuntansi (opsional, untuk ringkasan dengan/tanpa kategori khusus)</label>
                                 <input wire:model="mappingCategory" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Kode kategori organisasi" />
                             </div>
                             <div><label class="block text-xs mb-1">Unit default (opsional)</label>
@@ -547,7 +547,7 @@
                         </div>
                     </details>
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
-                        <summary class="font-semibold cursor-pointer">Rekonsiliasi, Eliminasi Internal dan KPI Budget</summary>
+                        <summary class="font-semibold cursor-pointer">Rekonsiliasi, Eliminasi Internal dan Realisasi Anggaran</summary>
                         <p class="text-xs text-gray-500 mt-2">Draf rekonsiliasi dibuat otomatis setelah perubahan data keuangan. Verifikasi wajib oleh pemeriksa independen. Laporan sementara memperlihatkan blocker tanpa menyembunyikannya. Jurnal tidak seimbang, akun belum terpetakan, clearing terbuka, dan pasangan pendapatan/beban internal yang tidak cocok menghentikan pengesahan.</p>
                         <div class="mt-4">
                             @if($cycleCurrent && $cycleCurrent->status === 'draft')
@@ -564,7 +564,7 @@
                                         @endif
                                     </div>
                                     <p class="text-sm mt-2">Jurnal posted: {{ $run->report_data['posted_line_count'] ?? 0 }} · Blocker: <strong>{{ $run->report_data['blocker_count'] ?? '-' }}</strong></p>
-                                    <p class="text-xs mt-1 text-gray-500">Pengecualian administratif: {{ $run->report_data['approved_exception_count'] ?? 0 }} · Nominal yang tidak masuk kategori KPI: {{ $run->report_data['excluded_budget_amount'] ?? '0.00' }}</p>
+                                    <p class="text-xs mt-1 text-gray-500">Pengecualian administratif: {{ $run->report_data['approved_exception_count'] ?? 0 }} · Nominal yang tidak masuk kategori anggaran: {{ $run->report_data['excluded_budget_amount'] ?? '0.00' }}</p>
                                     <div class="grid sm:grid-cols-3 gap-2 text-sm mt-3">
                                         <span>Pendapatan konsolidasi: {{ $run->report_data['consolidated']['income'] ?? '-' }}</span>
                                         <span>Beban konsolidasi: {{ $run->report_data['consolidated']['expense'] ?? '-' }}</span>
@@ -574,12 +574,12 @@
                                         <details wire:ignore.self class="mt-3"><summary class="cursor-pointer text-sm text-red-700">Lihat masalah rekonsiliasi</summary>
                                             <div class="max-h-48 overflow-y-auto mt-2 space-y-1 text-xs">
                                                 @foreach($run->report_data['blockers'] as $blocker)
-                                                    <p>{{ $blocker['code'] }} — {{ $blocker['reference'] ?? '' }}</p>
+                                                    <p>{{ str_replace('KPI_PROFILE', 'BUDGET_PROFILE', $blocker['code']) }} — {{ $blocker['reference'] ?? '' }}</p>
                                                 @endforeach
                                             </div>
                                         </details>
                                     @endif
-                                    <details wire:ignore.self class="mt-3"><summary class="cursor-pointer text-sm">KPI per unit (manajerial)</summary>
+                                    <details wire:ignore.self class="mt-3"><summary class="cursor-pointer text-sm">Anggaran dan Realisasi per Unit (manajerial)</summary>
                                         <div class="overflow-x-auto mt-2"><table class="w-full text-xs">
                                             <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan anggaran</th><th class="p-2">Beban anggaran</th><th class="p-2">Sharing rencana</th><th class="p-2">Surplus rencana</th><th class="p-2">Surplus aktual</th></tr></thead>
                                             <tbody>
@@ -625,7 +625,7 @@
                         </div>
                         @if($unmappedBudgetLines->count() && $cycleCurrent?->status === 'draft')
                             <form wire:submit.prevent="requestMaterialityException" class="grid md:grid-cols-3 gap-3 mt-4">
-                                <div class="md:col-span-2"><label class="block text-xs mb-1">Baris anggaran yang belum masuk profil KPI</label>
+                                <div class="md:col-span-2"><label class="block text-xs mb-1">Baris anggaran yang belum masuk klasifikasi anggaran</label>
                                     <select wire:model="exceptionBudgetId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
                                         <option value="">Pilih anggaran</option>
                                         @foreach($unmappedBudgetLines as $line)
@@ -875,7 +875,7 @@
                             <form wire:submit.prevent="createTemplate" class="space-y-2">
                                 <h3 class="font-medium">Template Baru</h3>
                                 <input wire:model="templateName" placeholder="Nama template" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <textarea wire:model="templateSections" rows="5" placeholder="Satu judul bab/subbab per baris. Tidak ada bab bawaan." class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
+                                <textarea wire:model="templateSections" rows="5" placeholder="Satu judul per baris. Contoh: ANGGARAN|Ringkasan Anggaran dan Realisasi" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
                                 <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Template</button>
                             </form>
                             <form wire:submit.prevent="createBook" class="space-y-2">
@@ -940,7 +940,7 @@
                                     @if(config('rka_platform.enable_official_publication', false))
                                         <button wire:click="publishBook" class="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg">Validasi dan Terbitkan Snapshot</button>
                                     @else
-                                        <p class="mt-4 text-xs text-amber-700">Penerbitan resmi dinonaktifkan sampai validasi jurnal, KPI, dan laporan lengkap diimplementasikan.</p>
+                                        <p class="mt-4 text-xs text-amber-700">Penerbitan resmi dinonaktifkan sampai validasi jurnal, anggaran, dan laporan lengkap diimplementasikan.</p>
                                     @endif
                                 @endif
                             @else

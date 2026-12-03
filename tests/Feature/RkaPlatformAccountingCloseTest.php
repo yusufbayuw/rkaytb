@@ -131,6 +131,25 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('-100.00', $result['report']['unit_managerial'][1]['plan_surplus']);
     }
 
+    public function test_legacy_and_current_budget_profiles_preserve_financial_totals(): void
+    {
+        $data = $this->fixture();
+        $cycle = $data['cycle']->fresh();
+        $service = app(FinancialReconciliationService::class);
+        $settings = $cycle->settings;
+        $before = $service->calculate($cycle);
+        $this->assertSame(0, $before['report']['blocker_count']);
+        $this->assertSame($settings, $cycle->fresh()->settings);
+        $this->assertSame($before['source_hash'], $service->calculate($cycle->fresh())['source_hash']);
+
+        $cycle->update(['settings' => ['budget_profile' => $settings['kpi_profile']]]);
+        $after = $service->calculate($cycle->fresh());
+        $this->assertSame($before['report']['consolidated'], $after['report']['consolidated']);
+        $this->assertSame($before['report']['unit_managerial'], $after['report']['unit_managerial']);
+        $this->assertSame($before['report']['blocker_count'], $after['report']['blocker_count']);
+        $this->assertNotSame($before['source_hash'], $after['source_hash']);
+    }
+
     public function test_closing_requires_fresh_independent_reconciliation_and_two_approvers(): void
     {
         $f = $this->fixture();
@@ -244,7 +263,9 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('published', $published->status);
         $this->assertSame('300.00', $snapshot['financial_report']['consolidated']['surplus']);
         $this->assertSame('consolidated', $snapshot['sections'][1]['block_type']);
-        $this->assertSame('unit_kpi', $snapshot['sections'][2]['block_type']);
+        $this->assertSame('unit_budget', $snapshot['sections'][2]['block_type']);
+        $this->assertSame(2, $snapshot['reporting_schema_version']);
+        $this->assertSame('unit_kpi', $kpi->fresh()->block_type);
         $this->assertNotEmpty($snapshot['closing']['source_hash']);
         $this->assertSame($f['org']->fresh()->currency, $snapshot['currency']);
         $this->assertNotEmpty($snapshot['sha256']);
