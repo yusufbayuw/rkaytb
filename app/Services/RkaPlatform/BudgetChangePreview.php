@@ -39,7 +39,7 @@ class BudgetChangePreview
         }
 
         return $query->orderByDesc('id')->limit(30)->get(['id', 'name', 'category'])
-            ->merge($approved->whereKey($selected)->get(['id', 'name', 'category']));
+            ->merge($approved->whereKey($selected)->get(['id', 'name', 'category', 'amount']));
     }
 
     public function preview(Cycle $cycle, int $actor, int $unit, array $lines): array

@@ -38,9 +38,9 @@ class RkaPlatformBudgetChangePreviewTest extends TestCase
         $ops = $line($active, $unitA, 'operasional', '12000000.00');
         $allow = $line($active, $unitA, 'tunjangan', '0.01');
         $separate = $line($active, $unitB, 'operasional', '5000000.00');
-        $draft = $line($active, $unitA, 'operasional', '1.00', 'draft');
-        $stale = $line($older, $unitA, 'operasional', '1.00');
-        $stranger = $line($foreign, $foreignUnit, 'operasional', '1.00');
+        $draft = $line($active, $unitA, 'operasional', '101.00', 'draft');
+        $stale = $line($older, $unitA, 'operasional', '102.00');
+        $stranger = $line($foreign, $foreignUnit, 'operasional', '103.00');
         $usd = $line($otherCurrency, $usdUnit, 'operasional', '1.00');
         $finance = User::factory()->create();
         $guest = User::factory()->create();
@@ -59,7 +59,10 @@ class RkaPlatformBudgetChangePreviewTest extends TestCase
             ->set('budgetSimulationLines', [
                 ['id' => (string) $ops->id, 'amount' => '10000000'],
                 ['id' => (string) $allow->id, 'amount' => '2000000.01'],
-            ])->call('simulateBudgetChanges')->assertHasNoErrors()
+            ])->assertSee('Nilai disetujui saat ini: Rp 12.000.000,00')
+            ->assertSee('Nilai disetujui saat ini: Rp 0,01')
+            ->assertSet('budgetSimulationResult', [])
+            ->call('simulateBudgetChanges')->assertHasNoErrors()
             ->assertSet('budgetSimulationResult.rows.0.difference', '-2000000.00')
             ->assertSet('budgetSimulationResult.rows.1.difference', '2000000.00')
             ->assertSet('budgetSimulationResult.baseline', '12000000.01')
@@ -71,6 +74,7 @@ class RkaPlatformBudgetChangePreviewTest extends TestCase
             ->assertSet('budgetSimulationResult.rows.0.proposed', '999999999999999.99');
         foreach ([$separate, $draft, $stale, $stranger] as $unavailable) {
             $preview->set('budgetSimulationLines', [['id' => (string) $unavailable->id, 'amount' => '2.00']])
+                ->assertDontSee('Nilai disetujui saat ini:')
                 ->call('simulateBudgetChanges')->assertHasErrors(['budgetSimulation'])
                 ->assertSet('budgetSimulationResult', []);
         }
@@ -83,6 +87,7 @@ class RkaPlatformBudgetChangePreviewTest extends TestCase
         ])->call('simulateBudgetChanges')->assertHasErrors(['budgetSimulation']);
         $preview->set('budgetSimulationUnit', (string) $foreignUnit->id)
             ->set('budgetSimulationLines', [['id' => (string) $stranger->id, 'amount' => '2.00']])
+            ->assertDontSee('Nilai disetujui saat ini:')
             ->call('simulateBudgetChanges')->assertHasErrors(['budgetSimulationUnit']);
         $preview->call('selectOrganization', $dollar->id)->assertSet('budgetSimulationResult', [])
             ->assertDontSee('Simulasi perubahan anggaran')
@@ -93,6 +98,7 @@ class RkaPlatformBudgetChangePreviewTest extends TestCase
         Livewire::actingAs($guest)->test(RkaPlatformWorkspace::class)->assertDontSee('Simulasi perubahan anggaran')
             ->set('budgetSimulationUnit', (string) $unitA->id)
             ->set('budgetSimulationLines', [['id' => (string) $ops->id, 'amount' => '2.00']])
+            ->assertDontSee('Nilai disetujui saat ini:')
             ->call('simulateBudgetChanges')->assertForbidden();
         $this->assertSame($stateBefore, $snapshot());
         $this->assertSame($hashBefore, $recon->calculate($active)['source_hash']);
