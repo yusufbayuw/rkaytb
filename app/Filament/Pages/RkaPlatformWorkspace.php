@@ -18,6 +18,7 @@ use Filament\Pages\Page;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\WithFileUploads;
 use App\Models\RkaPlatform\EvidenceRecord;
 
@@ -36,6 +37,8 @@ class RkaPlatformWorkspace extends Page
     public ?int $instanceId = null;
     public ?int $bookId = null;
     public ?int $sectionId = null;
+    #[Locked]
+    public ?int $reviewBudgetId = null;
 
     public string $orgName = '';
     public string $orgBrand = '';
@@ -646,6 +649,21 @@ class RkaPlatformWorkspace extends Page
         \Filament\Notifications\Notification::make()->success()->title('Alokasi draft dihitung.')->send();
     }
 
+    public function focusBudgetReview(int $id): void
+    {
+        $orgId = $this->orgId();
+        $reviewer = (int) auth()->id();
+        $this->access()->requireRole($orgId, $reviewer, ['owner', 'admin', 'finance']);
+        $cycle = $this->cycle();
+        abort_unless($cycle->status === 'draft', 404);
+
+        $budget = BudgetLine::query()->where('organization_id', $orgId)
+            ->where('cycle_id', $cycle->id)->where('status', 'draft')
+            ->where('created_by', '!=', $reviewer)->findOrFail($id);
+        $this->reviewBudgetId = (int) $budget->id;
+        $this->dispatch('rka-budget-review-focused', id: $this->reviewBudgetId);
+    }
+
     public function approveBudget(int $id): void
     {
         $line = BudgetLine::query()->where('organization_id', $this->orgId())
@@ -1183,8 +1201,15 @@ class RkaPlatformWorkspace extends Page
                 ['owner','admin','editor','reviewer','publisher'])
                 ? Book::where('organization_id', $orgId)->where('cycle_id', $cycle->id)->latest()->get()
                 : collect();
-            $data['budgets'] = $data['isFinance'] ? BudgetLine::where('organization_id', $orgId)
-                ->where('cycle_id', $cycle->id)->orderByDesc('id')->limit(30)->get() : collect();
+            if ($data['isFinance']) {
+                $scope = BudgetLine::where('organization_id', $orgId)->where('cycle_id', $cycle->id);
+                $data['budgets'] = (clone $scope)->orderByDesc('id')->limit(30)->get();
+                $focusedBudget = $this->reviewBudgetId ? $scope->find($this->reviewBudgetId) : null;
+                if ($focusedBudget) {
+                    $data['budgets'] = $data['budgets']->reject(fn ($budget) => $budget->id === $focusedBudget->id)
+                        ->prepend($focusedBudget);
+                }
+            }
             $data['pools'] = $data['isFinance'] ? SharedPool::where('organization_id', $orgId)
                 ->where('cycle_id', $cycle->id)->orderByDesc('id')->get() : collect();
             $kpiProfile = ($cycle->settings ?? [])['kpi_profile'] ?? null;
