@@ -473,6 +473,100 @@
                             @endforelse
                         </div>
                         <div class="mt-4 space-y-3">
+                            @if($org->currency === 'IDR' && $cycleCurrent)
+                                <details wire:ignore.self x-data="{ simulationFresh: true }" x-on:rka-budget-simulated.window="simulationFresh = true"
+                                    class="rounded-lg border p-3 dark:border-gray-600">
+                                    <summary class="min-h-11 cursor-pointer py-2 font-medium">Simulasi perubahan anggaran</summary>
+                                    @php $rupiah = static fn ($value) => 'Rp '.\App\Support\RkaDecimal::display($value); @endphp
+                                    <div class="space-y-3">
+                                        <p class="text-sm text-gray-700 dark:text-gray-200">Simulasi saja. Tidak menyimpan usulan atau mengubah anggaran yang berlaku.</p>
+                                        <form wire:submit.prevent="simulateBudgetChanges"
+                                            x-on:input="if ($event.target.id !== 'budget-simulation-search') simulationFresh = false"
+                                            x-on:change="if ($event.target.id !== 'budget-simulation-search') simulationFresh = false"
+                                            class="space-y-3">
+                                            <div>
+                                                <label class="block text-sm font-medium" for="budget-simulation-unit">Unit simulasi</label>
+                                                <select id="budget-simulation-unit" wire:model.live="budgetSimulationUnit" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                    <option value="">Pilih unit</option>
+                                                    @foreach($units as $unit)
+                                                        <option value="{{ $unit->id }}">{{ $unit->name }}</option>
+                                                    @endforeach
+                                                </select>
+                                                @error('budgetSimulationUnit') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                            </div>
+                                            @if($budgetSimulationUnit)
+                                                <div>
+                                                    <label class="block text-sm font-medium" for="budget-simulation-search">Cari baris disetujui</label>
+                                                    <input id="budget-simulation-search" type="search" wire:model.live.debounce.350ms="budgetSimulationSearch" maxlength="80"
+                                                        placeholder="Nama, kategori, atau #ID" class="w-full rounded-lg border p-2 dark:bg-gray-900" />
+                                                    <p class="text-xs text-gray-600 dark:text-gray-300">Menampilkan hingga 30 hasil dan pilihan Anda. Gunakan titik untuk desimal, misalnya 1234.56.</p>
+                                                </div>
+                                                @foreach([0, 1] as $index)
+                                                    @php
+                                                        $selectedId = data_get($budgetSimulationLines, $index.'.id');
+                                                        $approvedLine = $budgetSimulationChoices->first(fn ($line) => (string) $line->id === $selectedId && array_key_exists('amount', $line->getAttributes()));
+                                                    @endphp
+                                                    <fieldset class="grid min-w-0 gap-2 rounded-lg border p-3 sm:grid-cols-2 dark:border-gray-600">
+                                                        <legend class="px-1 text-sm font-medium">Baris {{ $index + 1 }}{{ $index ? ' (opsional)' : '' }}</legend>
+                                                        <div>
+                                                            <label class="block text-xs font-medium" for="budget-simulation-line-{{ $index }}">Anggaran disetujui {{ $index + 1 }}</label>
+                                                            <select id="budget-simulation-line-{{ $index }}" wire:model.live="budgetSimulationLines.{{ $index }}.id"
+                                                                class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900">
+                                                                <option value="">Pilih baris anggaran</option>
+                                                                @foreach($budgetSimulationChoices as $line)
+                                                                    <option value="{{ $line->id }}">{{ $line->name }} · {{ $line->category }} · #{{ $line->id }}</option>
+                                                                @endforeach
+                                                            </select>
+                                                            <p id="budget-simulation-baseline-{{ $index }}" class="mt-1 text-xs text-gray-600 dark:text-gray-300" aria-live="polite" aria-atomic="true">
+                                                                @if($approvedLine)
+                                                                    <span wire:loading.remove wire:target="budgetSimulationLines.{{ $index }}.id,budgetSimulationUnit">Nilai disetujui saat ini: {{ $rupiah($approvedLine->amount) }}</span>
+                                                                @endif
+                                                            </p>
+                                                        </div>
+                                                        <div>
+                                                            <label class="block text-xs font-medium" for="budget-simulation-amount-{{ $index }}">Nilai baru setelah perubahan (IDR)</label>
+                                                            <input id="budget-simulation-amount-{{ $index }}" type="text" inputmode="decimal" maxlength="18"
+                                                                aria-describedby="budget-simulation-baseline-{{ $index }}" wire:model="budgetSimulationLines.{{ $index }}.amount"
+                                                                class="w-full rounded-lg border p-2 dark:bg-gray-900" />
+                                                        </div>
+                                                    </fieldset>
+                                                @endforeach
+                                                <button type="submit" wire:loading.attr="disabled" wire:target="simulateBudgetChanges"
+                                                    class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Lihat simulasi</button>
+                                            @endif
+                                            @error('budgetSimulation') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                        </form>
+                                        <section aria-label="Hasil simulasi anggaran" class="space-y-2">
+                                            @if($budgetSimulationResult)
+                                                @php
+                                                    $signedRupiah = static fn ($value) => (bccomp($value, '0', 2) < 0 ? '−' : (bccomp($value, '0', 2) > 0 ? '+' : '')).$rupiah(ltrim($value, '-'));
+                                                @endphp
+                                                <h5 class="font-semibold" x-show="simulationFresh">Hasil simulasi (tidak disimpan)</h5>
+                                            @endif
+                                            <div role="status" aria-label="Total simulasi anggaran" aria-atomic="true">
+                                                @if($budgetSimulationResult)
+                                                    <p class="text-sm font-medium" x-show="simulationFresh">Total baris dipilih: {{ $rupiah($budgetSimulationResult['baseline']) }}
+                                                        → {{ $rupiah($budgetSimulationResult['proposed']) }} · Selisih {{ $signedRupiah($budgetSimulationResult['difference']) }}</p>
+                                                @endif
+                                            </div>
+                                            @if($budgetSimulationResult)
+                                                <div class="space-y-2" x-show="simulationFresh">
+                                                    @foreach($budgetSimulationResult['rows'] as $row)
+                                                        <article class="rounded-lg border p-3 text-sm dark:border-gray-600">
+                                                            <h6 class="font-medium">{{ $row['name'] }} · {{ $row['category'] }} · #{{ $row['id'] }}</h6>
+                                                            <dl class="mt-2 grid gap-2 sm:grid-cols-3">
+                                                                <div><dt>Anggaran disetujui</dt><dd>{{ $rupiah($row['baseline']) }}</dd></div>
+                                                                <div><dt>Usulan</dt><dd>{{ $rupiah($row['proposed']) }}</dd></div>
+                                                                <div><dt>Selisih</dt><dd>{{ $signedRupiah($row['difference']) }}</dd></div>
+                                                            </dl>
+                                                        </article>
+                                                    @endforeach
+                                                </div>
+                                            @endif
+                                        </section>
+                                    </div>
+                                </details>
+                            @endif
                             <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="min-h-11 cursor-pointer py-2 font-medium">Siapkan draf anggaran</summary>
                                 <form wire:submit.prevent="addBudget" class="space-y-2">
