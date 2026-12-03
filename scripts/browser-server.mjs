@@ -35,7 +35,7 @@ const logFixture = path.join(env.LARAVEL_STORAGE_PATH, 'logs', 'browser-plugin-f
 if (!fs.existsSync(logFixture)) throw new Error('Browser log fixture is missing from isolated storage.');
 const server = spawn(php, ['-d', 'variables_order=EGPCS', '-d', 'upload_max_filesize=12M', '-d', 'post_max_size=16M', '-d', 'max_execution_time=180',
     '-d', `error_log=${path.join(root, '.tools/browser-php-errors.log')}`, '-S', '127.0.0.1:8771', '-t', path.join(root, 'public'),
-    path.join(root, 'vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php')],
+    path.join(root, 'scripts/browser-router.php')],
     { env, stdio: 'inherit', cwd: path.join(root, 'public') });
 const serverMetadata = path.join(root, '.tools/browser-server.json');
 const stopFile = path.join(root, '.tools/browser-server-stop.json');
