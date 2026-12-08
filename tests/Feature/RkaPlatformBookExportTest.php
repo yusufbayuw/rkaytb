@@ -161,6 +161,44 @@ class RkaPlatformBookExportTest extends TestCase
         }
     }
 
+    public function test_current_budget_block_exports_all_formats_with_unchanged_snapshot_and_new_sheet(): void
+    {
+        $book = $this->publishedBook();
+        $snapshot = $book->snapshot;
+        $snapshot['reporting_schema_version'] = 2;
+        $snapshot['sections'][2]['block_type'] = 'unit_budget';
+        $book->update(['snapshot' => $snapshot]);
+        $snapshot = $book->refresh()->snapshot;
+        foreach (['pdf', 'docx'] as $format) {
+            $this->assertGreaterThan(500, strlen($this->bytes($book, $format)));
+        }
+        $xlsx = $this->bytes($book, 'xlsx');
+        $path = tempnam(sys_get_temp_dir(), 'rka-budget-');
+        file_put_contents($path, $xlsx);
+        try {
+            $reader = new \PhpOffice\PhpSpreadsheet\Reader\Xlsx();
+            $spreadsheet = $reader->load($path);
+            try {
+                $sheet = $spreadsheet->getSheetByName('Anggaran dan Realisasi');
+                $this->assertNotNull($sheet);
+                $this->assertNull($spreadsheet->getSheetByName('KPI Budget'));
+                $this->assertSame('Alpha', $sheet->getCell('A2')->getValue());
+                $this->assertSame('300.00', number_format((float) $sheet->getCell('E2')->getValue(), 2, '.', ''));
+            } finally {
+                $spreadsheet->disconnectWorksheets();
+            }
+            $zip = new ZipArchive();
+            $this->assertTrue($zip->open($path) === true);
+            $chart = $zip->getFromName('xl/charts/chart1.xml');
+            $this->assertNotFalse($chart);
+            $this->assertStringContainsString('Anggaran dan Realisasi', $chart);
+            $zip->close();
+        } finally {
+            @unlink($path);
+        }
+        $this->assertSame($snapshot, $book->fresh()->snapshot);
+    }
+
     public function test_xlsx_contains_financial_sheets_and_chart(): void
     {
         $xlsx = $this->bytes($this->publishedBook(), 'xlsx');

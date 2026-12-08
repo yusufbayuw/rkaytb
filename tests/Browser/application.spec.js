@@ -100,6 +100,48 @@ test('workspace switches organizations and live advanced form options', async ({
     await page.screenshot({ path: info.outputPath('workspace.png'), fullPage: true });
 });
 
+test('retired KPI is replaced by budget preview and real draft entry', async ({ page }, info) => {
+    await login(page);
+    await page.goto('/admin/rka-platform-workspace');
+    const organization = info.project.name === 'mobile' ? 'B' : 'A';
+    await page.getByRole('button', { name: 'Organisasi Uji ' + organization, exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Siklus RKA' }).locator('option:checked')).toHaveText(`Siklus Uji ${organization} — 2026`);
+    await expect(page.locator('summary').filter({ hasText: /\bKPI\b/ })).toHaveCount(0);
+
+    const summary = page.locator('summary').filter({ hasText: /^Ringkasan Anggaran — Pratinjau Sebelum Sharing Budget$/ });
+    await expect(summary).toBeVisible();
+    const summaryPanel = summary.locator('..');
+    await summaryPanel.getByPlaceholder('Contoh: TUITION, GRANT').fill('INCOME');
+    await summaryPanel.getByPlaceholder('Contoh: SALARY, OPERATIONS').fill('EXPENSE');
+    await summaryPanel.getByRole('button', { name: 'Simpan Klasifikasi Anggaran', exact: true }).click();
+    await expect(summaryPanel.getByRole('table')).toBeVisible();
+    await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
+
+    const budget = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    if (info.project.name === 'mobile') await budget.tap();
+    else { await budget.focus(); await budget.press('Enter'); }
+    const panel = budget.locator('..');
+    const form = panel.locator('form').filter({ has: page.getByRole('button', { name: 'Tambah Draft', exact: true }) });
+    const name = 'Draft anggaran tanpa KPI ' + info.project.name;
+    await form.getByPlaceholder('Nama anggaran').fill(name);
+    await form.getByPlaceholder('Kategori anggaran').fill('EXPENSE');
+    await form.getByPlaceholder('Nominal', { exact: true }).fill('1234.56');
+    await form.getByRole('combobox').selectOption({ label: 'Unit Organisasi ' + organization });
+    await form.getByRole('button', { name: 'Tambah Draft', exact: true }).click();
+    const row = panel.getByText(name + ' · 1234.56 (draft)', { exact: true });
+    await expect(row).toBeVisible();
+    await expect(row.locator('..').getByRole('button', { name: 'Setujui', exact: true })).toHaveCount(0);
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Organisasi Uji ' + organization, exact: true }).click();
+    await expect(summaryPanel.getByPlaceholder('Contoh: SALARY, OPERATIONS')).toHaveValue('EXPENSE');
+    if (info.project.name === 'mobile') await budget.tap();
+    else { await budget.focus(); await budget.press('Enter'); }
+    await expect(row).toBeVisible();
+    await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
+    await panel.screenshot({ path: info.outputPath('budget-without-kpi.png') });
+});
+
 test('permission upload supports column mapping and duplicate reporting', async ({ page }, info) => {
     await login(page);
     await page.goto(routes().PermissionResource);

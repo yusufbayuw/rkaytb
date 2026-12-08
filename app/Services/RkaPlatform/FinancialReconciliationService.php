@@ -17,7 +17,7 @@ class FinancialReconciliationService
         private TenantAccess $access,
         private AuditTrail $audit,
         private SharedCostAllocator $money,
-        private KpiBudgetPreviewService $budgetPreview
+        private BudgetSummaryService $budgetPreview
     ) {}
 
     private function assertMutable(Cycle $cycle): void
@@ -153,7 +153,7 @@ class FinancialReconciliationService
             ->where('cycle_id', $cycle->id)->orderBy('id')->get();
         $activeMateriality = $materialityPolicies->firstWhere('status', 'active');
         $units = Unit::where('organization_id', $org)->orderBy('id')->get();
-        $profile = ($cycle->settings ?? [])['kpi_profile'] ?? null;
+        $profile = BudgetSummaryService::profileFor($cycle);
         $sourceHash = hash('sha256', json_encode([
             'cycle' => $cycle->only(['id','organization_id','starts_on','ends_on','settings']),
             'journal' => $journal->toArray(), 'batches' => $batches->toArray(),

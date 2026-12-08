@@ -33,6 +33,8 @@ for (const args of [
     if (result.error) throw result.error;
     if (result.status !== 0) process.exit(result.status ?? 1);
 }
+const logFixture = path.join(env.LARAVEL_STORAGE_PATH, 'logs', 'browser-plugin-fixture.log');
+if (!fs.existsSync(logFixture)) throw new Error('Browser log fixture is missing from isolated storage.');
 const server = spawn(php, [...phpOptions, '-d', 'upload_max_filesize=12M', '-d', 'post_max_size=16M', '-d', 'max_execution_time=180',
     '-d', `error_log=${path.join(root, '.tools/browser-php-errors.log')}`, '-S', '127.0.0.1:8771', '-t', path.join(root, 'public'),
     path.join(root, 'scripts/browser-router.php')],

@@ -112,12 +112,12 @@ class RkaPlatformWorkspace extends Page
     public string $legacySource = 'investment';
     public ?int $legacyUnitId = null;
     public array $legacyPreview = [];
-    public string $kpiProfileJson = '{"income_categories":[],"expense_categories":[]}';
-    public string $kpiIncomeCategories = '';
-    public string $kpiExpenseCategories = '';
-    public string $kpiExcludedIncomeCategories = '';
-    public bool $kpiSharingAlreadyInExpense = false;
-    public bool $kpiAdvanced = false;
+    public string $budgetProfileJson = '{"income_categories":[],"expense_categories":[]}';
+    public string $budgetIncomeCategories = '';
+    public string $budgetExpenseCategories = '';
+    public string $budgetExcludedIncomeCategories = '';
+    public bool $budgetSharingAlreadyInExpense = false;
+    public bool $budgetAdvanced = false;
     public ?int $memberUnitId = null;
     public string $mappingSource = 'primary';
     public string $mappingAccount = '';
@@ -147,7 +147,7 @@ class RkaPlatformWorkspace extends Page
             $this->cycleId = Cycle::query()->where('organization_id', $this->organizationId)
                 ->latest('id')->value('id');
             $this->loadBranding();
-            $this->loadKpiProfile();
+            $this->loadBudgetProfile();
         }
     }
 
@@ -235,7 +235,7 @@ class RkaPlatformWorkspace extends Page
         $this->cycleId = Cycle::query()->where('organization_id', $id)->latest('id')->value('id');
         $this->instanceId = $this->bookId = $this->sectionId = null;
         $this->loadBranding();
-        $this->loadKpiProfile();
+        $this->loadBudgetProfile();
     }
 
     private function loadBranding(): void
@@ -337,32 +337,32 @@ class RkaPlatformWorkspace extends Page
         \Filament\Notifications\Notification::make()->success()->title('Unit dibuat.')->send();
     }
 
-    private function loadKpiProfile(): void
+    private function loadBudgetProfile(): void
     {
         if (!$this->organizationId || !$this->cycleId) return;
         $cycle = Cycle::where('organization_id', $this->orgId())->find($this->cycleId);
-        $profile = ($cycle?->settings ?? [])['kpi_profile'] ??
+        $profile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycle) ??
             ['income_categories' => [], 'expense_categories' => []];
-        $this->kpiProfileJson = json_encode($profile, JSON_UNESCAPED_UNICODE);
-        $this->kpiIncomeCategories = implode(', ', $profile['income_categories'] ?? []);
-        $this->kpiExpenseCategories = implode(', ', $profile['expense_categories'] ?? []);
-        $this->kpiExcludedIncomeCategories = implode(', ', $profile['excluded_income_categories'] ?? []);
-        $this->kpiSharingAlreadyInExpense = (bool)($profile['sharing_already_in_expense'] ?? false);
+        $this->budgetProfileJson = json_encode($profile, JSON_UNESCAPED_UNICODE);
+        $this->budgetIncomeCategories = implode(', ', $profile['income_categories'] ?? []);
+        $this->budgetExpenseCategories = implode(', ', $profile['expense_categories'] ?? []);
+        $this->budgetExcludedIncomeCategories = implode(', ', $profile['excluded_income_categories'] ?? []);
+        $this->budgetSharingAlreadyInExpense = (bool)($profile['sharing_already_in_expense'] ?? false);
         $this->cycleCloseRisk = ($cycle?->settings ?? [])['close_risk'] ?? 'normal';
     }
 
-    public function saveKpiProfile(): void
+    public function saveBudgetProfile(): void
     {
         $this->access()->requireRole($this->orgId(), (int)auth()->id(), ['owner','admin','finance']);
         $cycle = $this->cycle();
-        if ($this->kpiAdvanced) {
+        if ($this->budgetAdvanced) {
             try {
-                $profile = json_decode($this->kpiProfileJson, true, 512, JSON_THROW_ON_ERROR);
+                $profile = json_decode($this->budgetProfileJson, true, 512, JSON_THROW_ON_ERROR);
             } catch (\JsonException $e) {
-                throw ValidationException::withMessages(['kpiProfileJson' => 'Format profil harus JSON yang valid.']);
+                throw ValidationException::withMessages(['budgetProfileJson' => 'Format profil harus JSON yang valid.']);
             }
             if (!is_array($profile)) {
-                throw ValidationException::withMessages(['kpiProfileJson' => 'Profil KPI harus berupa objek JSON.']);
+                throw ValidationException::withMessages(['budgetProfileJson' => 'Profil anggaran harus berupa objek JSON.']);
             }
         } else {
             $codes = static fn (string $text): array => array_values(array_filter(
@@ -370,26 +370,30 @@ class RkaPlatformWorkspace extends Page
                 static fn ($value) => $value !== ''
             ));
             $profile = [
-                'income_categories' => $codes($this->kpiIncomeCategories),
-                'expense_categories' => $codes($this->kpiExpenseCategories),
-                'excluded_income_categories' => $codes($this->kpiExcludedIncomeCategories),
-                'sharing_already_in_expense' => $this->kpiSharingAlreadyInExpense,
+                'income_categories' => $codes($this->budgetIncomeCategories),
+                'expense_categories' => $codes($this->budgetExpenseCategories),
+                'excluded_income_categories' => $codes($this->budgetExcludedIncomeCategories),
+                'sharing_already_in_expense' => $this->budgetSharingAlreadyInExpense,
             ];
         }
-        app(\App\Services\RkaPlatform\KpiBudgetPreviewService::class)->validateProfile($profile);
+        app(\App\Services\RkaPlatform\BudgetSummaryService::class)->validateProfile($profile);
         if ($cycle->status !== 'draft' || BudgetLine::where('organization_id', $cycle->organization_id)
             ->where('cycle_id', $cycle->id)->where('status', 'approved')->exists()) {
-            throw ValidationException::withMessages(['kpiProfileJson' => 'Profil dikunci setelah anggaran disetujui.']);
+            throw ValidationException::withMessages(['budgetProfileJson' => 'Profil dikunci setelah anggaran disetujui.']);
         }
-        $cycle->update(['settings' => array_merge($cycle->settings ?? [], ['kpi_profile' => $profile])]);
-        $this->kpiProfileJson = json_encode($profile, JSON_UNESCAPED_UNICODE);
-        $this->kpiIncomeCategories = implode(', ', $profile['income_categories']);
-        $this->kpiExpenseCategories = implode(', ', $profile['expense_categories']);
-        $this->kpiExcludedIncomeCategories = implode(', ', $profile['excluded_income_categories'] ?? []);
-        $this->kpiSharingAlreadyInExpense = (bool)($profile['sharing_already_in_expense'] ?? false);
-        $this->audit()->record($cycle->organization_id, (int)auth()->id(), 'kpi_profile.updated', 'cycle', $cycle->id);
+        $settings = $cycle->settings ?? [];
+        // Keep the historical storage key on existing cycles to avoid needless hash changes.
+        $profileKey = array_key_exists('kpi_profile', $settings) && !array_key_exists('budget_profile', $settings)
+            ? 'kpi_profile' : 'budget_profile';
+        $cycle->update(['settings' => array_merge($settings, [$profileKey => $profile])]);
+        $this->budgetProfileJson = json_encode($profile, JSON_UNESCAPED_UNICODE);
+        $this->budgetIncomeCategories = implode(', ', $profile['income_categories']);
+        $this->budgetExpenseCategories = implode(', ', $profile['expense_categories']);
+        $this->budgetExcludedIncomeCategories = implode(', ', $profile['excluded_income_categories'] ?? []);
+        $this->budgetSharingAlreadyInExpense = (bool)($profile['sharing_already_in_expense'] ?? false);
+        $this->audit()->record($cycle->organization_id, (int)auth()->id(), 'budget_profile.updated', 'cycle', $cycle->id);
         $this->prepareFinancialDraft();
-        \Filament\Notifications\Notification::make()->success()->title('Profil KPI disimpan untuk siklus ini.')->send();
+        \Filament\Notifications\Notification::make()->success()->title('Profil anggaran disimpan untuk siklus ini.')->send();
     }
 
     public function createCycle(): void
@@ -399,16 +403,16 @@ class RkaPlatformWorkspace extends Page
             'cycleName' => 'required|max:160', 'cycleYear' => 'required|integer|between:2000,2100',
             'cycleStart' => 'required|date', 'cycleEnd' => 'required|date|after:cycleStart',
         ]);
-        // Carry forward only validated, editable KPI category definitions.
+        // Carry forward only validated, editable budget category definitions.
         // Journal mappings, approvals, and financial decisions must never be inherited as approved.
         $settings = ['sharing_unit_approval_policy' => 'impact_based'];
         $previous = Cycle::where('organization_id', $this->orgId())
             ->where('year', '<', (int)$this->cycleYear)->orderByDesc('year')->first();
-        $oldProfile = ($previous?->settings ?? [])['kpi_profile'] ?? null;
+        $oldProfile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($previous) ?? null;
         if (is_array($oldProfile)) {
             try {
-                app(\App\Services\RkaPlatform\KpiBudgetPreviewService::class)->validateProfile($oldProfile);
-                $settings['kpi_profile'] = $oldProfile;
+                app(\App\Services\RkaPlatform\BudgetSummaryService::class)->validateProfile($oldProfile);
+                $settings['budget_profile'] = $oldProfile;
             } catch (ValidationException $exception) {
                 // A historical invalid profile cannot prevent a new cycle from being created.
             }
@@ -420,7 +424,7 @@ class RkaPlatformWorkspace extends Page
         ]);
         $this->cycleId = $cycle->id;
         $this->resetWorkspaceDrafts();
-        $this->loadKpiProfile();
+        $this->loadBudgetProfile();
         $this->audit()->record($this->orgId(), (int)auth()->id(), 'cycle.created', 'cycle', $cycle->id);
         \Filament\Notifications\Notification::make()->success()->title('Siklus RKA dibuat.')->send();
     }
@@ -431,7 +435,7 @@ class RkaPlatformWorkspace extends Page
         $this->resetWorkspaceDrafts();
         $this->cycleId = $id;
         $this->instanceId = $this->bookId = $this->sectionId = null;
-        $this->loadKpiProfile();
+        $this->loadBudgetProfile();
     }
 
     public function previewLegacy(): void
@@ -990,7 +994,7 @@ class RkaPlatformWorkspace extends Page
         if (!$titles || count($titles) > 100) throw ValidationException::withMessages(['templateSections' => '1–100 judul bagian diperlukan.']);
         $sections = [];
         $blockTypes = ['NARASI' => 'narrative', 'KONSOLIDASI' => 'consolidated',
-            'KPI' => 'unit_kpi', 'SHARING' => 'shared_cost', 'REKONSILIASI' => 'reconciliation'];
+            'ANGGARAN' => 'unit_budget', 'KPI' => 'unit_budget', 'SHARING' => 'shared_cost', 'REKONSILIASI' => 'reconciliation'];
         foreach ($titles as $i => $line) {
             $parts = array_map('trim', explode('|', $line, 2));
             $blockType = count($parts) === 2 ? ($blockTypes[strtoupper($parts[0])] ?? null) : 'narrative';
@@ -1026,7 +1030,8 @@ class RkaPlatformWorkspace extends Page
                 BookSection::create([
                     'book_id' => $book->id, 'code' => $section['code'],
                     'title' => $section['title'], 'position' => $i,
-                    'block_type' => $section['block_type'] ?? 'narrative',
+                    'block_type' => ($section['block_type'] ?? 'narrative') === 'unit_kpi'
+                        ? 'unit_budget' : ($section['block_type'] ?? 'narrative'),
                     'status' => ($section['block_type'] ?? 'narrative') === 'narrative' ? 'draft' : 'review',
                     'required' => (bool)($section['required'] ?? false),
                 ]);
@@ -1088,7 +1093,7 @@ class RkaPlatformWorkspace extends Page
             'canEditBook' => false, 'canApproveBookSection' => false, 'evidence' => collect(),
             'canPreviewLegacy' => false, 'legacyUnits' => collect(),
             'assignableRoles' => [],
-            'kpiPreview' => null,
+            'budgetPreview' => null,
             'accountMappings' => collect(), 'reconRuns' => collect(),
             'closingPolicies' => collect(), 'cycleApprovals' => collect(),
             'cycleClosings' => collect(), 'sharingDisputes' => collect(), 'disputePools' => collect(),
@@ -1173,7 +1178,7 @@ class RkaPlatformWorkspace extends Page
                 $data['materialityExceptions'] = DB::table('rka_close_exceptions')
                     ->where('organization_id',$orgId)->where('cycle_id',$cycle->id)
                     ->orderByDesc('id')->limit(30)->get();
-                $profile = ($cycle->settings ?? [])['kpi_profile'] ?? [];
+                $profile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycle) ?? [];
                 $knownCategories = array_merge($profile['income_categories'] ?? [], $profile['expense_categories'] ?? []);
                 $data['unmappedBudgetLines'] = BudgetLine::where('organization_id',$orgId)
                     ->where('cycle_id',$cycle->id)->where('status','approved')
@@ -1259,9 +1264,9 @@ class RkaPlatformWorkspace extends Page
             }
             $data['pools'] = $data['isFinance'] ? SharedPool::where('organization_id', $orgId)
                 ->where('cycle_id', $cycle->id)->orderByDesc('id')->get() : collect();
-            $kpiProfile = ($cycle->settings ?? [])['kpi_profile'] ?? null;
-            if ($data['isFinance'] && is_array($kpiProfile)) {
-                $data['kpiPreview'] = app(\App\Services\RkaPlatform\KpiBudgetPreviewService::class)->preview($cycle, $kpiProfile);
+            $budgetProfile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycle) ?? null;
+            if ($data['isFinance'] && is_array($budgetProfile)) {
+                $data['budgetPreview'] = app(\App\Services\RkaPlatform\BudgetSummaryService::class)->preview($cycle, $budgetProfile);
             }
             $data['conflicts'] = $data['isManager'] ? NarrativeConflict::where('organization_id', $orgId)
                 ->whereHas('instance', fn ($q) => $q->where('cycle_id', $cycle->id))

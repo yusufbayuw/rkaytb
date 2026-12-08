@@ -149,6 +149,7 @@ class RkaResource extends Resource
             ])->recordActions([
                 Actions\Action::make('duplikat')->label('Duplikat')->icon('heroicon-o-document-duplicate')
                     ->authorize(fn (RkaEntry $record): bool => static::canEdit($record))
+                    ->visible(fn (RkaEntry $record) => static::canEdit($record))
                     ->action(function (RkaEntry $record): void {
                         abort_unless(static::canEdit($record), 403);
                         $copy = $record->replicate(['depth', 'path', 'document_number', 'origin_source', 'origin_id', 'origin_snapshot', 'migration_hash', 'migration_issues']);
@@ -157,12 +158,15 @@ class RkaResource extends Resource
                         $copy->save();
                     }),
                 Actions\ViewAction::make()->authorize(fn (RkaEntry $record): bool => static::canView($record)),
-                Actions\EditAction::make()->authorize(fn (RkaEntry $record): bool => static::canEdit($record)),
-                Actions\DeleteAction::make()->authorize(fn (RkaEntry $record): bool => static::canDelete($record)),
+                Actions\EditAction::make()->authorize(fn (RkaEntry $record): bool => static::canEdit($record))
+                    ->visible(fn (RkaEntry $record): bool => static::canEdit($record)),
+                Actions\DeleteAction::make()->authorize(fn (RkaEntry $record): bool => static::canDelete($record))
+                    ->visible(fn (RkaEntry $record): bool => static::canDelete($record)),
             ])->headerActions([LegacyExportAction::make('export')])
             ->toolbarActions([
                 Actions\DeleteBulkAction::make()
                     ->authorize(fn (): bool => static::canDeleteAny())
+                    ->visible(fn (): bool => static::canDeleteAny())
                     ->authorizeIndividualRecords(fn (RkaEntry $record): bool => static::canDelete($record))
                     ->databaseTransaction(),
             ]);
