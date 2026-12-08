@@ -1380,7 +1380,7 @@
                 @endif
 
                 @if($books->count())
-                    <div id="rka-book-workflow" class="grid lg:grid-cols-3 gap-5">
+                    <div id="rka-book-workflow" class="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-5">
                         <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             <h3 class="font-semibold">Buku RKA</h3>
                             @foreach($books as $book)
@@ -1390,7 +1390,7 @@
                                 </button>
                             @endforeach
                         </div>
-                        <div class="lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                        <div class="min-w-0 lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             @if($bookId)
                                 @php
                                     $selectedBook = $books->firstWhere('id', $bookId);
@@ -1436,13 +1436,13 @@
                                     @elseif($selectedSection && ($selectedSection->block_type ?? 'narrative') !== 'narrative')
                                         @php $automaticSource = $selectedBook->status === 'published' ? $selectedBook->snapshot : $planningBookPreview; @endphp
                                         @if($automaticSource)
-                                            <div class="mt-3 space-y-2" aria-label="Isi bagian otomatis">
+                                            <div class="mt-3 min-w-0 max-w-full space-y-2" aria-label="Isi bagian otomatis">
                                                 @foreach(app(\App\Services\RkaPlatform\BookAutoContentService::class)->printTables($selectedSection->block_type, $automaticSource) as $table)
                                                     @if(!empty($table['detail_history']))
                                                         <details wire:ignore.self class="rounded-lg border border-gray-200 p-3 dark:border-gray-700" wire:key="history-{{ $bookId }}-{{ $table['sheet'] }}">
                                                             <summary class="cursor-pointer text-sm font-medium">{{ $table['title'] }} <span class="font-normal text-gray-500">({{ count($table['rows']) }} baris)</span></summary>
                                                     @elseif(isset($table['title']))<h4 class="text-sm font-medium">{{ $table['title'] }}</h4>@endif
-                                                    <div class="overflow-x-auto">
+                                                    <div class="min-w-0 max-w-full overflow-x-auto">
                                                         <table class="w-full text-sm">
                                                             <thead><tr>@foreach($table['headers'] as $header)<th class="p-1 text-left">{{ $header }}</th>@endforeach</tr></thead>
                                                             <tbody>@foreach($table['rows'] as $rowIndex => $row)<tr class="border-t dark:border-gray-600 {{ in_array($rowIndex,$table['subtotal_rows'] ?? [],true) ? 'font-semibold bg-gray-50 dark:bg-gray-800' : '' }}">

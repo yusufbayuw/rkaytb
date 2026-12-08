@@ -953,6 +953,11 @@ test('planning book reviews approved budget without closing or journal data', as
     const february = cashTable.getByRole('row').filter({ has: page.getByRole('cell', { name: '2037-02', exact: true }) });
     await expect(february).toContainText('849,50');
     await cashTable.screenshot({ path: info.outputPath('planning-cash-review.png') });
+    const viewport = page.viewportSize();
+    const approval = workspace.getByRole('button', { name: 'Pengantar', exact: true }).locator('..').getByRole('button', { name: 'Setujui', exact: true });
+    const box = await approval.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
     await workspace.getByRole('button', { name: 'Ringkasan Anggaran per Unit', exact: true }).click();
     const ratios = workspace.locator('[aria-label="Isi bagian otomatis"]').locator('table').filter({ has: page.getByText('Beban tanpa investasi / pendapatan (%)', { exact: true }) });
     await expect(ratios).toContainText('25,05');
