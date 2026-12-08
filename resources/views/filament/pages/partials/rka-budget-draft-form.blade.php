@@ -20,8 +20,8 @@
     @if($lineCalculationMode === 'quantity_price')
         <div class="grid gap-2 sm:grid-cols-3">
             <label class="text-sm">Satuan<input wire:model="lineMeasure" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Paket" /></label>
-            <label class="text-sm">Volume<input wire:model.blur="lineQuantity" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
-            <label class="text-sm">Harga satuan<input wire:model.blur="lineUnitPrice" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+            <label class="text-sm">Volume<input wire:model.live.blur="lineQuantity" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+            <label class="text-sm">Harga satuan<input wire:model.live.blur="lineUnitPrice" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
         </div>
         <p class="text-sm font-medium">Nominal otomatis: {{ \App\Support\RkaDecimal::display($this->calculatedLineAmount()) ?: '—' }}</p>
     @else
