@@ -284,4 +284,132 @@ class RkaPlatformSharingImpactTest extends TestCase
         $this->assertNotNull(DB::table('rka_shared_pool_impact_assessments')->find($case));
     }
 
+
+    public function test_revision_retains_approved_baseline_and_reuses_existing_unit_and_central_approval(): void
+    {
+        extract($this->fixture());
+        $govern = app(SharingImpactGovernance::class);
+        $consent = app(SharedPoolUnitConsentService::class);
+        $finance = app(FinancialApprovalService::class);
+        $service = app(\App\Services\RkaPlatform\SharedPoolRevisionService::class);
+        $recon = app(\App\Services\RkaPlatform\FinancialReconciliationService::class);
+        $baselineAssessment = $govern->propose($pool, $maker->id, 'baseline', 'approve', 'Original approval of all receiving units.');
+        $govern->approveAssessment($pool, $baselineAssessment, $owner->id);
+        $consent->sign($pool, $headA->id, (int) $pool->version);
+        $consent->sign($pool, $headB->id, (int) $pool->version);
+        $pool = $finance->approvePool($pool, $checker->id, (int) $pool->version);
+        $baselineVersion = $pool->version;
+        $baselineHash = $consent->allocationHash($pool);
+        $baselineRunId = $recon->prepare($cycle, $maker->id);
+        $baselineRun = (array) DB::table('rka_reconciliation_runs')->find($baselineRunId);
+        foreach ([
+            ['150.00', [$a->id => '1'], $baselineHash],
+            ['150.00', [$a->id => '1', $b->id => '2'], str_repeat('0', 64)],
+            ['0.00', [$a->id => '1', $b->id => '2'], $baselineHash],
+        ] as [$amount, $drivers, $hash]) {
+            try {
+                $service->submit($cycle, $pool->id, $maker->id, $amount, 'weighted', $drivers, 'Invalid revision request', $hash);
+                $this->fail('Invalid allocation revision was accepted.');
+            } catch (ValidationException $expected) {
+                $this->assertNotEmpty($expected->errors());
+            }
+        }
+        $this->assertSame('approved', $pool->fresh()->status);
+        $this->assertSame(0, \App\Models\RkaPlatform\SharedPoolRevision::count());
+
+        $page = Livewire::actingAs($maker)->test(RkaPlatformWorkspace::class)
+            ->call('selectCycle', $cycle->id)
+            ->call('beginPoolRevision', $pool->id)->assertHasNoErrors()
+            ->assertSet('poolAmount', '120.00')
+            ->set('poolAmount', '150.00')
+            ->set('poolRevisionReason', 'Penyesuaian biaya bersama')
+            ->call('createPool')->assertHasNoErrors()
+            ->assertSee('Revisi menunggu keputusan')->assertSee('Pagu berlaku: 120,00');
+        $revision = \App\Models\RkaPlatform\SharedPoolRevision::sole();
+        $pool->refresh();
+        $this->assertSame('draft', $pool->status);
+        $this->assertSame('150.00', $pool->amount);
+        $this->assertSame('120.00', $revision->baselinePool()->amount);
+        $this->assertSame($baselineVersion + 1, $pool->version);
+        $pending = $recon->calculate($cycle)['report'];
+        $this->assertContains('PENDING_SHARING_REVISION', array_column($pending['blockers'], 'code'));
+        $this->assertSame('40.00', collect($pending['unit_managerial'])->firstWhere('unit', $a->name)['plan_sharing']);
+        $this->assertSame('80.00', collect($pending['unit_managerial'])->firstWhere('unit', $b->name)['plan_sharing']);
+        $this->assertSame($baselineRun, (array) DB::table('rka_reconciliation_runs')->find($baselineRunId));
+
+        $assessment = $govern->forPool($pool);
+        $this->assertSame('approve', $assessment->review_tier);
+        $this->assertSame('draft', $assessment->status);
+        $this->assertSame('pending', $revision->status);
+        try {
+            $finance->approvePool($pool, $checker->id, (int) $pool->version);
+            $this->fail('Existing signatures must not approve a new revision.');
+        } catch (ValidationException $expected) {
+            $this->assertNotEmpty($expected->errors());
+        }
+        try {
+            app(SharedCostAllocator::class)->saveDraft($pool, $maker->id, app(TenantAccess::class), app(AuditTrail::class));
+            $this->fail('Pending revision must not be overwritten.');
+        } catch (ValidationException $expected) {
+            $this->assertNotEmpty($expected->errors());
+        }
+        Livewire::actingAs($headA)->test(RkaPlatformWorkspace::class)
+            ->call('selectCycle', $cycle->id)
+            ->assertSee('Berlaku 40.00')->assertSee('Usulan 50.00')->assertDontSee('Ajukan revisi alokasi');
+        $govern->approveAssessment($pool, $assessment->id, $owner->id);
+        $consent->sign($pool, $headA->id, (int) $pool->version);
+
+        // A withdrawal restores the exact previous version and all its original signatures.
+        Livewire::actingAs($maker)->test(RkaPlatformWorkspace::class)->call('selectCycle', $cycle->id)
+            ->call('withdrawPoolRevision', $pool->id, $revision->id)->assertHasNoErrors();
+        $this->assertSame('cancelled', $revision->fresh()->status);
+        $pool->refresh();
+        $this->assertSame('approved', $pool->status);
+        $this->assertSame($baselineVersion, $pool->version);
+        $this->assertSame($baselineHash, $consent->allocationHash($pool));
+        $consent->requireAll($pool, $cycle);
+        $this->assertNotContains('PENDING_SHARING_REVISION', array_column($recon->calculate($cycle)['report']['blockers'], 'code'));
+
+        $next = $service->submit($cycle, $pool->id, $maker->id, '150.00', 'weighted',
+            [$a->id => '1', $b->id => '2'], 'Revisi setelah pembatalan', $baselineHash);
+        $pool->refresh();
+        $this->assertGreaterThan($revision->version, $next->version);
+        $nextAssessment = $govern->forPool($pool);
+        $govern->approveAssessment($pool, $nextAssessment->id, $owner->id);
+        try {
+            $consent->sign($pool, $headA->id, (int) $revision->version);
+            $this->fail('A stale browser must not sign a different revision.');
+        } catch (ValidationException $expected) {
+            $this->assertStringContainsString('Versi alokasi berubah', $expected->getMessage());
+        }
+        $consent->sign($pool, $headB->id, (int) $pool->version);
+        try {
+            $finance->approvePool($pool, $checker->id, (int) $pool->version);
+            $this->fail('Cancelled-version signature must never be reused.');
+        } catch (ValidationException $expected) {
+            $this->assertNotEmpty($expected->errors());
+        }
+        $consent->sign($pool, $headA->id, (int) $pool->version);
+        try {
+            $finance->approvePool($pool, $checker->id, (int) $revision->version);
+            $this->fail('A stale browser must not approve a different revision.');
+        } catch (ValidationException $expected) {
+            $this->assertStringContainsString('Versi alokasi berubah', $expected->getMessage());
+        }
+        Livewire::actingAs($checker)->test(RkaPlatformWorkspace::class)
+            ->call('selectCycle', $cycle->id)
+            ->call('focusSharingPool', $pool->id)->assertHasNoErrors()
+            ->call('approvePool', $pool->id, (int) $pool->version)->assertHasNoErrors()
+            ->assertSee('Riwayat revisi');
+        $this->assertSame('approved', $next->fresh()->status);
+        $this->assertSame($checker->id, $next->fresh()->decided_by);
+        $this->assertSame('150.00', $pool->fresh()->amount);
+        $final = $recon->calculate($cycle)['report'];
+        $this->assertSame('50.00', collect($final['unit_managerial'])->firstWhere('unit', $a->name)['plan_sharing']);
+        $this->assertSame('100.00', collect($final['unit_managerial'])->firstWhere('unit', $b->name)['plan_sharing']);
+        $this->assertNotContains('PENDING_SHARING_REVISION', array_column($final['blockers'], 'code'));
+        $this->assertSame('draft', DB::table('rka_reconciliation_runs')->where('cycle_id', $cycle->id)->latest('version')->value('status'));
+        $this->assertSame($baselineRun, (array) DB::table('rka_reconciliation_runs')->find($baselineRunId));
+    }
+
 }

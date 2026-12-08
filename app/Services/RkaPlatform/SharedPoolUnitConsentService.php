@@ -62,20 +62,24 @@ class SharedPoolUnitConsentService
         return $ids;
     }
 
-    public function sign(SharedPool $pool, int $actor): void
+    public function sign(SharedPool $pool, int $actor, ?int $expectedVersion = null): void
     {
         $member = $this->access->membership($pool->organization_id, $actor);
         if (!in_array('unit_manager', $member->roles ?? [], true) || $member->unit_id === null) {
             throw new AuthorizationException('Persetujuan Sharing Budget memerlukan penanggung jawab unit terdampak.');
         }
 
-        DB::transaction(function () use ($pool, $actor, $member) {
+        DB::transaction(function () use ($pool, $actor, $member, $expectedVersion) {
             $locked = SharedPool::where('organization_id', $pool->organization_id)
                 ->whereKey($pool->id)->lockForUpdate()->firstOrFail();
             $cycle = Cycle::where('organization_id', $pool->organization_id)
                 ->whereKey($locked->cycle_id)->firstOrFail();
             if (!$this->isRequired($cycle) || $cycle->status !== 'draft' || $locked->status !== 'draft') {
                 throw ValidationException::withMessages(['pool' => 'Persetujuan unit tidak diperlukan atau alokasi sudah dikunci.']);
+            }
+            if ((app(SharedPoolRevisionService::class)->pending($locked) || $expectedVersion !== null) &&
+                $expectedVersion !== (int) $locked->version) {
+                throw ValidationException::withMessages(['pool' => 'Versi alokasi berubah. Buka kembali sebelum menyetujui.']);
             }
             if (($cycle->settings['sharing_unit_approval_policy'] ?? '') === 'impact_based') {
                 $assessment = app(SharingImpactGovernance::class)->approved($locked);

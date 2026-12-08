@@ -3,7 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\{Akun, Rka, RkaConsumable, RkaGaji, RkaMaintenance, RkaOperasional, RkaPendapatan, Setting, Unit, User};
-use App\Models\RkaPlatform\{BudgetLine, Cycle, Membership, Organization, Unit as OrganizationUnit};
+use App\Models\RkaPlatform\{BudgetLine, Cycle, Membership, Organization, SharedPool, Unit as OrganizationUnit};
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -102,6 +102,17 @@ class BrowserTestSeeder extends Seeder
             'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31',
             'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],
                 'expense_categories' => ['operasional', 'tunjangan', 'fixture-expense'], 'sharing_already_in_expense' => false]]]);
+        foreach (['desktop', 'mobile'] as $viewport) {
+            SharedPool::create([
+                'organization_id' => $reviewOrg->id, 'cycle_id' => $reviewCycle->id,
+                'code' => 'POOL-'.$viewport, 'name' => 'Biaya bersama fiktif '.$viewport,
+                'amount' => '120000.00', 'method' => 'weighted',
+                'drivers' => [$reviewUnit->id => 1, $otherUnit->id => 2],
+                'allocations' => [$reviewUnit->id => '40000.00', $otherUnit->id => '80000.00'],
+                'status' => 'approved', 'version' => 2, 'created_by' => $reviewMaker->id,
+                'approved_by' => $reviewUser->id, 'approved_at' => now(),
+            ]);
+        }
         $reviewBudget = ['organization_id' => $reviewOrg->id, 'cycle_id' => $reviewCycle->id,
             'unit_id' => $reviewUnit->id, 'account_code' => 'TEST-EXP',
             'category' => 'fixture-expense', 'amount' => '1234.56', 'created_by' => $reviewMaker->id];

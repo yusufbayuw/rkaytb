@@ -95,7 +95,7 @@ class TaskInboxService
             }
             foreach (SharedPool::where('organization_id', $org)->where('cycle_id', $cycle)
                 ->where('status','draft')->where('created_by','!=',$user)->limit(25)->get() as $pool) {
-                $add('pool:'.$pool->id, 'Periksa Sharing Budget', $pool->name, 'finance', $pool->id);
+                $add('pool:'.$pool->id, 'Periksa Sharing Budget', $pool->name, 'review_sharing_pool', $pool->id);
             }
             foreach (DB::table('rka_journal_account_mappings')->where('organization_id', $org)
                 ->where('cycle_id', $cycle)->where('active', false)->where('created_by','!=',$user)
