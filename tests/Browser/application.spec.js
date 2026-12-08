@@ -615,7 +615,11 @@ test('budget revision uses existing simulation and independent task review', asy
     await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
     const line = panel.getByLabel('Anggaran disetujui 1', { exact: true });
     const option = line.locator('option').filter({ hasText: name });
+    // A matching option may already be visible before the debounced search finishes.
+    // Wait for the server-filtered list, then for the selected baseline to render.
+    await expect(line.locator('option')).toHaveCount(2);
     await expect(option).toHaveCount(1);
+    await expect(line).toBeEnabled();
     await line.selectOption(await option.getAttribute('value'));
     await expect(panel.getByText('Nilai disetujui saat ini: Rp 250.000,00')).toBeVisible();
     await panel.getByRole('group', { name: 'Baris 1', exact: true }).getByLabel('Nilai baru setelah perubahan (IDR)').fill('275000.50');
@@ -645,7 +649,11 @@ test('budget revision uses existing simulation and independent task review', asy
     await opener.click();
     await panel.getByLabel('Unit simulasi', { exact: true }).selectOption({ label: 'Unit Inbox A' });
     await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
+    // A matching option may already be visible before the debounced search finishes.
+    // Wait for the server-filtered list, then for the selected baseline to render.
+    await expect(line.locator('option')).toHaveCount(2);
     await expect(option).toHaveCount(1);
+    await expect(line).toBeEnabled();
     await line.selectOption(await option.getAttribute('value'));
     await expect(panel.getByText('Nilai disetujui saat ini: Rp 275.000,50')).toBeVisible();
     await history.screenshot({ path: info.outputPath('budget-revision-applied.png') });
@@ -653,13 +661,20 @@ test('budget revision uses existing simulation and independent task review', asy
     // Reuse the same simulation and reviewer flow for an inter-unit transfer.
     await panel.getByLabel('Transfer ke unit lain (opsional)').selectOption({ label: 'Unit Inbox B' });
     await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
+    // A matching option may already be visible before the debounced search finishes.
+    // Wait for the server-filtered list, then for the selected baseline to render.
+    await expect(line.locator('option')).toHaveCount(2);
     await expect(option).toHaveCount(1);
+    await expect(line).toBeEnabled();
     await line.selectOption(await option.getAttribute('value'));
     const destinationName = 'Tujuan transfer fiktif ' + info.project.name;
+    await expect(panel.getByRole('group', { name: 'Anggaran asal', exact: true })).toContainText('Nilai disetujui saat ini: Rp 275.000,50');
     await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(destinationName);
     const destinationLine = panel.getByLabel('Anggaran disetujui 2', { exact: true });
     const destinationOption = destinationLine.locator('option').filter({ hasText: destinationName });
+    await expect(destinationLine.locator('option')).toHaveCount(2);
     await expect(destinationOption).toHaveCount(1);
+    await expect(destinationLine).toBeEnabled();
     await destinationLine.selectOption(await destinationOption.getAttribute('value'));
     await expect(panel.getByText('Nilai disetujui saat ini: Rp 275.000,50')).toBeVisible();
     await expect(panel.getByText('Nilai disetujui saat ini: Rp 100.000,00')).toBeVisible();

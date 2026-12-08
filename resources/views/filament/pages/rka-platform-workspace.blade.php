@@ -532,7 +532,8 @@
                                                         <div>
                                                             <label class="block text-xs font-medium" for="budget-simulation-line-{{ $index }}">Anggaran disetujui {{ $index + 1 }}</label>
                                                             <select id="budget-simulation-line-{{ $index }}" wire:model.live="budgetSimulationLines.{{ $index }}.id"
-                                                                class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900">
+                                                                wire:loading.attr="disabled" wire:target="budgetSimulationSearch,budgetSimulationUnit,budgetSimulationDestination"
+                                                                class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900 disabled:opacity-60">
                                                                 <option value="">Pilih baris anggaran</option>
                                                                 @foreach($lineChoices as $line)
                                                                     <option value="{{ $line->id }}">{{ $line->name }} · {{ $line->category }} · #{{ $line->id }}</option>
