@@ -101,6 +101,10 @@ class RkaPlatformWorkspace extends Page
     public string $lineAmount = '';
     public array $linePeriods = [];
     public ?int $lineUnitId = null;
+    public $budgetFile = null;
+    public ?int $budgetImportUnitId = null;
+    #[Locked]
+    public array $budgetImportPreview = [];
     public string $poolName = '';
     public string $poolCode = '';
     public string $poolAmount = '';
@@ -664,6 +668,51 @@ class RkaPlatformWorkspace extends Page
         } catch (ValidationException) {
             return null;
         }
+    }
+
+    public function updatedBudgetFile(): void
+    {
+        $this->budgetImportPreview = [];
+        $this->resetValidation('budgetFile');
+    }
+
+    public function updatedBudgetImportUnitId(): void
+    {
+        $this->budgetImportPreview = [];
+        $this->resetValidation();
+    }
+
+    public function downloadBudgetTemplate()
+    {
+        return app(\App\Services\RkaPlatform\BudgetSpreadsheetImporter::class)
+            ->template($this->cycle(), (int) auth()->id(), $this->budgetImportUnitId);
+    }
+
+    public function previewBudgetImport(): void
+    {
+        $this->budgetImportPreview = [];
+        $this->resetValidation();
+        $cycle = $this->cycle();
+        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance','unit_manager']);
+        $this->validate(['budgetFile' => 'required|file|mimes:xlsx|max:5120']);
+        $this->budgetImportPreview = app(\App\Services\RkaPlatform\BudgetSpreadsheetImporter::class)
+            ->preview($cycle, (int) auth()->id(), $this->budgetImportUnitId, $this->budgetFile);
+    }
+
+    public function commitBudgetImport(): void
+    {
+        $cycle = $this->cycle();
+        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance','unit_manager']);
+        $this->resetValidation();
+        $this->validate(['budgetFile' => 'required|file|mimes:xlsx|max:5120']);
+        $count = app(\App\Services\RkaPlatform\BudgetSpreadsheetImporter::class)
+            ->commit($cycle, (int) auth()->id(), $this->budgetImportUnitId, $this->budgetFile,
+                $this->budgetImportPreview['fingerprint'] ?? '');
+        $this->reset('budgetFile', 'budgetImportPreview');
+        if ($this->access()->hasRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance'])) {
+            $this->prepareFinancialDraft();
+        }
+        \Filament\Notifications\Notification::make()->success()->title($count.' rincian anggaran diimpor sebagai draf.')->send();
     }
 
     public function beginPoolRevision(int $id): void

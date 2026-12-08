@@ -1,0 +1,166 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Filament\Pages\RkaPlatformWorkspace;
+use App\Models\RkaPlatform\{BudgetLine, Cycle, Membership, Organization, Unit};
+use App\Models\User;
+use App\Services\RkaPlatform\{BudgetSpreadsheetImporter, FinancialApprovalService, BudgetSummaryService};
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx as XlsxWriter;
+use Tests\TestCase;
+
+class RkaPlatformBudgetImportTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function fixture(): array
+    {
+        $org = Organization::create(['name' => 'Import fixture', 'slug' => 'import-fixture']);
+        $a = Unit::create(['organization_id' => $org->id, 'name' => 'Unit A', 'code' => 'A']);
+        $b = Unit::create(['organization_id' => $org->id, 'name' => 'Unit B', 'code' => 'B']);
+        $cycle = Cycle::create(['organization_id' => $org->id, 'name' => 'RKA 2037', 'year' => 2037,
+            'starts_on' => '2037-01-01', 'ends_on' => '2037-12-31',
+            'settings' => ['budget_profile' => ['income_categories' => ['REV'], 'expense_categories' => ['COST']]]]);
+        $manager = User::factory()->create();
+        $finance = User::factory()->create();
+        $guest = User::factory()->create();
+        foreach ([[$manager,'unit_manager',$a->id],[$finance,'finance',null],[$guest,'contributor',$a->id]] as [$user,$role,$unit]) {
+            Membership::create(['organization_id' => $org->id, 'user_id' => $user->id, 'roles' => [$role], 'unit_id' => $unit, 'active' => true]);
+        }
+        return compact('org','a','b','cycle','manager','finance','guest');
+    }
+
+    private function file(array $rows): UploadedFile
+    {
+        $book = new Spreadsheet();
+        $sheet = $book->getActiveSheet();
+        $sheet->setTitle('Anggaran');
+        $sheet->fromArray([['Kategori','Uraian','Akun','Kelompok','Subkelompok','Satuan','Volume','Harga satuan','Nominal',
+            ...array_map(fn ($i) => sprintf('2037-%02d', $i), range(1,12))]], null, 'A1');
+        foreach ($rows as $i => $row) {
+            foreach ($row as $j => $value) {
+                if ($value !== null) $sheet->setCellValueExplicit([$j+1,$i+2], (string)$value,
+                    str_starts_with((string)$value,'=') ? DataType::TYPE_FORMULA : DataType::TYPE_STRING);
+            }
+        }
+        $path = tempnam(sys_get_temp_dir(), 'budget-import-');
+        try {
+            (new XlsxWriter($book))->save($path);
+            return UploadedFile::fake()->createWithContent('anggaran.xlsx', file_get_contents($path));
+        } finally {
+            $book->disconnectWorksheets();
+            unlink($path);
+        }
+    }
+
+    private function invalid(callable $callback, string $class = ValidationException::class): void
+    {
+        try {
+            $callback();
+            $this->fail('Import unexpectedly accepted.');
+        } catch (\Throwable $e) {
+            $this->assertInstanceOf($class, $e);
+        }
+    }
+
+    public function test_preview_and_atomic_import_reuse_draft_calculation_and_independent_approval(): void
+    {
+        extract($this->fixture());
+        $svc = app(BudgetSpreadsheetImporter::class);
+        $file = $this->file([
+            ['COST','Market Day','0042','Program','Acara','paket','7','1.25','8.75','5','3.75'],
+            ['REV','Pendapatan','0010','','','','','','12.50'],
+        ]);
+        $before = DB::table('rka_budget_lines')->count();
+        $page = Livewire::actingAs($manager)->test(RkaPlatformWorkspace::class)
+            ->set('budgetFile',$file)->call('previewBudgetImport')->assertHasNoErrors()
+            ->assertSee('2 rincian untuk Unit A');
+        $summary = $page->get('budgetImportPreview');
+        $this->assertSame(['COST'=>'8.75','REV'=>'12.50'],$summary['totals']);
+        $this->assertSame($before,BudgetLine::count());
+        $this->invalid(fn () => $svc->commit($cycle,$manager->id,null,$file,''));
+        $this->invalid(fn () => $svc->preview($cycle,$manager->id,$b->id,$file),AuthorizationException::class);
+        $this->invalid(fn () => $svc->preview($cycle,$guest->id,null,$file),AuthorizationException::class);
+        $changed = $this->file([['REV','Changed','0010','','','','','','5']]);
+        $this->invalid(fn () => $svc->commit($cycle,$manager->id,null,$changed,$summary['fingerprint']));
+        $this->assertSame($before,BudgetLine::count());
+        $page->call('commitBudgetImport')->assertHasNoErrors()->assertSet('budgetImportPreview',[]);
+        $this->assertSame(2,BudgetLine::count());
+        $cost = BudgetLine::where('category','COST')->sole();
+        $this->assertSame('0042',$cost->account_code);
+        $this->assertSame('8.75',$cost->amount);
+        $this->assertSame('5.00',$cost->period_amounts['2037-01']);
+        $this->assertSame('7.0000',$cost->metadata['budget_detail']['quantity']);
+        $this->assertSame('draft',$cost->status);
+        $this->assertSame($a->id,$cost->unit_id);
+        $this->invalid(fn () => $svc->preview($cycle,$finance->id,$a->id,$file));
+        $this->invalid(fn () => app(FinancialApprovalService::class)->approveBudget($cost,$manager->id),AuthorizationException::class);
+        foreach (BudgetLine::all() as $line) app(FinancialApprovalService::class)->approveBudget($line,$finance->id);
+        $report = app(BudgetSummaryService::class)->preview($cycle,BudgetSummaryService::profileFor($cycle));
+        $this->assertSame('8.75',$report['cost']);
+        $this->assertSame('12.50',$report['income']);
+        $cost->update(['amount'=>'9.00']);
+        $this->invalid(fn () => $svc->preview($cycle,$finance->id,$a->id,$this->file([
+            ['COST','Market Day','0042','Program','Acara','paket','7','1.25','8.75','5','3.75'],
+        ])));
+        $this->assertSame(2,BudgetLine::count());
+    }
+
+    public function test_invalid_rows_duplicate_rows_and_scope_changes_never_write_partial_drafts(): void
+    {
+        extract($this->fixture());
+        $svc = app(BudgetSpreadsheetImporter::class);
+        $valid = ['COST','A','0001','','','','','','10'];
+        foreach ([
+            [$valid,['COST','Wrong monthly','','','','','','','10','9']],
+            [$valid,['UNKNOWN','Unknown category','','','','','','','10']],
+            [$valid,['COST','Mismatch','','','','','2','5','11']],
+            [$valid,['COST','Formula','','','','','','','=1+1']],
+            [$valid,$valid],
+        ] as $rows) {
+            $this->invalid(fn () => $svc->preview($cycle,$manager->id,null,$this->file($rows)));
+            $this->assertSame(0,BudgetLine::count());
+        }
+        $file = $this->file([$valid]);
+        $summary = $svc->preview($cycle,$finance->id,$a->id,$file);
+        $this->invalid(fn () => $svc->commit($cycle,$finance->id,$b->id,$file,$summary['fingerprint']));
+        $cycle->update(['status'=>'closed']);
+        $this->invalid(fn () => $svc->commit($cycle,$finance->id,$a->id,$file,$summary['fingerprint']));
+        $this->assertSame(0,BudgetLine::count());
+    }
+
+    public function test_generated_template_has_cycle_headers_and_is_readable_by_importer(): void
+    {
+        extract($this->fixture());
+        $response = app(BudgetSpreadsheetImporter::class)->template($cycle,$manager->id,null);
+        $path = tempnam(sys_get_temp_dir(),'budget-template-');
+        ob_start();
+        $response->sendContent();
+        file_put_contents($path,ob_get_clean());
+        try {
+            $book = (new XlsxReader())->load($path);
+            $sheet = $book->getSheetByName('Anggaran');
+            $this->assertSame('2037-01',$sheet->getCell('J1')->getValue());
+            $this->assertSame('2037-12',$sheet->getCell('U1')->getValue());
+            $this->assertNotNull($book->getSheetByName('Panduan'));
+            $sheet->setCellValue('A2','COST')->setCellValue('B2','Template row')->setCellValueExplicit('C2','0001',DataType::TYPE_STRING)->setCellValue('I2',10);
+            (new XlsxWriter($book))->save($path);
+            $file = UploadedFile::fake()->createWithContent('template-filled.xlsx',file_get_contents($path));
+            $book->disconnectWorksheets();
+            $preview = app(BudgetSpreadsheetImporter::class)->preview($cycle,$manager->id,null,$file);
+            $this->assertSame(['COST'=>'10.00'],$preview['totals']);
+            $this->assertSame(0,BudgetLine::count());
+        } finally {
+            unlink($path);
+        }
+    }
+}

@@ -389,6 +389,7 @@
                         @if($cycleCurrent?->status === 'draft')
                             @if($budgetCategories)
                                 @include('filament.pages.partials.rka-budget-draft-form')
+                                @include('filament.pages.partials.rka-budget-import')
                             @else
                                 <p class="mt-2 text-sm">Keuangan perlu menetapkan kategori sebelum unit menyusun anggaran.</p>
                             @endif
@@ -749,6 +750,9 @@
                             <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="min-h-11 cursor-pointer py-2 font-medium">Siapkan draf anggaran</summary>
                                 @include('filament.pages.partials.rka-budget-draft-form')
+                                @if($cycleCurrent?->status === 'draft')
+                                    @include('filament.pages.partials.rka-budget-import')
+                                @endif
                             </details>
                             <details wire:ignore.self x-data
                                 x-on:rka-sharing-revision-editing.window="$el.open = true; $nextTick(() => document.getElementById('pool-amount')?.focus())"
