@@ -63,11 +63,14 @@ Untuk Buku RKA, pengguna membuat daftar judul bagian bebas. Awalan **NARASI|, KO
 
 ### Audit data historis tanpa mengubah data
 
-Perintah `php artisan rka:audit-legacy --json` membaca lima tabel legacy berhierarki dan melaporkan:
-- total leaf tidak sama dengan volume × harga;
+Perintah `php artisan rka:audit-legacy --json` membaca enam tabel arsip (termasuk Gaji manual) serta tabel RKA aktif `rka_entries`, dan melaporkan:
+- total leaf tidak sama dengan volume × harga (desimal eksak), nilai di luar rentang, total manual atau nominal bulanan tidak valid;
 - total induk dan kolom Januari–Desember tidak sesuai penjumlahan anak;
-- induk hilang, induk bukan parent, loop parent, hubungan lintas unit;
-- status `incomplete_scan` saat jumlah baris melebihi `--limit` (default 200000).
+- induk hilang, induk bukan parent, loop parent, hubungan lintas unit atau kategori, serta unit rujukan yang tidak ditemukan;
+- alokasi bulanan melebihi total sebagai temuan, dan jadwal belum lengkap atau flag migrasi historis sebagai catatan review terpisah;
+- status `incomplete_scan` saat jumlah baris melebihi `--limit` (default 200000). Agregat induk pada scan parsial tidak diklaim lengkap.
+
+Keluaran JSON memisahkan `active_issue_count`, `archive_issue_count`, dan `advisories_by_type`. Temuan arsip tidak otomatis berarti data aktif rusak; sebaliknya, arsip bersih tidak menjamin data aktif bersih. Flag migrasi historis tetap perlu ditinjau karena bisa merujuk masalah yang telah diselesaikan. Perintah bukan alat pemetaan otomatis unit/tahun/akun ke Workspace.
 
 Perintah ini **hanya SELECT** dan mengeluarkan jumlah temuan serta maksimal 30 sampel **ID record**, tanpa nama atau isi data pribadi. Gunakan `--strict` untuk exit code tidak nol bila terdapat anomali. Pada data historis yang berpotensi besar, jalankan pada salinan database terisolasi. Tidak ada pemutakhiran massal atau koreksi otomatis. Anomali pada data NULL/format angka lama dapat tetap memerlukan pemeriksaan bisnis.
 
@@ -105,13 +108,13 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 8. Lakukan **browser UAT** dan **visual QA DOCX/PDF/XLSX** pada banyak unit, bab panjang, tabel banyak halaman dan data organisasi riil. Bandingkan angka hingga sen, grafik, metadata, pagination dan kelengkapan bukti.
 9. Tetapkan mekanisme expand → reconcile → switch dan rollback dengan menjaga histori data lama. Penggantian sistem akuntansi tidak termasuk scope.
 
-## Kekurangan yang tetap harus ditangani sebelum produksi
+## Kekurangan dan batas cakupan yang perlu dievaluasi sebelum produksi
 
 - Konversi RKA existing dengan mapping unit/akun/tahun/parent-child dan koreksi nilai string yang diverifikasi, tanpa merusak histori.
 - Multi badan hukum, eliminasi antar-legal entity, koreksi jurnal lintas periode, transaksi pajak dan rekonsiliasi source ERP/API yang terautentikasi.
-- Pendorong biaya bersama tambahan, forecast, perbandingan anggaran multi-year, dan revisi anggaran/Sharing Budget approved yang memerlukan baseline dan versi formal baru. Eskalasi tier approval yang memindahkan tanggung jawab tetap diblokir tanpa mandat legal yang ditetapkan organisasi.
+- Pendorong biaya bersama tambahan, forecast, dan perbandingan anggaran multi-year tidak ditambahkan tanpa kebutuhan bisnis. Revisi anggaran, transfer antarunit, Sharing Budget dengan penerima yang sama, serta revisi jadwal bulanan valid sudah tersedia; batas lainnya dijelaskan pada tahap C/D di bawah. Eskalasi tier approval yang memindahkan tanggung jawab tetap diblokir tanpa mandat legal yang ditetapkan organisasi.
 - SLA/pengingat otomatis (meskipun tenggat manual dan eskalasi dua pejabat sudah ada), delegasi, role hierarchy dinamis, evidence antivirus, penetrasi keamanan.
-- Buku RKA dengan cover profesional, logo, layout style, tabel dan grafik builder, daftar isi otomatis dan pengujian di Word/Excel pembaca asli.
+- Buku RKA skema 3 telah memiliki identitas, daftar bagian, nomor halaman, tabel cetak terkelompok dan lampiran bulanan. Logo serta daftar isi dengan nomor halaman per bab belum tersedia; QA Word/Excel dan pemeriksaan dengan data organisasi nyata tetap diperlukan. Builder bebas bukan prasyarat jika keluaran standar diterima pengguna.
 - Lima model RKA legacy yang memiliki volume/harga dan hirarki kini menghitung total dan dua belas bulan saat save/delete dalam transaksi. Semua formatter tabelnya hanya membaca, dan setiap akses record Filament membatasi unit sesuai kebijakan lama. Model Gaji memiliki total manual dan tidak diubah formulanya. Tetap perlu **audit nonmutatif** atas nilai historis yang sudah stale, uji browser, serta uji bulk import/query-builder yang secara alami dapat melewati Eloquent model hooks; operasi koreksi histori harus disahkan dan dilakukan terpisah.
 
 **Batas finansial:** mesin angka saat ini memakai dua desimal untuk semua mata uang. Organisasi yang memakai presisi selain dua desimal (contohnya JPY atau KWD) memerlukan perluasan skema dan kalkulator sebelum digunakan untuk laporan resmi.
@@ -181,3 +184,8 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 - Lampiran Rencana bulanan dan worksheet Rencana Bulanan dihasilkan otomatis dari period_amounts anggaran disetujui dalam snapshot. Jadwal kosong atau tidak valid diberi status tersendiri; tidak ada prorata tahunan atau klaim kegiatan telah terlaksana. XLSX menyimpan nominal dengan lebih dari 15 digit signifikan sebagai teks agar presisi tidak hilang.
 - Tidak ada perubahan menu, role, template, input, approval, atau migrasi. Snapshot skema 1/2 tetap menggunakan tata letak dan nama lembar lama tanpa ditulis ulang. Ekspor tidak membaca data finansial hidup, dan publikasi tetap tunduk pada closing sah serta flag existing.
 - Logo yang belum dibekukan dalam snapshot, daftar isi dengan referensi halaman bab, dan verifikasi visual pada pembaca dokumen target tetap memerlukan QA; jangan memakai logo dari path hidup untuk dokumen terbit.
+
+
+## Kesiapan operasional (tahap F1)
+
+Audit yang sudah tersedia diperluas untuk mencakup RKA aktif, bukan hanya arsip. Tidak ada UI, role, konfigurasi atau migrasi baru. Gunakan [checklist penerimaan operasional](RKA_OPERATIONAL_ACCEPTANCE.md) pada salinan database terisolasi; hasil otomatis bukan persetujuan bisnis atau izin deploy. Publikasi dan pengingat email tetap dinonaktifkan secara default sampai disetujui.

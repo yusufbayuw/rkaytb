@@ -81,4 +81,4 @@ Pada release produksi, gunakan `composer install --no-dev --optimize-autoloader`
 
 Selesaikan login, akses peran/unit/organisasi, unggahan, ekspor, dan pengecekan angka secara lokal sebelum beralih ke release baru, lalu lakukan pemeriksaan singkat di production dalam jendela pemeliharaan. Jika perlu rollback, kembalikan pasangan kode, aset, konfigurasi, dan runtime PHP release sebelumnya; jangan menjalankan rollback migrasi atau `migrate:fresh` pada data produksi. Pulihkan database hanya melalui prosedur pemulihan yang telah diverifikasi.
 
-Rincian perubahan dan matriks penerimaan tersedia di [catatan upgrade](docs/LARAVEL_FILAMENT_UPGRADE.md). Aturan dan batas fungsi RKA tersedia di [dokumentasi platform](docs/RKA_WHITE_LABEL_IMPLEMENTATION.md).
+Rincian perubahan dan matriks penerimaan tersedia di [catatan upgrade](docs/LARAVEL_FILAMENT_UPGRADE.md). Sebelum GO LIVE, gunakan [checklist penerimaan operasional](docs/RKA_OPERATIONAL_ACCEPTANCE.md) untuk mencatat bukti verifikasi data, akses, dan alur bisnis. Aturan dan batas fungsi RKA tersedia di [dokumentasi platform](docs/RKA_WHITE_LABEL_IMPLEMENTATION.md).

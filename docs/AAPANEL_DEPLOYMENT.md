@@ -1,6 +1,6 @@
 # Rilis RKA pada aaPanel
 
-Lingkungan yang digunakan: lokal untuk pengujian, aaPanel untuk production, tanpa staging terpisah. Panduan ini menyiapkan langkah rilis; perubahan kode ini tidak mengakses atau melakukan deployment ke production.
+Lingkungan yang digunakan: lokal untuk pengujian dan aaPanel untuk production. Gunakan salinan database yang terisolasi untuk rehearsal sebelum rilis; bila belum ada staging permanen, siapkan lingkungan uji sementara yang tidak terhubung ke database produksi. Panduan ini menyiapkan langkah rilis; perubahan kode ini tidak mengakses atau melakukan deployment ke production.
 
 ## Konfigurasi situs
 
@@ -22,7 +22,7 @@ Terapkan pada konfigurasi situs yang sesuai tanpa membuat blok `location /` gand
 
 Di lokal, jalankan suite SQLite/MySQL, tes browser, `composer validate --strict`, audit dependensi, dan build produksi. Gunakan `composer.lock` dan `package-lock.json` yang sama. Node 24 diperlukan pada mesin build; bila aset dibangun lokal, server tidak perlu menjalankan Vite atau server Node.
 
-Simpan kode release lama beserta asetnya. Cadangkan database dan seluruh `storage/app`, `.env`, serta `APP_KEY` sebelum beralih. Unggah kode release baru dan `public/build` hasil build. Jangan unggah `.tools`, `node_modules`, data browser, atau runtime PHP Windows.
+Isi [checklist penerimaan operasional](RKA_OPERATIONAL_ACCEPTANCE.md) sebelum menentukan jendela rilis. Simpan kode release lama beserta asetnya. Cadangkan database dan seluruh `storage/app`, `.env`, serta `APP_KEY` sebelum beralih. Unggah kode release baru dan `public/build` hasil build. Jangan unggah `.tools`, `node_modules`, data browser, atau runtime PHP Windows.
 
 Untuk instalasi pertama, salin `.env.production.example` menjadi `.env` dan isi URL HTTPS, database serta kredensialnya. Buat database/user melalui aaPanel. Untuk upgrade, pertahankan `.env`, `APP_KEY`, dan berkas privat yang sudah ada. Direktori `storage` dan `bootstrap/cache` harus dapat ditulis oleh user situs dan user CLI yang melakukan rilis.
 

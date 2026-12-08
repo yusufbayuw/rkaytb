@@ -20,6 +20,15 @@ async function login(page, email = 'admin@example.test') {
     await expect(page.locator('h1').first()).toBeVisible();
 }
 
+async function switchUser(page, email) {
+    // Real logout invalidates the server session. Clearing cookies alone races
+    // with late Livewire responses that can restore the previous session cookie.
+    await page.goto('/admin');
+    await page.locator('.fi-account-widget-logout-form button[type=submit]:visible').click();
+    await expect(page).toHaveURL(/\/admin\/login$/);
+    await login(page, email);
+}
+
 async function rkaCategory(page, name = 'Investasi') {
     await page.goto(routes().RkaResource);
     await categoryFilter(page, name);
@@ -273,8 +282,7 @@ test('Shield roles and superadmin system pages work without exposing operational
     await expect(page.getByText('Browser plugin log', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /Clear|Hapus|Bersihkan/ })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('system-logs.png'), fullPage: true });
-    await page.context().clearCookies();
-    await login(page, 'finance@example.test');
+    await switchUser(page, 'finance@example.test');
     for (const path of ['activities', 'health', 'logs']) expect((await page.goto(`/admin/system/${path}`)).status()).toBe(403);
 });
 
@@ -462,8 +470,7 @@ test('budget review gives one primary action without hiding available setup', as
     await expect(row).toContainText('1234.56');
     await page.screenshot({ path: info.outputPath('budget-review-author.png'), fullPage: true });
 
-    await page.context().clearCookies();
-    await login(page, 'reviewer@example.test');
+    await switchUser(page, 'reviewer@example.test');
     await openWorkspace();
     await expect(row).toContainText('Anda dapat meninjau draf ini.');
     await expect(row.getByRole('button')).toHaveCount(1);
@@ -691,8 +698,7 @@ test('budget revision uses existing simulation and independent task review', asy
     await expect(row.getByRole('button', { name: 'Setujui dan terapkan' })).toHaveCount(0);
     await expect(row.getByRole('button', { name: 'Batalkan pengajuan' })).toBeVisible();
 
-    await page.context().clearCookies();
-    await login(page, 'inbox-reviewer@example.test');
+    await switchUser(page, 'inbox-reviewer@example.test');
     await page.goto('/admin/rka-platform-workspace');
     await selectFixtureCycle();
     const task = page.locator('#rka-my-tasks').getByText(reason, { exact: true }).locator('../..');
@@ -748,8 +754,7 @@ test('budget revision uses existing simulation and independent task review', asy
     await expect(transfer).toContainText('Rp 125.000,50');
     await expect(transfer.getByRole('button', { name: 'Setujui dan terapkan' })).toHaveCount(0);
 
-    await page.context().clearCookies();
-    await login(page, 'inbox-maker@example.test');
+    await switchUser(page, 'inbox-maker@example.test');
     await page.goto('/admin/rka-platform-workspace');
     await selectFixtureCycle();
     const transferTask = page.locator('#rka-my-tasks').getByText(transferReason, { exact: true }).locator('../..');
@@ -771,8 +776,10 @@ test('sharing revision keeps approved baseline and uses existing review inbox', 
     const panel = sharing.locator('..');
     await budget.click();
     await sharing.click();
-    const name = 'Biaya bersama fiktif ' + info.project.name;
-    const reason = 'Penyesuaian biaya ' + info.project.name;
+    // A failed attempt may have committed a proposal. Never reuse its cost pool.
+    const suffix = info.project.name + (info.retry ? '-retry' : '');
+    const name = 'Biaya bersama fiktif ' + suffix;
+    const reason = 'Penyesuaian biaya ' + suffix;
     const row = panel.getByRole('article').filter({ has: page.getByText(name, { exact: true }) });
     await expect(row).toContainText('Nominal: 120.000,00');
     await row.getByRole('button', { name: 'Revisi alokasi', exact: true }).click();
@@ -786,8 +793,7 @@ test('sharing revision keeps approved baseline and uses existing review inbox', 
     await expect(row).toContainText('100.000,00');
     await expect(row.getByRole('button', { name: 'Setujui Alokasi', exact: true })).toHaveCount(0);
     await expect(row.getByRole('button', { name: 'Batalkan revisi', exact: true })).toBeVisible();
-    await page.context().clearCookies();
-    await login(page, 'inbox-reviewer@example.test');
+    await switchUser(page, 'inbox-reviewer@example.test');
     await page.goto('/admin/rka-platform-workspace');
     const task = page.locator('#rka-my-tasks').getByText(name, { exact: true }).locator('../..');
     await task.getByRole('button', { name: 'Tinjau alokasi', exact: true }).click();

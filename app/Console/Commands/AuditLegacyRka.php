@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Support\RkaDecimal;
 use Illuminate\Console\Command;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -19,11 +21,11 @@ class AuditLegacyRka extends Command
         {--strict : Exit with failure when anomalies are found}
         {--limit=200000 : Maximum number of rows to scan per legacy table}';
 
-    protected $description = 'Audit legacy RKA totals and hierarchy without changing any data.';
+    protected $description = 'Audit archived and active RKA totals and hierarchy without changing any data.';
 
     private const TABLES = [
         'rkas', 'rka_maintenances', 'rka_consumables',
-        'rka_operasionals', 'rka_pendapatans',
+        'rka_operasionals', 'rka_pendapatans', 'rka_gajis', 'rka_entries',
     ];
 
     private const MONTHS = [
@@ -33,6 +35,7 @@ class AuditLegacyRka extends Command
 
     private array $counts = [];
     private array $samples = [];
+    private array $advisories = [];
 
     public function handle(): int
     {
@@ -45,12 +48,13 @@ class AuditLegacyRka extends Command
         if ($this->option('json')) {
             $this->line(json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         } else {
-            $this->info('READ-ONLY legacy RKA audit (no records were changed).');
+            $this->info('READ-ONLY RKA archive and active entry audit (no records were changed).');
             foreach ($result['table_summary'] as $table => $stats) {
                 $this->line($table.': '.$stats['scanned'].' scanned'.($stats['truncated'] ? ' (INCOMPLETE)' : ''));
             }
             foreach ($result['issues_by_type'] as $key => $count) $this->warn($key.': '.$count);
-            $this->info('Total findings: '.$result['issue_count']);
+            $this->info('Total findings: '.$result['issue_count'].' (active: '.$result['active_issue_count'].', archives: '.$result['archive_issue_count'].')');
+            foreach ($result['advisories_by_type'] as $key => $count) $this->line('Review: '.$key.': '.$count);
         }
         return ($this->option('strict') && $result['issue_count'] > 0)
             ? self::FAILURE : self::SUCCESS;
@@ -68,18 +72,31 @@ class AuditLegacyRka extends Command
         }
         $this->counts = [];
         $this->samples = [];
+        $this->advisories = [];
         $tables = [];
+        $activeCategories = Schema::hasTable('rka_categories')
+            ? DB::table('rka_categories')->get(['id', 'calculation_mode', 'direction'])->keyBy('id') : collect();
+        $unitIds = Schema::hasTable('units')
+            ? array_fill_keys(DB::table('units')->pluck('id')->map(fn ($id) => (string) $id)->all(), true) : [];
         foreach (self::TABLES as $table) {
             if (!Schema::hasTable($table)) {
                 $this->issue($table, 0, 'missing_table');
                 continue;
             }
 
-            $rows = DB::table($table)->orderBy('id')->limit($limit + 1)
-                ->get(array_merge(
-                    ['id','parent_id','is_parent','unit_nama','volume','harga_satuan','total'],
-                    self::MONTHS
-                ));
+            $active = $table === 'rka_entries';
+            $manualArchive = $table === 'rka_gajis';
+            $fields = ['id', 'unit_nama', 'total', ...self::MONTHS];
+            if (!$manualArchive) $fields = [...$fields, 'parent_id', 'is_parent', 'volume', 'harga_satuan'];
+            if ($active) $fields = [...$fields, 'category_id', 'migration_issues'];
+            $rows = DB::table($table)->orderBy('id')->limit($limit + 1)->get($fields);
+            if ($manualArchive) {
+                foreach ($rows as $row) {
+                    $row->parent_id = null;
+                    $row->is_parent = false;
+                    $row->volume = $row->harga_satuan = null;
+                }
+            }
             $truncated = $rows->count() > $limit;
             if ($truncated) {
                 $this->issue($table, 0, 'incomplete_scan');
@@ -96,11 +113,25 @@ class AuditLegacyRka extends Command
             }
             foreach ($nodes as $row) {
                 $id = (int)$row->id;
+                $mode = $manualArchive ? 'manual' : 'quantity_price';
+                if ($active) {
+                    $category = $activeCategories->get($row->category_id);
+                    $mode = $category->calculation_mode ?? null;
+                    if (!$category || !in_array($mode, ['manual', 'quantity_price'], true) ||
+                        !in_array($category->direction, ['income', 'expense'], true)) {
+                        $this->issue($table, $id, 'invalid_category');
+                    }
+                    if (!isset($unitIds[(string) $row->unit_nama])) $this->issue($table, $id, 'missing_unit');
+                    if (!empty(json_decode($row->migration_issues ?? '[]', true))) {
+                        // Historical migration flags are evidence for review, not proof that an issue persists.
+                        $this->advisory($table, 'historical_migration_flag');
+                    }
+                }
                 if ($row->parent_id !== null) {
                     $visited = [$id => true];
                     $cursor = (int)$row->parent_id;
                     $depth = 0;
-                    while ($cursor > 0 && $depth++ <= 100) {
+                    while ($cursor !== null && $depth++ < 100) {
                         if (isset($visited[$cursor])) {
                             $this->issue($table, $id, 'cyclic_hierarchy');
                             break;
@@ -119,19 +150,52 @@ class AuditLegacyRka extends Command
                             $this->issue($table, $id, 'cross_unit_parent');
                             break;
                         }
-                        $cursor = $parent->parent_id === null ? 0 : (int)$parent->parent_id;
+                        if ($active && (int) $parent->category_id !== (int) $row->category_id) {
+                            $this->issue($table, $id, 'cross_category_parent');
+                            break;
+                        }
+                        $cursor = $parent->parent_id === null ? null : (int)$parent->parent_id;
                     }
-                    if ($depth > 101) $this->issue($table, $id, 'hierarchy_too_deep');
+                    if ($depth > 100) $this->issue($table, $id, 'hierarchy_too_deep');
                 }
 
-                if (!(bool)$row->is_parent && $row->volume !== null && $row->harga_satuan !== null) {
-                    if (!$this->numericInput($row->volume) || !$this->numericInput($row->harga_satuan)) {
-                        $this->issue($table, $id, 'invalid_leaf_input');
-                    } else {
-                        $expected = (int)round((float)$row->volume * (float)$row->harga_satuan * 100);
-                        $actual = $this->cents($row->total);
-                        if ($actual === null) $this->issue($table, $id, 'invalid_leaf_total');
-                        elseif ($expected !== $actual) $this->issue($table, $id, 'stale_leaf_total');
+                if (!(bool) $row->is_parent) {
+                    $actual = $this->amount($row->total, false);
+                    if ($actual === null) $this->issue($table, $id, 'invalid_leaf_total');
+                    if ($mode === 'quantity_price') {
+                        if (!$this->numericInput($row->volume) || !$this->numericInput($row->harga_satuan)) {
+                            // Archived incomplete rows may have been preserved deliberately; flag without repairing.
+                            $this->issue($table, $id, 'invalid_leaf_input');
+                        } else {
+                            try {
+                                $expected = RkaDecimal::round(bcmul(trim((string) $row->volume), trim((string) $row->harga_satuan), 8));
+                                if ($actual !== null && bccomp($expected, $actual, 2) !== 0) {
+                                    $this->issue($table, $id, 'stale_leaf_total');
+                                }
+                            } catch (ValidationException) {
+                                $this->issue($table, $id, 'leaf_total_out_of_range');
+                            }
+                        }
+                    }
+                    if ($active && $mode === 'manual' && ($row->volume !== null || $row->harga_satuan !== null)) {
+                        $this->issue($table, $id, 'unexpected_manual_inputs');
+                    }
+                    $planned = '0.00';
+                    $validMonths = true;
+                    foreach (self::MONTHS as $month) {
+                        $amount = $this->amount($row->$month, true);
+                        if ($amount === null) {
+                            $this->issue($table, $id, 'invalid_monthly_amount');
+                            $validMonths = false;
+                            break;
+                        }
+                        $planned = bcadd($planned, $amount, 2);
+                    }
+                    if ($validMonths && $actual !== null) {
+                        // A partial schedule is a planning gap, not financial corruption.
+                        $comparison = bccomp($planned, $actual, 2);
+                        if ($comparison > 0) $this->issue($table, $id, 'monthly_plan_exceeds_total');
+                        elseif ($comparison < 0) $this->advisory($table, 'monthly_plan_incomplete');
                     }
                 }
             }
@@ -140,42 +204,49 @@ class AuditLegacyRka extends Command
                 if (!(bool)$row->is_parent) continue;
                 $id = (int)$row->id;
                 $dependents = $children[$id] ?? [];
-                if (!$dependents) continue;
+                if (!$dependents && !$active) continue;
+                // A partial scan cannot establish the complete child set.
+                if ($truncated) continue;
                 foreach (array_merge(['total'], self::MONTHS) as $field) {
-                    $total = 0;
+                    $total = '0.00';
                     $valid = true;
                     foreach ($dependents as $child) {
-                        $value = $this->cents($child->$field);
+                        $value = $this->amount($child->$field, $field !== 'total');
                         if ($value === null) {
                             $valid = false;
                             break;
                         }
-                        if ($value > 0 && $total > PHP_INT_MAX - $value) {
+                        $total = bcadd($total, $value, 2);
+                        if (bccomp($total, '999999999999999.99', 2) > 0) {
                             $valid = false;
                             break;
                         }
-                        $total += $value;
                     }
                     if (!$valid) {
                         $this->issue($table, $id, 'unverifiable_'.$field);
                         continue;
                     }
-                    $stored = $this->cents($row->$field);
+                    $stored = $this->amount($row->$field, $field !== 'total');
                     if ($stored === null) $this->issue($table, $id, 'invalid_parent_'.$field);
-                    elseif ($stored !== $total) $this->issue($table, $id, 'stale_parent_'.$field);
+                    elseif (bccomp($stored, $total, 2) !== 0) $this->issue($table, $id, 'stale_parent_'.$field);
                 }
             }
 
             $tables[$table] = [
                 'scanned' => count($nodes), 'truncated' => $truncated,
                 'rows_with_children' => count($children),
+                'scope' => $active ? 'active' : 'archive',
             ];
         }
 
+        $activeIssues = array_sum(array_filter($this->counts, fn ($key) => str_starts_with($key, 'rka_entries:'), ARRAY_FILTER_USE_KEY));
         return [
             'mode' => 'READ_ONLY',
             'table_summary' => $tables,
             'issue_count' => array_sum($this->counts),
+            'active_issue_count' => $activeIssues,
+            'archive_issue_count' => array_sum($this->counts) - $activeIssues,
+            'advisories_by_type' => $this->advisories,
             'issues_by_type' => $this->counts,
             'sample_ids_only' => $this->samples,
         ];
@@ -190,16 +261,21 @@ class AuditLegacyRka extends Command
         }
     }
 
-    private function cents(mixed $value): ?int
+    private function advisory(string $table, string $code): void
     {
-        $raw = trim((string)$value);
-        if ($value === null || !preg_match('/^(-?)(\d{1,15})(?:\.(\d{1,2}))?$/', $raw, $parts)) {
+        $key = $table.':'.$code;
+        $this->advisories[$key] = ($this->advisories[$key] ?? 0) + 1;
+    }
+
+    private function amount(mixed $value, bool $allowBlank): ?string
+    {
+        if ($value === null || trim((string) $value) === '') return $allowBlank ? '0.00' : null;
+        try {
+            // Match the decimal reader used by active RKA entries, not binary floats.
+            return RkaDecimal::stored($value);
+        } catch (ValidationException) {
             return null;
         }
-        $whole = (int)$parts[2];
-        $fraction = (int)str_pad($parts[3] ?? '', 2, '0');
-        $amount = $whole * 100 + $fraction;
-        return $parts[1] === '-' ? -$amount : $amount;
     }
 
     private function numericInput(mixed $value): bool
