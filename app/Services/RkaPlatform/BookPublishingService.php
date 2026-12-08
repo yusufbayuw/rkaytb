@@ -133,7 +133,7 @@ class BookPublishingService
                     ->where('kind', 'planning')->where('status', 'published')->orderByDesc('id')->get()
                     ->sortByDesc(fn ($item) => (int) ($item->snapshot['planning_version'] ?? 0))->first();
                 $snapshot = $plan + [
-                    'reporting_schema_version' => 9, 'document_kind' => 'planning',
+                    'reporting_schema_version' => 10, 'document_kind' => 'planning',
                     'planning_version' => (int) ($prior?->snapshot['planning_version'] ?? 0) + 1,
                     'supersedes_book_id' => $prior?->id, 'template_id' => $book->template_id, 'title' => $book->title,
                     'sections' => $this->sectionSnapshot($sections),

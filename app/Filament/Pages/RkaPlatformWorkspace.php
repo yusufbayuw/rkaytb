@@ -158,6 +158,11 @@ class RkaPlatformWorkspace extends Page
     public string $budgetExcludedIncomeCategories = '';
     public bool $budgetSharingAlreadyInExpense = false;
     public bool $budgetAdvanced = false;
+    public bool $cashProjectionConfirmed = false;
+    public string $cashOpeningBalance = '';
+    public string $cashOpeningReference = '';
+    public string $cashNoncashCategories = '';
+
     public ?int $memberUnitId = null;
     public string $mappingSource = 'primary';
     public string $mappingAccount = '';
@@ -392,6 +397,32 @@ class RkaPlatformWorkspace extends Page
         $this->budgetInvestmentCategories = implode(', ', $profile['investment_categories'] ?? []);
         $this->budgetSharingAlreadyInExpense = (bool)($profile['sharing_already_in_expense'] ?? false);
         $this->cycleCloseRisk = ($cycle?->settings ?? [])['close_risk'] ?? 'normal';
+        $this->loadCashProjection($cycle);
+    }
+
+    private function loadCashProjection(?Cycle $cycle): void
+    {
+        $this->reset('cashProjectionConfirmed','cashOpeningBalance','cashOpeningReference','cashNoncashCategories');
+        if (!$cycle || !$this->access()->hasRole($cycle->organization_id,(int)auth()->id(),['owner','admin','finance'])) return;
+        $cash = ($cycle->settings ?? [])[\App\Services\RkaPlatform\PlanningCashProjection::KEY] ?? null;
+        if (!is_array($cash)) return;
+        $this->cashProjectionConfirmed = ($cash['confirmed'] ?? null) === true;
+        $this->cashOpeningBalance = is_string($cash['opening_balance'] ?? null) ? $cash['opening_balance'] : '';
+        $this->cashOpeningReference = is_string($cash['reference'] ?? null) ? $cash['reference'] : '';
+        $codes = $cash['noncash_categories'] ?? [];
+        $this->cashNoncashCategories = is_array($codes) ? implode(', ',array_filter($codes,'is_string')) : '';
+    }
+
+    public function saveCashProjection(): void
+    {
+        $this->access()->requireRole($this->orgId(),(int)auth()->id(),['owner','admin','finance']);
+        $this->validate([
+            'cashOpeningBalance'=>'string|max:24','cashOpeningReference'=>'string|max:180','cashNoncashCategories'=>'string|max:16300',
+        ]);
+        app(\App\Services\RkaPlatform\PlanningCashProjection::class)->save($this->cycle(),(int)auth()->id(),
+            $this->cashProjectionConfirmed,$this->cashOpeningBalance,$this->cashOpeningReference,$this->cashNoncashCategories);
+        $this->loadCashProjection($this->cycle());
+        \Filament\Notifications\Notification::make()->success()->title('Asumsi proyeksi kas disimpan.')->send();
     }
 
     public function saveBudgetProfile(): void

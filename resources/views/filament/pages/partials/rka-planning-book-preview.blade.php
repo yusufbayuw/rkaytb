@@ -34,5 +34,13 @@
             </tbody>
         </table>
     </div>
+    @if(isset($report['cash_projection']))
+        @php $cash = $report['cash_projection']; @endphp
+        @if($cash['status'] === 'available')
+            <p class="text-sm font-medium">Proyeksi saldo akhir kas: {{ \App\Support\RkaDecimal::display($cash['closing_balance']) }} · {{ $cash['deficit_months'] }} bulan saldo negatif (skenario anggaran).</p>
+        @else
+            <p class="text-xs text-gray-500">Proyeksi kas: {{ $cash['message'] }}</p>
+        @endif
+    @endif
     <p class="text-xs text-gray-500">Sharing {{ $report['profile']['sharing_already_in_expense'] ? 'sudah termasuk belanja' : 'ditambahkan pada beban rencana' }}. Realisasi tidak disajikan di dokumen perencanaan.</p>
 </details>

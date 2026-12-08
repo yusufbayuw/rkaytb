@@ -7,7 +7,7 @@ use App\Support\RkaDecimal;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-/** Planning figures only. No journals, actuals, closing, or fabricated cash projections. */
+/** Planning figures and explicit, frozen cash assumptions; never fabricate cash or actuals. */
 class PlanningBookReport
 {
     private function fail(string $message): never
@@ -145,7 +145,7 @@ class PlanningBookReport
             $report['note'] .= ' '.$report['draft_notice'];
         }
         $data = [
-            'document_kind'=>'planning', 'reporting_schema_version'=>9,
+            'document_kind'=>'planning', 'reporting_schema_version'=>10,
             'organization_name'=>$org->name, 'brand_name'=>$org->brand_name ?: $org->name,
             'cycle_name'=>$cycle->name, 'organization_id'=>$org->id, 'cycle_id'=>$cycle->id,
             'currency'=>$org->currency, 'brand_color'=>$org->primary_color,
@@ -179,6 +179,8 @@ class PlanningBookReport
         $data['financial_report']['historical'] = $history['tables'];
         $data['financial_report']['historical_fingerprints'] = $history['fingerprints'];
         $data['financial_report']['note'] .= ' '.$history['note'];
+        $cash = app(PlanningCashProjection::class)->build($cycle,$data);
+        $data['financial_report']['cash_projection'] = $cash;
         // Include approval identities and revision-sensitive source attributes even when totals are unchanged.
         $data['planning_source_hash'] = hash('sha256', json_encode([
             $data, $cycle->getAttributes(), $budgets->map->getAttributes()->all(),
