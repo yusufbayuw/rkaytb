@@ -1303,24 +1303,32 @@
                     </details>
                 @endif
 
-                @if($isManager)
+                @if($isManager || $canEditBook)
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Template Buku RKA Dinamis</summary>
                         <div class="grid lg:grid-cols-2 gap-5 mt-4">
+                            @if($isManager)
                             <form wire:submit.prevent="createTemplate" class="space-y-2">
                                 <h3 class="font-medium">Template Baru</h3>
                                 <input wire:model="templateName" placeholder="Nama template" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
                                 <textarea wire:model="templateSections" rows="5" placeholder="Satu judul per baris. Contoh: ANGGARAN|Ringkasan Anggaran dan Realisasi" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
                                 <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Template</button>
                             </form>
+                            @endif
                             <form wire:submit.prevent="createBook" class="space-y-2">
                                 <h3 class="font-medium">Buku RKA dari Template</h3>
-                                <select wire:model="newTemplateId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
+                                <select aria-label="Template buku" wire:model="newTemplateId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
                                     <option value="">Pilih template</option>
                                     @foreach($templates as $template)
                                         <option value="{{ $template->id }}">{{ $template->name }} (v{{ $template->version }})</option>
                                     @endforeach
                                 </select>
+                                <label class="block text-sm">Jenis dokumen
+                                    <select aria-label="Jenis dokumen" wire:model="bookKind" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                        <option value="planning">RKA perencanaan</option>
+                                        <option value="closing">Laporan akhir tahun (closing)</option>
+                                    </select>
+                                </label>
                                 <input wire:model="bookTitle" placeholder="Judul buku" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
                                 <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Buat Buku</button>
                             </form>
@@ -1335,47 +1343,97 @@
                             @foreach($books as $book)
                                 <button wire:click="selectBook({{ $book->id }})"
                                     class="w-full text-left border dark:border-gray-600 rounded-lg p-3 mt-2 text-sm {{ $bookId === $book->id ? 'border-primary-500' : '' }}">
-                                    {{ $book->title }} · {{ $book->status }}
+                                    {{ $book->title }} · {{ $book->kind === 'planning' ? 'Perencanaan' : 'Laporan akhir tahun' }} · {{ $book->status === 'published' ? 'Terbit' : 'Draf' }}
                                 </button>
                             @endforeach
                         </div>
                         <div class="lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             @if($bookId)
+                                @php
+                                    $selectedBook = $books->firstWhere('id', $bookId);
+                                    $planHash = $planningBookPreview['planning_source_hash'] ?? '';
+                                    $isPlan = $selectedBook?->kind === 'planning';
+                                @endphp
                                 <h3 class="font-semibold">Editor dan Review Buku</h3>
+                                @if($isPlan && $selectedBook->status === 'draft')
+                                    @if($planningBookError)
+                                        <p class="mt-2 text-sm text-amber-700 dark:text-amber-300">{{ $planningBookError }}</p>
+                                    @elseif($planningBookPreview)
+                                        @include('filament.pages.partials.rka-planning-book-preview')
+                                    @endif
+                                @endif
                                 <div class="space-y-2 mt-3">
                                     @foreach($bookSections as $section)
                                         <div class="flex flex-wrap items-center justify-between gap-2 border-b dark:border-gray-600 py-2 text-sm">
                                             <button wire:click="selectSection({{ $section->id }})" class="text-left underline">{{ $section->title }}</button>
-                                            <span>{{ $section->status }}</span>
-                                            @if($canApproveBookSection && $section->status === 'review' && $section->last_edited_by !== auth()->id())
-                                                <button wire:click="approveSection({{ $section->id }})" class="px-2 py-1 border rounded">Setujui</button>
+                                            @php
+                                                $stalePlanSection = $isPlan && $section->status === 'approved' &&
+                                                    (!$planHash || ($section->source_references['planning_source_hash'] ?? '') !== $planHash) &&
+                                                    $selectedBook?->status === 'draft';
+                                            @endphp
+                                            <span>{{ $stalePlanSection ? 'Tinjau ulang' : $section->status }}</span>
+                                            @if($selectedBook?->status === 'draft' && $canApproveBookSection &&
+                                                ($section->status === 'review' || $stalePlanSection) && (int)$section->last_edited_by !== (int)auth()->id() &&
+                                                (!$isPlan || $planHash))
+                                                <button wire:click="approveSection({{ $section->id }}{{ $isPlan ? ', \''.\App\Services\RkaPlatform\BookPublishingService::reviewFingerprint($section, $planHash).'\'' : '' }})" class="px-2 py-1 border rounded">{{ $stalePlanSection ? 'Setujui ulang' : 'Setujui' }}</button>
                                             @endif
                                         </div>
                                     @endforeach
                                 </div>
                                 @if($sectionId)
-                                    @if($canEditBook)
+                                    @php $selectedSection = $bookSections->firstWhere('id', $sectionId); @endphp
+                                    @if($canEditBook && $selectedBook?->status === 'draft' && $selectedSection &&
+                                        ($selectedSection->block_type ?? 'narrative') === 'narrative' &&
+                                        ($isPlan || $selectedSection->status !== 'approved'))
                                     <form wire:submit.prevent="saveSection" class="mt-4 space-y-2">
                                         <label class="font-medium text-sm">Isi bagian terpilih</label>
                                         <textarea wire:model="sectionContent" rows="7" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Narasi bagian buku"></textarea>
                                         <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Review Bagian</button>
                                     </form>
+                                    @elseif($selectedSection && ($selectedSection->block_type ?? 'narrative') !== 'narrative')
+                                        @php $automaticSource = $selectedBook->status === 'published' ? $selectedBook->snapshot : $planningBookPreview; @endphp
+                                        @if($automaticSource)
+                                            <div class="mt-3 space-y-2" aria-label="Isi bagian otomatis">
+                                                @foreach(app(\App\Services\RkaPlatform\BookAutoContentService::class)->printTables($selectedSection->block_type, $automaticSource) as $table)
+                                                    @if(isset($table['title']))<h4 class="text-sm font-medium">{{ $table['title'] }}</h4>@endif
+                                                    <div class="overflow-x-auto">
+                                                        <table class="w-full text-sm">
+                                                            <thead><tr>@foreach($table['headers'] as $header)<th class="p-1 text-left">{{ $header }}</th>@endforeach</tr></thead>
+                                                            <tbody>@foreach($table['rows'] as $row)<tr class="border-t dark:border-gray-600">
+                                                                @foreach($row as $i => $value)<td class="p-1 {{ in_array($i, $table['money_columns'] ?? [], true) ? 'text-right whitespace-nowrap' : 'break-words' }}">{{ in_array($i, $table['money_columns'] ?? [], true) ? \App\Support\RkaDecimal::display($value) : $value }}</td>@endforeach
+                                                            </tr>@endforeach</tbody>
+                                                        </table>
+                                                    </div>
+                                                @endforeach
+                                            </div>
+                                        @else
+                                            <p class="mt-3 text-sm text-gray-500">Tabel otomatis tersedia setelah sumber data siap.</p>
+                                        @endif
                                     @else
                                         <div class="mt-3 whitespace-pre-wrap text-sm">{{ $sectionContent }}</div>
                                     @endif
                                 @endif
                                 @php $selectedBook = $books->firstWhere('id', $bookId); @endphp
                                 @if($selectedBook && $selectedBook->status === 'published')
+                                    @if($canEditBook || $canPublishBook)
                                     <div class="flex flex-wrap gap-3 mt-4">
                                         @foreach(['docx','pdf','xlsx'] as $format)
                                             <a class="underline text-primary-600" href="{{ route('rka-platform.books.download', ['book' => $bookId, 'format' => $format]) }}">Unduh {{ strtoupper($format) }}</a>
                                         @endforeach
                                     </div>
+                                    @endif
                                 @elseif($selectedBook)
-                                    @if(config('rka_platform.enable_official_publication', false))
-                                        <button wire:click="publishBook" class="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg">Validasi dan Terbitkan Snapshot</button>
-                                    @else
-                                        <p class="mt-4 text-xs text-amber-700">Penerbitan resmi dinonaktifkan sampai validasi jurnal, anggaran, dan laporan lengkap diimplementasikan.</p>
+                                    @if(!config('rka_platform.enable_official_publication', false))
+                                        <p class="mt-4 text-xs text-amber-700">Penerbitan resmi belum diaktifkan oleh pengelola sistem.</p>
+                                    @elseif($canPublishBook)
+                                        @if(!$isPlan || ($planHash && $bookSections->every(fn ($s) => $s->status === 'approved' &&
+                                            ($s->source_references['planning_source_hash'] ?? '') === $planHash)))
+                                            <button wire:click="publishBook({{ $isPlan ? '\''.\App\Services\RkaPlatform\BookPublishingService::publicationFingerprint($selectedBook, $bookSections, $planHash).'\'' : '' }})"
+                                                wire:confirm="Terbitkan snapshot resmi? Dokumen yang sudah terbit tidak dapat ditimpa."
+                                                class="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg">{{ $isPlan ? 'Terbitkan RKA Perencanaan' : 'Validasi dan Terbitkan Snapshot' }}</button>
+                                        @elseif($isPlan)
+                                            <p class="mt-4 text-sm">Selesaikan review bagian pada versi data anggaran saat ini.</p>
+                                        @endif
                                     @endif
                                 @endif
                             @else

@@ -889,6 +889,40 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     await expect(task).toHaveCount(0);
 });
 
+test('planning book reviews approved budget without closing or journal data', async ({ page }, info) => {
+    test.setTimeout(120000);
+    await login(page, 'plan-owner@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const template = page.locator('summary').filter({ hasText: /^Template Buku RKA Dinamis$/ });
+    await template.click();
+    const form = template.locator('..').locator('form').filter({ has: page.getByRole('heading', { name: 'Buku RKA dari Template', exact: true }) });
+    await form.getByRole('combobox', { name: 'Template buku', exact: true }).selectOption({ label: 'Template Perencanaan Uji (v1)' });
+    await expect(form.getByRole('combobox', { name: 'Jenis dokumen' })).toHaveValue('planning');
+    const title = 'Buku RKA uji ' + info.project.name + '-' + info.retry;
+    await form.getByPlaceholder('Judul buku').fill(title);
+    await form.getByRole('button', { name: 'Buat Buku', exact: true }).click();
+    const workspace = page.locator('#rka-book-workflow');
+    await expect(workspace.getByText('Pratinjau RKA perencanaan', { exact: true })).toBeVisible();
+    await expect(workspace.locator('dd').filter({ hasText: /^749,50$/ })).toBeVisible();
+    await workspace.getByRole('button', { name: 'Pengantar', exact: true }).click();
+    await workspace.getByPlaceholder('Narasi bagian buku').fill('Narasi kegiatan untuk pengujian.');
+    await workspace.getByRole('button', { name: 'Ajukan Review Bagian', exact: true }).click();
+    await switchUser(page, 'plan-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    await workspace.getByRole('button', { name: title + ' · Perencanaan · Draf', exact: true }).click();
+    await workspace.getByRole('button', { name: 'Rekap Anggaran Organisasi', exact: true }).click();
+    await expect(workspace.getByText('Surplus/(Defisit) rencana', { exact: true })).toBeVisible();
+    await workspace.screenshot({ path: info.outputPath('planning-book-review.png') });
+    for (const heading of ['Pengantar','Ringkasan Anggaran per Unit','Rekap Anggaran Organisasi','Sharing Budget']) {
+        const section = workspace.getByRole('button', { name: heading, exact: true }).locator('..');
+        await section.getByRole('button', { name: 'Setujui', exact: true }).click();
+        await expect(section.getByText('approved', { exact: true })).toBeVisible();
+    }
+    await expect(workspace.getByRole('button', { name: 'Setujui', exact: true })).toHaveCount(0);
+    await expect(workspace.getByText('Penerbitan resmi belum diaktifkan oleh pengelola sistem.', { exact: true })).toBeVisible();
+    await expect(workspace.getByRole('button', { name: 'Terbitkan RKA Perencanaan', exact: true })).toHaveCount(0);
+});
+
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {
     await login(page, 'finance@example.test');
     await rkaCategory(page, 'Gaji');

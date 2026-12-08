@@ -151,6 +151,24 @@ class BrowserTestSeeder extends Seeder
         for ($i = 1; $i <= 28; $i++) {
             BudgetLine::create(array_replace($reviewBudget, ['unit_id' => $otherUnit->id, 'name' => 'Uji arsip '.$i, 'status' => 'approved']));
         }
+        // Dedicated planning fixtures do not affect existing financial and recent-list scenarios.
+        $planOrg = Organization::create(['name'=>'Organisasi Perencanaan Uji','slug'=>'planning-browser']);
+        $planOwner = User::create(['name'=>'Editor RKA Uji','email'=>'plan-owner@example.test','password'=>$password]);
+        $planReviewer = User::create(['name'=>'Reviewer RKA Uji','email'=>'plan-reviewer@example.test','password'=>$password]);
+        foreach ([[$planOwner,'owner'],[$planReviewer,'reviewer']] as [$person,$role]) {
+            Membership::create(['organization_id'=>$planOrg->id,'user_id'=>$person->id,'roles'=>[$role],'active'=>true]);
+        }
+        $planUnit = OrganizationUnit::create(['organization_id'=>$planOrg->id,'code'=>'PLAN','name'=>'Unit Perencanaan']);
+        $planCycle = Cycle::create(['organization_id'=>$planOrg->id,'name'=>'RKA Perencanaan Uji','year'=>2037,
+            'starts_on'=>'2037-01-01','ends_on'=>'2037-12-31','settings'=>['budget_profile'=>[
+                'income_categories'=>['INCOME'],'expense_categories'=>['EXPENSE'],'sharing_already_in_expense'=>false]]]);
+        foreach ([['INCOME','Pendapatan uji','1000.00'],['EXPENSE','Kegiatan uji','250.50']] as [$category,$name,$amount]) {
+            BudgetLine::create(['organization_id'=>$planOrg->id,'cycle_id'=>$planCycle->id,'unit_id'=>$planUnit->id,
+                'category'=>$category,'name'=>$name,'amount'=>$amount,'status'=>'approved',
+                'created_by'=>$planOwner->id,'approved_by'=>$planReviewer->id,'approved_at'=>now()]);
+        }
+        \App\Models\RkaPlatform\BookTemplate::create(['organization_id'=>$planOrg->id,'name'=>'Template Perencanaan Uji',
+            'sections'=>[['code'=>'intro','title'=>'Pengantar','block_type'=>'narrative','required'=>true]]]);
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $routes = [];
         foreach (\Filament\Facades\Filament::getPanel('admin')->getResources() as $resource) {
