@@ -22,6 +22,7 @@ class BudgetMonitoringService
         $status = 'preview';
         $notice = 'Pratinjau manajerial, belum merupakan laporan closing. Realisasi hanya mencakup jurnal posted terpetakan dari batch terverifikasi.';
         $months = [];
+        $plans = [];
         $budgetAvailable = false;
         $snapshot = null;
 
@@ -57,12 +58,14 @@ class BudgetMonitoringService
             $report = $snapshot;
             if ($computed && hash_equals($closing->source_hash, $computed['source_hash']) && $computed['report']['blocker_count'] === 0) {
                 $months = $computed['monitoring']['months'];
+                $plans = $computed['monitoring']['plans'];
             } else {
                 $notice .= ' Sumber saat ini berubah; rincian bulanan tidak ditampilkan.';
             }
         } else {
             $report = $computed['report'];
             $months = $computed['monitoring']['months'];
+            $plans = $computed['monitoring']['plans'];
             $budgetAvailable = $computed['monitoring']['budget_available'];
             $latest = DB::table('rka_reconciliation_runs')->where('organization_id', $cycle->organization_id)
                 ->where('cycle_id', $cycle->id)->latest('version')->first();
@@ -83,11 +86,27 @@ class BudgetMonitoringService
                 : null;
             $income = $expense = null;
             $detail = [];
-            foreach ($months[$index] ?? [] as $period => $actual) {
-                $income = bcadd($income ?? '0.00', $actual['income'], 2);
-                $expense = bcadd($expense ?? '0.00', $actual['expense'], 2);
-                $detail[] = ['month' => $period, 'income' => $actual['income'], 'expense' => $actual['expense'],
-                    'balance' => bcsub($actual['income'], $actual['expense'], 2)];
+            $plan = $plans[$index] ?? null;
+            $actualMonths = $months[$index] ?? [];
+            $plannedMonths = $plan['months'] ?? [];
+            $periods = array_unique(array_merge(array_keys($actualMonths), array_keys($plannedMonths)));
+            sort($periods);
+            foreach ($periods as $period) {
+                $actual = $actualMonths[$period] ?? null;
+                $target = $plannedMonths[$period] ?? null;
+                if ($actual !== null) {
+                    $income = bcadd($income ?? '0.00', $actual['income'], 2);
+                    $expense = bcadd($expense ?? '0.00', $actual['expense'], 2);
+                }
+                $detail[] = [
+                    'month' => $period,
+                    'income' => $actual['income'] ?? null, 'expense' => $actual['expense'] ?? null,
+                    'balance' => $actual === null ? null : bcsub($actual['income'], $actual['expense'], 2),
+                    'plan_income' => $target['income'] ?? null, 'plan_expense' => $target['expense'] ?? null,
+                    'variance_expense' => ($target['expense'] ?? null) !== null && $actual !== null
+                        ? bcsub($target['expense'], $actual['expense'], 2) : null,
+                    'activity_count' => $target['activity_count'] ?? 0, 'activities' => $target['activities'] ?? [],
+                ];
             }
             // For closed periods keep the exact signed annual report, even if monthly data is unavailable.
             if ($snapshot !== null) {
@@ -101,6 +120,8 @@ class BudgetMonitoringService
                 'remaining' => $planExpense !== null && $expense !== null ? bcsub($planExpense, $expense, 2) : null,
                 'actual_balance' => $income !== null && $expense !== null ? bcsub($income, $expense, 2) : null,
                 'months' => $detail,
+                'missing_period_lines' => array_sum($plan['missing'] ?? []),
+                'sharing_unscheduled' => $plan['sharing_unscheduled'] ?? false,
             ];
         }
         return ['status' => $status, 'notice' => $notice, 'currency' => $report['currency'],
