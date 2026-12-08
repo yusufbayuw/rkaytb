@@ -314,7 +314,9 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('300.00', $snapshot['financial_report']['consolidated']['surplus']);
         $this->assertSame('consolidated', $snapshot['sections'][1]['block_type']);
         $this->assertSame('unit_budget', $snapshot['sections'][2]['block_type']);
-        $this->assertSame(2, $snapshot['reporting_schema_version']);
+        $this->assertSame(3, $snapshot['reporting_schema_version']);
+        $this->assertSame($f['org']->name, $snapshot['organization_name']);
+        $this->assertSame($f['cycle']->name, $snapshot['cycle_name']);
         $this->assertSame('unit_kpi', $kpi->fresh()->block_type);
         $this->assertNotEmpty($snapshot['closing']['source_hash']);
         $this->assertSame($f['org']->fresh()->currency, $snapshot['currency']);

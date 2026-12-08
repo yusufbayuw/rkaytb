@@ -172,3 +172,12 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 - Transfer antarunit tetap menggunakan satu nominal. Hanya baris dengan jadwal bulanan memerlukan pemilihan bulan asal/tujuan. Transfer tidak boleh melampaui nominal pada bulan asal dan perubahan kedua baris harus seimbang.
 - Riwayat revisi dan tampilan pemeriksa menampilkan bulan yang berubah, nilai sebelumnya serta nilai usulan. Baseline diperiksa kembali di dalam transaksi; jadwal dan pagu diterapkan bersamaan, lalu rekonsiliasi draf disiapkan.
 - Tidak ada tabel, migrasi, role, menu atau jalur persetujuan baru. Data historis dengan jadwal tidak valid tetap diblokir. Baris tanpa jadwal tetap memakai nominal biasa; penambahan jadwal pertama pada baris lama yang telah disetujui tidak termasuk tahap ini. Siklus yang telah ditutup tidak dapat direvisi.
+
+
+## Penyempurnaan keluaran Buku RKA (tahap E1)
+
+- Publikasi baru menyimpan identitas organisasi/brand dan nama siklus dalam snapshot skema 3. PDF/DOCX menampilkan identitas, daftar bagian bernomor, heading, warna organisasi dan nomor halaman. Daftar bagian tidak mengklaim nomor halaman tiap bab.
+- Tabel keuangan unit yang lebar dibagi menjadi tiga kelompok cetak dengan seluruh kolom tetap tersedia; XLSX mempertahankan tabel lengkap. Grafik bitmap yang dibatasi 12 unit diberi keterangan, bukan disajikan seolah mencakup semua unit.
+- Lampiran Rencana bulanan dan worksheet Rencana Bulanan dihasilkan otomatis dari period_amounts anggaran disetujui dalam snapshot. Jadwal kosong atau tidak valid diberi status tersendiri; tidak ada prorata tahunan atau klaim kegiatan telah terlaksana. XLSX menyimpan nominal dengan lebih dari 15 digit signifikan sebagai teks agar presisi tidak hilang.
+- Tidak ada perubahan menu, role, template, input, approval, atau migrasi. Snapshot skema 1/2 tetap menggunakan tata letak dan nama lembar lama tanpa ditulis ulang. Ekspor tidak membaca data finansial hidup, dan publikasi tetap tunduk pada closing sah serta flag existing.
+- Logo yang belum dibekukan dalam snapshot, daftar isi dengan referensi halaman bab, dan verifikasi visual pada pembaca dokumen target tetap memerlukan QA; jangan memakai logo dari path hidup untuk dokumen terbit.

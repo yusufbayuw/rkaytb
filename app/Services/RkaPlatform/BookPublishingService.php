@@ -102,7 +102,10 @@ class BookPublishingService
                 throw ValidationException::withMessages(['book' => 'Jurnal posted belum terpetakan.']);
             }
             $snapshot = [
-                'reporting_schema_version' => 2,
+                'reporting_schema_version' => 3,
+                'organization_name' => $book->organization->name,
+                'brand_name' => $book->organization->brand_name ?: $book->organization->name,
+                'cycle_name' => $cycle->name,
                 'organization_id' => $book->organization_id,
                 'cycle_id' => $book->cycle_id,
                 'template_id' => $book->template_id,

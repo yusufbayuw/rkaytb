@@ -3,6 +3,7 @@
 namespace App\Services\RkaPlatform;
 
 use App\Models\RkaPlatform\Book;
+use App\Support\RkaDecimal;
 use Dompdf\Dompdf;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -35,6 +36,12 @@ class BookExportService
             $pdf->loadHtml($this->html($snapshot), 'UTF-8');
             $pdf->setPaper('a4');
             $pdf->render();
+            if ($this->modern($snapshot)) {
+                $canvas = $pdf->getCanvas();
+                $font = $pdf->getFontMetrics()->getFont('DejaVu Sans', 'normal');
+                $canvas->page_text($canvas->get_width() - 115, $canvas->get_height() - 35,
+                    'Halaman {PAGE_NUM} / {PAGE_COUNT}', $font, 8, [0.32, 0.38, 0.46]);
+            }
             return response()->streamDownload(fn () => print($pdf->output()), $name,
                 ['Content-Type' => 'application/pdf']);
         }
@@ -60,6 +67,37 @@ class BookExportService
         return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    private function modern(array $snapshot): bool
+    {
+        return ($snapshot['reporting_schema_version'] ?? 1) >= 3;
+    }
+
+    private function brandColor(array $snapshot): string
+    {
+        $color = (string) ($snapshot['brand_color'] ?? '');
+        return preg_match('/^#[0-9a-fA-F]{6}$/D', $color) ? $color : '#24344a';
+    }
+
+    private function identity(array $snapshot): array
+    {
+        return array_filter([
+            $snapshot['brand_name'] ?? $snapshot['organization_name'] ?? '',
+            $snapshot['cycle_name'] ?? '',
+            implode(' s.d. ', $snapshot['financial_report']['period'] ?? []),
+        ], fn ($value) => $value !== '');
+    }
+
+    private function sectionTitle(array $snapshot, array $section, int $index): string
+    {
+        return ($this->modern($snapshot) ? ($index + 1).'. ' : '').$section['title'];
+    }
+
+    private function printValue(array $table, int $column, mixed $value): string
+    {
+        return in_array($column, $table['money_columns'] ?? [], true)
+            ? RkaDecimal::display($value) : (string) $value;
+    }
+
     private function htmlTable(array $table): string
     {
         $count = count($table['headers']);
@@ -80,7 +118,8 @@ class BookExportService
             $html .= '<tr>';
             foreach ($row as $i => $value) {
                 $width = $wide ? ' style="width:'.($i === 0 ? 28 : 72 / ($count - 1)).'%"' : '';
-                $html .= '<td'.$width.'>'.$this->esc($value).'</td>';
+                $money = in_array($i, $table['money_columns'] ?? [], true) ? ' class="money"' : '';
+                $html .= '<td'.$money.$width.'>'.$this->esc($this->printValue($table, $i, $value)).'</td>';
             }
             $html .= '</tr>';
         }
@@ -89,8 +128,9 @@ class BookExportService
 
     private function html(array $snapshot): string
     {
-        $color = (string)($snapshot['brand_color'] ?? '#24344a');
-        if (!preg_match('/^#[0-9a-fA-F]{6}$/', $color)) $color = '#24344a';
+        $color = $this->brandColor($snapshot);
+        $modern = $this->modern($snapshot);
+        $timeline = $this->blocks()->timeline($snapshot);
         $html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>'.
             '@page{margin:22mm 18mm}body{font-family:DejaVu Sans;font-size:9.5pt;line-height:1.5}'.
             'h1,h2{color:'.$color.'}h1{text-align:center;margin:8mm 0}'.
@@ -99,32 +139,67 @@ class BookExportService
             'table.wide{table-layout:fixed}table.wide th{font-size:7pt;line-height:1.35}table.wide th,table.wide td{padding:5px 3px}'.
             'th{background-color:#e6edf4}th,td{border:1px solid #cbd5e1;padding:5px 6px;text-align:left;overflow-wrap:break-word}'.
             'tr{page-break-inside:avoid}.small{color:#64748b;font-size:8pt}.chart{width:100%;height:auto}'.
+            'h3{font-size:10pt;color:'.$color.';page-break-after:avoid;margin:5mm 0 2mm}'.
+            'td.money{text-align:right}.cover{text-align:center;padding-top:12mm;padding-bottom:5mm}'.
+            '.cover h1{font-size:24pt;line-height:1.25;margin:5mm 0}.cover p{margin:2mm 0}.identity{font-size:11pt;color:#334155}'.
+            '.contents{padding-top:3mm}.contents h2{margin:4mm 0}.contents p{margin:1mm 0;line-height:1.25}.new-body{page-break-before:always}'.
             '</style></head><body>';
-        $html .= '<h1>'.$this->esc($snapshot['title']).'</h1>';
+        if ($modern) {
+            $html .= '<div class="cover">';
+            $identity = $this->identity($snapshot);
+            if ($identity) $html .= '<p class="identity">'.$this->esc(array_shift($identity)).'</p>';
+            $html .= '<h1>'.$this->esc($snapshot['title']).'</h1>';
+            foreach ($identity as $line) $html .= '<p class="identity">'.$this->esc($line).'</p>';
+        } else {
+            $html .= '<h1>'.$this->esc($snapshot['title']).'</h1>';
+        }
         $html .= '<p class="small" style="text-align:center">Mata uang: '.$this->esc($snapshot['currency'] ?? '').'</p>';
         if (isset($snapshot['closing'])) {
             $html .= '<p class="small" style="text-align:center">Closing v'.$this->esc($snapshot['closing']['version'] ?? '').
                 ' · Hash laporan '.$this->esc(substr($snapshot['closing']['report_hash'] ?? '', 0, 16)).'</p>';
         }
+        if ($modern) {
+            $html .= '</div><div class="contents"><h2>Daftar bagian</h2>';
+            foreach (array_values($snapshot['sections']) as $i => $section) {
+                $html .= '<p>'.$this->esc($this->sectionTitle($snapshot, $section, $i)).'</p>';
+            }
+            if ($timeline) $html .= '<p>Lampiran · Rencana bulanan</p>';
+            $html .= '</div><div class="new-body">';
+        }
         $hasChart = false;
-        foreach ($snapshot['sections'] as $section) {
-            $html .= '<section><h2>'.$this->esc($section['title']).'</h2>';
+        foreach (array_values($snapshot['sections']) as $index => $section) {
+            $html .= '<section><h2>'.$this->esc($this->sectionTitle($snapshot, $section, $index)).'</h2>';
             $type = $section['block_type'] ?? 'narrative';
             if ($type === 'narrative') {
                 $html .= '<p>'.$this->esc($section['content'] ?? '').'</p>';
             } else {
-                $table = $this->blocks()->table($type, $snapshot);
-                if ($table) $html .= $this->htmlTable($table);
+                foreach ($this->blocks()->printTables($type, $snapshot) as $group => $table) {
+                    if (isset($table['title'])) {
+                        // Long report groups start on a fresh page rather than leaving an orphan header.
+                        $pageBreak = $group > 0 && count($table['rows']) > 20 ? ' style="page-break-before:always"' : '';
+                        $html .= '<h3'.$pageBreak.'>'.$this->esc($table['title']).'</h3>';
+                    }
+                    $html .= $this->htmlTable($table);
+                }
                 if (in_array($type, ['unit_budget', 'unit_kpi'], true) && !$hasChart) {
                     $chart = $this->blocks()->chartPng($snapshot);
                     if ($chart) {
                         $html .= '<p><img class="chart" src="data:image/png;base64,'.base64_encode($chart).'" alt="Grafik perbandingan surplus" /></p>';
+                        if ($modern && count($snapshot['financial_report']['unit_managerial'] ?? []) > 12) {
+                            $html .= '<p class="small">Grafik menampilkan 12 unit pertama; seluruh unit tersedia pada tabel.</p>';
+                        }
                         $hasChart = true;
                     }
                 }
             }
             $html .= '</section>';
         }
+        if ($timeline) {
+            $html .= '<section><h2>Lampiran · Rencana bulanan</h2><p>'.$this->esc($timeline['notice']).'</p>';
+            if ($timeline['planned']) $html .= $this->htmlTable($timeline);
+            $html .= '</section>';
+        }
+        if ($modern) $html .= '</div>';
         return $html.'</body></html>';
     }
 
@@ -166,6 +241,18 @@ class BookExportService
                 $this->fill($recon, $this->blocks()->table('reconciliation', $snapshot), []);
                 $this->addBudgetChart($unitBudget, count($financial['unit_managerial'] ?? []));
             }
+            if ($timeline = $this->blocks()->timeline($snapshot)) {
+                $schedule = $book->createSheet();
+                $schedule->setTitle('Rencana Bulanan');
+                $this->fill($schedule, $timeline, [3]);
+                $schedule->getColumnDimension('B')->setWidth(48);
+                $schedule->getColumnDimension('C')->setWidth(25);
+                $schedule->getStyle('B2:B'.max(2, count($timeline['rows']) + 1))->getAlignment()->setWrapText(true);
+                $schedule->setCellValueExplicit('F1', $timeline['notice'], DataType::TYPE_STRING);
+                $schedule->getColumnDimension('F')->setWidth(65);
+                $schedule->getStyle('F1')->getAlignment()->setWrapText(true);
+                $schedule->getRowDimension(1)->setRowHeight(75);
+            }
             $narrative = $book->createSheet(); $narrative->setTitle('Narasi');
             $narrative->fromArray(['Bagian','Jenis','Isi'], null, 'A1');
             foreach ($snapshot['sections'] ?? [] as $i => $section) {
@@ -195,7 +282,8 @@ class BookExportService
             $rowNumber = $i + 2;
             foreach ($row as $j => $value) {
                 $cell = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($j + 1).$rowNumber;
-                if (in_array($j, $moneyColumns, true) && preg_match('/^-?\d+(?:\.\d{1,2})?$/', (string)$value)) {
+                if (in_array($j, $moneyColumns, true) && preg_match('/^-?\d+(?:\.\d{1,2})?$/', (string)$value)
+                    && strlen(ltrim(str_replace(['-', '.'], '', (string)$value), '0')) <= 15) {
                     $sheet->setCellValue($cell, (float)$value);
                     $sheet->getStyle($cell)->getNumberFormat()->setFormatCode('#,##0.00;[Red](#,##0.00);-');
                 } else {
@@ -267,7 +355,10 @@ class BookExportService
             foreach ($row as $column => $value) {
                 $xml .= '<w:tc><w:tcPr><w:tcW w:w="'.$widths[$column].'" w:type="dxa"/><w:vAlign w:val="center"/>'.
                     ($i === 0 ? '<w:shd w:fill="E6EDF4"/>' : '').'</w:tcPr>'.
-                    $this->wordParagraph($value, '<w:pStyle w:val="TableText"/>', $i === 0 ? '<w:rPr><w:b/></w:rPr>' : '').'</w:tc>';
+                    $this->wordParagraph($i === 0 ? $value : $this->printValue($table, $column, $value),
+                        '<w:pStyle w:val="TableText"/>'.($i === 0 && count($table['rows']) > 0 ? '<w:keepNext/>' : '').
+                        ($i > 0 && in_array($column, $table['money_columns'] ?? [], true) ? '<w:jc w:val="right"/>' : ''),
+                        $i === 0 ? '<w:rPr><w:b/></w:rPr>' : '').'</w:tc>';
             }
             $xml .= '</w:tr>';
         }
@@ -288,35 +379,68 @@ class BookExportService
 
     private function docx(string $target, array $snapshot): void
     {
-        $xml = $this->wordParagraph($snapshot['title'], '<w:pStyle w:val="Title"/>');
-        $xml .= $this->wordParagraph('Mata uang: '.($snapshot['currency'] ?? ''));
+        $modern = $this->modern($snapshot);
+        $timeline = $this->blocks()->timeline($snapshot);
+        $xml = '';
+        if ($modern) {
+            $identity = $this->identity($snapshot);
+            if ($identity) $xml .= $this->wordParagraph(array_shift($identity), '<w:spacing w:before="720" w:after="240"/><w:jc w:val="center"/>');
+        }
+        $xml .= $this->wordParagraph($snapshot['title'], '<w:pStyle w:val="Title"/>');
+        if ($modern) {
+            foreach ($identity as $line) $xml .= $this->wordParagraph($line, '<w:jc w:val="center"/>');
+        }
+        $metadataStyle = $modern ? '<w:jc w:val="center"/>' : '';
+        $xml .= $this->wordParagraph('Mata uang: '.($snapshot['currency'] ?? ''), $metadataStyle);
         if (isset($snapshot['closing'])) {
             $xml .= $this->wordParagraph('Closing v'.($snapshot['closing']['version'] ?? '').' · '.
-                substr($snapshot['closing']['report_hash'] ?? '', 0, 18));
+                substr($snapshot['closing']['report_hash'] ?? '', 0, 18), $metadataStyle);
+        }
+        if ($modern) {
+            $xml .= $this->wordParagraph('Daftar bagian', '<w:pStyle w:val="Heading1"/>');
+            foreach (array_values($snapshot['sections']) as $i => $section) {
+                $xml .= $this->wordParagraph($this->sectionTitle($snapshot, $section, $i));
+            }
+            if ($timeline) $xml .= $this->wordParagraph('Lampiran · Rencana bulanan');
+            $xml .= '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
         }
         $chart = null;
-        foreach ($snapshot['sections'] as $section) {
-            $xml .= $this->wordParagraph($section['title'], '<w:pStyle w:val="Heading1"/>');
+        foreach (array_values($snapshot['sections']) as $index => $section) {
+            $xml .= $this->wordParagraph($this->sectionTitle($snapshot, $section, $index), '<w:pStyle w:val="Heading1"/>');
             $type = $section['block_type'] ?? 'narrative';
             if ($type === 'narrative') {
                 foreach (preg_split('/\R/u', $section['content'] ?? '') as $line) $xml .= $this->wordParagraph($line);
             } else {
-                $table = $this->blocks()->table($type, $snapshot);
-                if ($table) $xml .= $this->wordTable($table);
+                foreach ($this->blocks()->printTables($type, $snapshot) as $table) {
+                    if (isset($table['title'])) $xml .= $this->wordParagraph($table['title'], '<w:pStyle w:val="Heading2"/>');
+                    $xml .= $this->wordTable($table);
+                }
                 if (in_array($type, ['unit_budget', 'unit_kpi'], true) && !$chart) {
                     $chart = $this->blocks()->chartPng($snapshot);
-                    if ($chart) $xml .= $this->wordChartDrawing();
+                    if ($chart) {
+                        $xml .= $this->wordChartDrawing();
+                        if ($modern && count($snapshot['financial_report']['unit_managerial'] ?? []) > 12) {
+                            $xml .= $this->wordParagraph('Grafik menampilkan 12 unit pertama; seluruh unit tersedia pada tabel.');
+                        }
+                    }
                 }
             }
         }
+        if ($timeline) {
+            $xml .= $this->wordParagraph('Lampiran · Rencana bulanan', '<w:pStyle w:val="Heading1"/>');
+            $xml .= $this->wordParagraph($timeline['notice']);
+            if ($timeline['planned']) $xml .= $this->wordTable($timeline);
+        }
+        $headingColor = $modern ? substr($this->brandColor($snapshot), 1) : '000000';
         $document = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'.
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'.
             ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'.
             ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"'.
             ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'.
             ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'.
-            '<w:body>'.$xml.'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'.
-            '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/>'.
+            '<w:body>'.$xml.'<w:sectPr>'.($modern ? '<w:footerReference w:type="default" r:id="rIdFooter"/>' : '').
+            '<w:pgSz w:w="11906" w:h="16838"/>'.
+            '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/>'.
             '</w:sectPr></w:body></w:document>';
         $zip = new ZipArchive();
         if ($zip->open($target, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
@@ -330,6 +454,7 @@ class BookExportService
                 '<Default Extension="png" ContentType="image/png"/>'.
                 '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'.
                 '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'.
+                ($modern ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : '').
                 '</Types>');
             $zip->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?>'.
                 '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'.
@@ -340,11 +465,19 @@ class BookExportService
                 '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'.
                 '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="22"/><w:color w:val="000000"/></w:rPr></w:rPrDefault></w:docDefaults>'.
                 '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:style>'.
-                '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:keepNext/><w:spacing w:after="240"/></w:pPr><w:rPr><w:b/><w:sz w:val="40"/><w:color w:val="000000"/></w:rPr></w:style>'.
-                '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="000000"/></w:rPr></w:style>'.
+                '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:after="240"/><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="40"/><w:color w:val="'.$headingColor.'"/></w:rPr></w:style>'.
+                '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="'.$headingColor.'"/></w:rPr></w:style>'.
+                '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="180" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="'.$headingColor.'"/></w:rPr></w:style>'.
                 '<w:style w:type="paragraph" w:styleId="TableText"><w:name w:val="Table Text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="16"/></w:rPr></w:style></w:styles>');
             $relationships = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'.
                 '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
+            if ($modern) {
+                $zip->addFromString('word/footer1.xml', '<?xml version="1.0" encoding="UTF-8"?>'.
+                    '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="right"/></w:pPr>'.
+                    '<w:r><w:t xml:space="preserve">Halaman </w:t></w:r>'.
+                    '<w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:ftr>');
+                $relationships .= '<Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>';
+            }
             if ($chart) {
                 $zip->addFromString('word/media/kpi-chart.png', $chart);
                 $relationships .= '<Relationship Id="rIdKpi" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/kpi-chart.png"/>';
