@@ -82,6 +82,22 @@ class BrowserTestSeeder extends Seeder
         $otherUnit = OrganizationUnit::create(['organization_id' => $reviewOrg->id, 'code' => 'INBOX-B', 'name' => 'Unit Inbox B']);
         Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Inbox Lama', 'year' => 2025,
             'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31']);
+        // Stateful browser retries must not read amounts or pending revisions written by a failed attempt.
+        foreach (['desktop' => 2023, 'mobile' => 2024] as $viewport => $year) {
+            $retryCycle = Cycle::create([
+                'organization_id' => $reviewOrg->id, 'name' => 'Siklus Ulang '.$viewport, 'year' => $year,
+                'starts_on' => $year.'-01-01', 'ends_on' => $year.'-12-31',
+                'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],
+                    'expense_categories' => ['operasional'], 'sharing_already_in_expense' => false]],
+            ]);
+            foreach ([[$reviewUnit, 'Pagu revisi fiktif ', '250000.00'], [$otherUnit, 'Tujuan transfer fiktif ', '100000.00']] as [$unit, $name, $amount]) {
+                BudgetLine::create([
+                    'organization_id' => $reviewOrg->id, 'cycle_id' => $retryCycle->id, 'unit_id' => $unit->id,
+                    'category' => 'operasional', 'name' => $name.$viewport, 'amount' => $amount,
+                    'status' => 'approved', 'created_by' => $reviewMaker->id, 'approved_by' => $reviewUser->id,
+                ]);
+            }
+        }
         $reviewCycle = Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Inbox Aktif', 'year' => 2026,
             'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31',
             'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],
