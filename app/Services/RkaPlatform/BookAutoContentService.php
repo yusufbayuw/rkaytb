@@ -175,6 +175,12 @@ class BookAutoContentService
                 if (isset($history[$key])) $tables[] = $history[$key];
             }
         }
+        if (in_array($type,['unit_budget','unit_kpi'],true) && ($snapshot['reporting_schema_version'] ?? 0) >= 9) {
+            $history = $snapshot['financial_report']['historical'] ?? [];
+            foreach (['history_revision_units','history_revision_categories','history_year_units','history_year_categories','history_actual_units'] as $key) {
+                if (isset($history[$key])) $tables[] = $history[$key];
+            }
+        }
         return $tables;
     }
 

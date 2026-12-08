@@ -110,7 +110,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$cycle->fresh()->status);
         $this->assertSame(0,DB::table('rka_journal_lines')->count());
         $this->assertSame(0,DB::table('rka_cycle_closings')->count());
-        $this->assertSame(8,$s['reporting_schema_version']);
+        $this->assertSame(9,$s['reporting_schema_version']);
         $this->assertSame(1,$s['planning_version']);
         $this->assertNull($s['supersedes_book_id']);
         $this->assertArrayNotHasKey('closing',$s);
@@ -455,6 +455,10 @@ class RkaPlatformPlanningBookTest extends TestCase
             $expected=$this->reviewAll($book,$fixture['cycle'],$fixture['users']['reviewer']->id);
             return $svc->publish($book,$fixture['users']['publisher']->id,$expected)->fresh();
         };
+        $retired=Unit::create(['organization_id'=>$org->id,'code'=>'OLD','name'=>'Unit historis']);
+        $zero=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$retired->id,
+            'category'=>'COST','name'=>'Nol eksplisit','amount'=>'0.00','created_by'=>$users['owner']->id]);
+        app(FinancialApprovalService::class)->approveBudget($zero,$users['finance']->id);
         $v1=$publish($f,'RKA 2037');
         $this->assertSame($v1->snapshot['sha256'],BookPublishingService::snapshotHash($v1->snapshot));
         // Object key order differs between storage engines; list ordering remains meaningful.
@@ -474,6 +478,10 @@ class RkaPlatformPlanningBookTest extends TestCase
             $versions['history_revision']['rows'][3]);
         $this->assertSame($v1->snapshot['sha256'],$v2->snapshot['financial_report']['historical_fingerprints'][0]['sha256']);
 
+        // Same ID after renaming; a new unit may reuse a former name/code without inheriting its history.
+        $unit->update(['code'=>'A-NEW','name'=>'Unit A baru']);
+        $retired->update(['active'=>false]);
+        $newUnit=Unit::create(['organization_id'=>$org->id,'code'=>'A','name'=>'Unit A']);
         $next=Cycle::create(['organization_id'=>$org->id,'name'=>'RKA 2038','year'=>2038,
             'starts_on'=>'2038-01-01','ends_on'=>'2038-12-31','settings'=>$cycle->fresh()->settings]);
         $otherOrg=Organization::create(['name'=>'Foreign','slug'=>'foreign-history']);
@@ -483,8 +491,46 @@ class RkaPlatformPlanningBookTest extends TestCase
                 'category'=>$category,'name'=>'Rencana '.$category,'amount'=>$amount,'created_by'=>$users['owner']->id]);
             app(FinancialApprovalService::class)->approveBudget($line,$users['finance']->id);
         }
+        $zeroNew=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$next->id,'unit_id'=>$newUnit->id,
+            'category'=>'COST','name'=>'Unit baru nol eksplisit','amount'=>'0.00','created_by'=>$users['owner']->id]);
+        app(FinancialApprovalService::class)->approveBudget($zeroNew,$users['finance']->id);
         $source=app(PlanningBookReport::class)->capture($next);
         $history=$source['financial_report']['historical'];
+        $unitLabel='A-NEW · Unit A baru (#'.$unit->id.')';
+        $newLabel='A · Unit A (#'.$newUnit->id.')';
+        $oldLabel='OLD · Unit historis (#'.$retired->id.')';
+        $detail=collect($history['history_year_units']['rows']);
+        $this->assertSame([$unitLabel,'Pendapatan','1100.00','1100.00','1320.00','20.00'],
+            $detail->first(fn($r)=>$r[0]===$unitLabel && $r[1]==='Pendapatan'));
+        $this->assertSame([$newLabel,'Beban langsung','','','0.00',''],
+            $detail->first(fn($r)=>$r[0]===$newLabel && $r[1]==='Beban langsung'));
+        $this->assertSame([$oldLabel,'Beban langsung','0.00','0.00','',''],
+            $detail->first(fn($r)=>$r[0]===$oldLabel && $r[1]==='Beban langsung'));
+        $components=collect($history['history_year_categories']['rows']);
+        $this->assertSame([$unitLabel,'Beban · COST','250.50','260.50','400.00','53.55'],
+            $components->first(fn($r)=>$r[0]===$unitLabel && $r[1]==='Beban · COST'));
+        $this->assertSame(['Subtotal organisasi','Investasi · CAPEX','','','500.00',''],
+            $components->first(fn($r)=>$r[0]==='Subtotal organisasi' && $r[1]==='Investasi · CAPEX'));
+        $this->assertSame([$newLabel,'Beban · COST','','','0.00',''],
+            $components->first(fn($r)=>$r[0]===$newLabel && $r[1]==='Beban · COST'));
+        $this->assertSame([$oldLabel,'Beban · COST','0.00','0.00','',''],
+            $components->first(fn($r)=>$r[0]===$oldLabel && $r[1]==='Beban · COST'));
+        $this->assertCount(4,$history['history_year_categories']['subtotal_rows']);
+        $projector=app(\App\Services\RkaPlatform\HistoricalBudgetDetail::class);
+        $this->assertNotNull($projector->project($source));
+        // Retain organization totals but move a leaf to another same-named unit: the unit checks must fail.
+        $misallocated=$source;
+        $misallocated['budgets'][0]['unit_id']=$newUnit->id;
+        $this->assertNull($projector->project($misallocated));
+        $missing=$source;
+        unset($missing['budgets']);
+        $this->assertNull($projector->project($missing));
+        $legacy=$source;
+        foreach ($legacy['financial_report']['unit_managerial'] as &$legacyRow) unset($legacyRow['unit_id']);
+        unset($legacyRow);
+        $this->assertNotNull($projector->project($legacy));
+        $this->assertArrayHasKey('history_revision_units',$versions);
+        $this->assertArrayHasKey('history_revision_categories',$versions);
         $this->assertSame(['Pendapatan','1100.00','1100.00','1320.00','20.00'],$history['history_year']['rows'][0]);
         $this->assertSame(['Investasi','0.00','0.00','500.00',''],$history['history_year']['rows'][7]);
         $this->assertSame(['Alokasi Sharing Budget','50.25','50.25','0.00','-100.00'],$history['history_year']['rows'][2]);
@@ -521,7 +567,9 @@ class RkaPlatformPlanningBookTest extends TestCase
             $zip=new \ZipArchive();
             $this->assertTrue($zip->open($path)===true);
             $xml=$zip->getFromName('word/document.xml');
-            foreach (['Perbandingan anggaran 2037 dengan 2038','Sumber historis dan keterbandingan','1.320,00','20,00','-100,00','Buku #'.$v1->id.' v1','Buku #'.$v2->id.' v2'] as $needle) {
+            foreach (['Perbandingan anggaran 2037 dengan 2038','Perbandingan anggaran per unit 2037 dengan 2038',
+                'Perbandingan kategori dan unit 2037 dengan 2038','Sumber historis dan keterbandingan','1.320,00','20,00','-100,00',
+                '53,55',$unitLabel,$newLabel,$oldLabel,'Buku #'.$v1->id.' v1','Buku #'.$v2->id.' v2'] as $needle) {
                 $this->assertStringContainsString($needle,$xml);
             }
             $zip->close();
@@ -535,6 +583,19 @@ class RkaPlatformPlanningBookTest extends TestCase
             $this->assertSame('',(string)$sheet->getCell('E9')->getValue());
             $this->assertNotNull($xlsx->getSheetByName('Sumber Historis'));
             $this->assertNull($xlsx->getSheetByName('Realisasi Historis'));
+            $unitSheet=$xlsx->getSheetByName('Unit Antar Tahun');
+            $categorySheet=$xlsx->getSheetByName('Kategori Antar Tahun');
+            $this->assertNotNull($unitSheet);
+            $this->assertNotNull($categorySheet);
+            foreach (['history_year_units'=>$unitSheet,'history_year_categories'=>$categorySheet] as $key=>$worksheet) {
+                foreach ($history[$key]['rows'] as $index=>$row) {
+                    foreach ($row as $col=>$value) {
+                        $actual=$worksheet->getCell([$col+1,$index+2])->getValue();
+                        if ($value!=='' && $col>=2) $this->assertSame($value,bcadd((string)$actual,'0',2));
+                        else $this->assertSame($value,(string)$actual);
+                    }
+                }
+            }
             $xlsx->disconnectWorksheets();
         } finally { unlink($path); }
 
@@ -545,6 +606,8 @@ class RkaPlatformPlanningBookTest extends TestCase
         $next->update(['settings'=>$changed]);
         $comparison=app(PlanningBookReport::class)->capture($next)['financial_report']['historical']['history_year'];
         $this->assertSame(['Pendapatan','1100.00','1100.00','1320.00',''],$comparison['rows'][0]);
+        $changedDetail=app(PlanningBookReport::class)->capture($next)['financial_report']['historical']['history_year_units'];
+        $this->assertTrue(collect($changedDetail['rows'])->every(fn ($row)=>$row[5]===''));
         $next->update(['settings'=>$settings]);
 
         // A tampered latest historical snapshot must not be treated as an approved baseline.
@@ -554,18 +617,25 @@ class RkaPlatformPlanningBookTest extends TestCase
         $preview=app(PlanningBookReport::class)->capture($next);
         $this->assertNotSame($source['planning_source_hash'],$preview['planning_source_hash']);
         $this->assertSame(['Pendapatan','1100.00','','1320.00',''],$preview['financial_report']['historical']['history_year']['rows'][0]);
+        $staleDetail=collect($preview['financial_report']['historical']['history_year_units']['rows']);
+        $this->assertSame([$unitLabel,'Pendapatan','1100.00','','1320.00',''],
+            $staleDetail->first(fn($r)=>$r[0]===$unitLabel && $r[1]==='Pendapatan'));
         $this->assertEquals($saved,$published->fresh()->snapshot);
         // A broken supersession chain is not a substitute for an approved revision.
         $v2->update(['snapshot'=>array_replace($historicalSnapshot,['supersedes_book_id'=>null])]);
         $broken=app(PlanningBookReport::class)->capture($next)['financial_report']['historical'];
         $this->assertSame(['Pendapatan','','','1320.00',''],$broken['history_year']['rows'][0]);
         $this->assertContains('Rantai versi tidak lengkap atau ambigu',array_column($broken['history_sources']['rows'],3));
+        $this->assertArrayNotHasKey('history_year_units',$broken);
+        $this->assertArrayNotHasKey('history_year_categories',$broken);
         $v2->update(['snapshot'=>$historicalSnapshot]);
         // The schema enforces a unique organization/year. Do not compare different fiscal periods.
         $cycle->update(['starts_on'=>'2037-02-01']);
         $preview=app(PlanningBookReport::class)->capture($next)['financial_report']['historical'];
         $this->assertArrayNotHasKey('history_year',$preview);
         $this->assertContains('Tidak ada periode tahun sebelumnya yang sepadan',array_column($preview['history_sources']['rows'],3));
+        $this->assertArrayNotHasKey('history_year_units',$preview);
+        $this->assertArrayNotHasKey('history_year_categories',$preview);
     }
 
 }
