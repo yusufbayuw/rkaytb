@@ -139,6 +139,11 @@ class RkaPlatformWorkspace extends Page
     public string $legacySource = 'investment';
     public ?int $legacyUnitId = null;
     public array $legacyPreview = [];
+    public array $legacyMapping = ['sourceUnit' => '', 'sourceCategory' => '', 'targetUnit' => '', 'targetCategory' => ''];
+    #[Locked]
+    public array $legacyMappingPreview = [];
+    public bool $legacyMappingConfirmed = false;
+
     public string $budgetProfileJson = '{"income_categories":[],"expense_categories":[]}';
     public string $budgetIncomeCategories = '';
     public string $budgetExpenseCategories = '';
@@ -471,6 +476,46 @@ class RkaPlatformWorkspace extends Page
         $this->validate(['legacySource' => 'required|string', 'legacyUnitId' => 'required|integer']);
         $this->legacyPreview = app(\App\Services\RkaPlatform\LegacyBudgetPreviewService::class)
             ->preview((int)auth()->id(), $this->legacySource, $this->legacyUnitId);
+    }
+
+    public function updatedLegacyMapping(): void
+    {
+        $this->reset('legacyMappingPreview', 'legacyMappingConfirmed');
+        $this->resetValidation();
+    }
+
+    private function legacyMappingInput(): array
+    {
+        abort_unless(auth()->user()->hasRole('superadmin'), 403);
+        $this->access()->requireRole($this->orgId(), (int) auth()->id(), ['owner','admin','finance']);
+        $v = $this->validate([
+            'legacyMapping.sourceUnit' => 'required|integer|min:1',
+            'legacyMapping.sourceCategory' => 'required|integer|min:1',
+            'legacyMapping.targetUnit' => 'required|integer|min:1',
+            'legacyMapping.targetCategory' => 'required|string|max:80',
+        ])['legacyMapping'];
+        return [(int)$v['sourceUnit'],(int)$v['sourceCategory'],(int)$v['targetUnit'],$v['targetCategory']];
+    }
+
+    public function previewLegacyMapping(): void
+    {
+        $this->reset('legacyMappingPreview','legacyMappingConfirmed');
+        $this->resetValidation();
+        $input = $this->legacyMappingInput();
+        $this->legacyMappingPreview = app(\App\Services\RkaPlatform\LegacyBudgetTransfer::class)
+            ->preview($this->cycle(), (int)auth()->id(), ...$input);
+    }
+
+    public function transferLegacyBudget(): void
+    {
+        $this->resetValidation();
+        $input = $this->legacyMappingInput();
+        $count = app(\App\Services\RkaPlatform\LegacyBudgetTransfer::class)->transfer(
+            $this->cycle(), (int)auth()->id(), ...[...$input, $this->legacyMappingPreview['fingerprint'] ?? '', $this->legacyMappingConfirmed]
+        );
+        $this->reset('legacyMapping','legacyMappingPreview','legacyMappingConfirmed');
+        $this->prepareFinancialDraft();
+        \Filament\Notifications\Notification::make()->success()->title($count.' rincian RKA lama dibuat sebagai draf.')->send();
     }
 
     public function createQuestion(): void
@@ -1407,6 +1452,9 @@ class RkaPlatformWorkspace extends Page
             $profile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycle);
             if (is_array($profile)) {
                 $data['budgetCategories'] = array_merge($profile['income_categories'] ?? [], $profile['expense_categories'] ?? []);
+            }
+            if ($data['canPreviewLegacy'] && $data['isFinance'] && $cycle->status === 'draft') {
+                $data['legacyCategories'] = \App\Models\RkaCategory::orderBy('sort_order')->orderBy('name')->get(['id','name','direction']);
             }
             if ($data['canPrepareUnitBudget']) {
                 $data['unitBudgets'] = BudgetLine::where('organization_id', $orgId)->where('cycle_id', $cycle->id)

@@ -127,6 +127,22 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     await expect(summaryPanel.getByRole('table')).toBeVisible();
     await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
 
+    // Read-only legacy mapping preview in the same configured cycle; no legacy or target writes.
+    const legacy = page.locator('summary').filter({ hasText: /^Audit Referensi RKA Existing \(Baca Saja\)$/ });
+    await legacy.click();
+    const transfer = legacy.locator('..').locator('summary').filter({ hasText: /^Pindahkan anggaran aktif ke Workspace/ });
+    await transfer.click();
+    const mapping = transfer.locator('..');
+    await mapping.getByRole('combobox', { name: 'Unit lama untuk pemetaan', exact: true }).selectOption({ label: 'Unit Uji B' });
+    await mapping.getByRole('combobox', { name: 'Kategori lama untuk pemetaan', exact: true }).selectOption({ label: 'Pendapatan · Pendapatan' });
+    await mapping.getByRole('combobox', { name: 'Unit tujuan pemetaan', exact: true }).selectOption({ label: 'Unit Organisasi ' + organization });
+    await mapping.getByRole('combobox', { name: 'Kategori tujuan pemetaan', exact: true }).selectOption('INCOME');
+    await mapping.getByRole('button', { name: 'Periksa pemetaan', exact: true }).click();
+    await expect(mapping.getByText('Total rincian: 2.501,00', { exact: true })).toBeVisible();
+    await expect(mapping.getByRole('button', { name: 'Pindahkan sebagai draf', exact: true })).toBeDisabled();
+    await mapping.screenshot({ path: info.outputPath('legacy-mapping-preview.png') });
+    await legacy.click();
+
     const budget = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
     if (info.project.name === 'mobile') await budget.tap();
     else { await budget.focus(); await budget.press('Enter'); }
