@@ -161,10 +161,11 @@ class BrowserTestSeeder extends Seeder
         $planUnit = OrganizationUnit::create(['organization_id'=>$planOrg->id,'code'=>'PLAN','name'=>'Unit Perencanaan']);
         $planCycle = Cycle::create(['organization_id'=>$planOrg->id,'name'=>'RKA Perencanaan Uji','year'=>2037,
             'starts_on'=>'2037-01-01','ends_on'=>'2037-12-31','settings'=>['budget_profile'=>[
-                'income_categories'=>['INCOME'],'expense_categories'=>['EXPENSE'],'sharing_already_in_expense'=>false]]]);
-        foreach ([['INCOME','Pendapatan uji','1000.00'],['EXPENSE','Kegiatan uji','250.50']] as [$category,$name,$amount]) {
+                'income_categories'=>['INCOME'],'expense_categories'=>['EXPENSE'],'investment_categories'=>[],
+                'sharing_already_in_expense'=>false]]]);
+        foreach ([['INCOME','Pendapatan uji','1000.00','2037-02'],['EXPENSE','Kegiatan uji','250.50','2037-01']] as [$category,$name,$amount,$month]) {
             BudgetLine::create(['organization_id'=>$planOrg->id,'cycle_id'=>$planCycle->id,'unit_id'=>$planUnit->id,
-                'category'=>$category,'name'=>$name,'amount'=>$amount,'status'=>'approved',
+                'category'=>$category,'name'=>$name,'amount'=>$amount,'status'=>'approved','period_amounts'=>[$month=>$amount],
                 'created_by'=>$planOwner->id,'approved_by'=>$planReviewer->id,'approved_at'=>now()]);
         }
         $planTemplate = \App\Models\RkaPlatform\BookTemplate::create(['organization_id'=>$planOrg->id,'name'=>'Template Perencanaan Uji',

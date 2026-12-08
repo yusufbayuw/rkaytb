@@ -370,6 +370,17 @@ class BookExportService
                         $catalogSheet->getStyle('A1:'.$end.'1')->getAlignment()->setWrapText(true);
                         $catalogSheet->getRowDimension(1)->setRowHeight(42);
                         $catalogSheet->getColumnDimension('A')->setWidth(40);
+                        if ($table['sheet'] === 'Proyeksi Kas') {
+                            $catalogSheet->getColumnDimension('A')->setWidth(20);
+                        }
+                        if ($table['sheet'] === 'Dasar Proyeksi Kas') {
+                            $catalogSheet->getColumnDimension('B')->setWidth(88);
+                            $catalogSheet->getStyle('A2:B'.(count($table['rows'])+1))->getAlignment()->setWrapText(true);
+                            foreach ($table['rows'] as $index=>$row) {
+                                $catalogSheet->getRowDimension($index+2)->setRowHeight(
+                                    min(390,max(30,15*((int)ceil(mb_strlen((string)$row[1])/78)+1))));
+                            }
+                        }
                         if ($table['sheet'] === 'Sumber Historis') {
                             $catalogSheet->getColumnDimension('A')->setWidth(12);
                             $catalogSheet->getColumnDimension('B')->setWidth(25);

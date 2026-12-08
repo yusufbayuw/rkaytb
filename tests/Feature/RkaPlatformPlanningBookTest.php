@@ -110,7 +110,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$cycle->fresh()->status);
         $this->assertSame(0,DB::table('rka_journal_lines')->count());
         $this->assertSame(0,DB::table('rka_cycle_closings')->count());
-        $this->assertSame(9,$s['reporting_schema_version']);
+        $this->assertSame(10,$s['reporting_schema_version']);
         $this->assertSame(1,$s['planning_version']);
         $this->assertNull($s['supersedes_book_id']);
         $this->assertArrayNotHasKey('closing',$s);
@@ -636,6 +636,145 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertContains('Tidak ada periode tahun sebelumnya yang sepadan',array_column($preview['history_sources']['rows'],3));
         $this->assertArrayNotHasKey('history_year_units',$preview);
         $this->assertArrayNotHasKey('history_year_categories',$preview);
+    }
+
+
+    public function test_cash_projection_reuses_schedules_requires_explicit_assumptions_and_freezes_all_outputs(): void
+    {
+        $f=$this->fixture(true,true);
+        extract($f);
+        $capture=app(PlanningBookReport::class);
+        $cashService=app(\App\Services\RkaPlatform\PlanningCashProjection::class);
+        $recon=app(\App\Services\RkaPlatform\FinancialReconciliationService::class);
+        $this->assertSame('not_configured',$capture->capture($cycle)['financial_report']['cash_projection']['status']);
+        $this->invalid(fn () => $cashService->save($cycle,$users['unit_manager']->id,true,'100','Opening','GRANT'),AuthorizationException::class);
+        $this->invalid(fn () => $cashService->save($cycle,User::factory()->create()->id,true,'100','Opening','GRANT'),AuthorizationException::class);
+        $page=Livewire::actingAs($users['finance'])->test(RkaPlatformWorkspace::class)
+            ->assertSee('Asumsi proyeksi kas (opsional)')
+            ->set('cashProjectionConfirmed',true)->set('cashOpeningReference','Saldo awal uji 1 Januari')
+            ->call('saveCashProjection')->assertHasErrors('cashOpeningBalance')
+            ->set('cashOpeningBalance','100.00')->set('cashNoncashCategories','INVALID')
+            ->call('saveCashProjection')->assertHasErrors('cashProjection');
+        $before=$recon->calculate($cycle->fresh());
+        $page->set('cashNoncashCategories','GRANT')->call('saveCashProjection')->assertHasNoErrors()
+            ->assertSet('cashOpeningBalance','100.00');
+        $this->assertSame($before,$recon->calculate($cycle->fresh()));
+        $this->assertSame('100.00',$cycle->fresh()->settings['cash_projection']['opening_balance']);
+        $this->assertDatabaseHas('rka_audit_events',['organization_id'=>$org->id,'action'=>'cash_projection.updated','subject_id'=>$cycle->id,'actor_id'=>$users['finance']->id]);
+        $missing=$capture->capture($cycle)['financial_report']['cash_projection'];
+        $this->assertSame('unavailable',$missing['status']);
+        $this->assertStringContainsString('1 rincian kas',$missing['message']);
+        $this->assertSame([],$missing['tables']);
+        $this->assertArrayNotHasKey('closing_balance',$missing);
+        // Isolated fixture input: complete the cash timing on the existing budget leaves.
+        $lines[0]->update(['period_amounts'=>['2037-03'=>'1000.00']]);
+        $investment=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
+            'name'=>'Investasi tunai','category'=>'CAPEX','amount'=>'400.00',
+            'period_amounts'=>['2037-02'=>'400.00'],'created_by'=>$users['owner']->id]);
+        app(FinancialApprovalService::class)->approveBudget($investment,$users['finance']->id);
+        $source=$capture->capture($cycle);
+        $cash=$source['financial_report']['cash_projection'];
+        $this->assertSame('available',$cash['status']);
+        $this->assertSame('449.50',$cash['closing_balance']);
+        $this->assertSame(2,$cash['deficit_months']);
+        $table=$cash['tables'][0];
+        $this->assertSame(['2037-01','100.00','0.00','250.50','0.00','-150.50'],$table['rows'][0]);
+        $this->assertSame(['2037-02','-150.50','0.00','0.00','400.00','-550.50'],$table['rows'][1]);
+        $this->assertSame(['2037-03','-550.50','1000.00','0.00','0.00','449.50'],$table['rows'][2]);
+        $this->assertSame(['2037-12','449.50','0.00','0.00','0.00','449.50'],$table['rows'][11]);
+        $this->assertSame(['Total periode','100.00','1000.00','250.50','400.00','449.50'],$table['rows'][12]);
+        $this->assertSame(['Pendapatan nonkas dikecualikan','100,00'],$cash['tables'][1]['rows'][3]);
+        $this->assertSame('849.50',$source['financial_report']['consolidated']['surplus']);
+        // Finance-only settings are not hydrated for ordinary unit members.
+        Livewire::actingAs($users['unit_manager'])->test(RkaPlatformWorkspace::class)
+            ->assertDontSee('Asumsi proyeksi kas (opsional)')->assertSet('cashOpeningBalance','')
+            ->call('saveCashProjection')->assertForbidden();
+        $book=$this->createBook($f,'Buku dengan proyeksi kas');
+        $svc=app(BookPublishingService::class);
+        $svc->saveSection($book->sections()->where('code','intro')->sole(),$users['editor']->id,'Skenario kas.');
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        config()->set('rka_platform.enable_official_publication',true);
+        $financialBefore=$recon->calculate($cycle->fresh());
+        $cashService->save($cycle,$users['finance']->id,true,'200','Saldo awal uji 1 Januari','GRANT');
+        $this->assertSame($financialBefore,$recon->calculate($cycle->fresh()));
+        $this->invalid(fn () => $svc->publish($book,$users['publisher']->id,$expected));
+        $this->assertSame('draft',$book->fresh()->status);
+        $cashService->save($cycle,$users['finance']->id,true,'100','Saldo awal uji 1 Januari','GRANT');
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        $published=$svc->publish($book,$users['publisher']->id,$expected)->fresh();
+        $saved=$published->snapshot;
+        // MySQL normalizes object key order; preserve strict types and ordered table rows.
+        $canonical = fn (array $value) => BookPublishingService::snapshotHash([
+            'document_kind'=>'planning','reporting_schema_version'=>10,'cash_projection'=>$value,
+        ]);
+        $this->assertSame($canonical($cash),$canonical($saved['financial_report']['cash_projection']));
+        $this->assertSame($cash['tables'][0]['rows'],$saved['financial_report']['cash_projection']['tables'][0]['rows']);
+        $pdf=$this->bytes($published,'pdf');
+        $this->assertStringStartsWith('%PDF-',$pdf);
+        if (getenv('RKA_EXPORT_QA')==='1') {
+            $directory=base_path('.tools/export-qa');
+            if (!is_dir($directory)) mkdir($directory,0775,true);
+            file_put_contents($directory.'/cash-planning.pdf',$pdf);
+        }
+        $path=tempnam(sys_get_temp_dir(),'cash-book-');
+        try {
+            file_put_contents($path,$this->bytes($published,'docx'));
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($path)===true);
+            $xml=$zip->getFromName('word/document.xml');
+            foreach (['Proyeksi kas bulanan berbasis anggaran','Dasar dan batas proyeksi kas','-550,50','449,50',
+                'Saldo awal uji 1 Januari','GRANT','bukan saldo bank'] as $needle) $this->assertStringContainsString($needle,$xml);
+            $this->assertTrue((new \DOMDocument())->loadXML($xml));
+            $zip->close();
+            file_put_contents($path,$this->bytes($published,'xlsx'));
+            $xlsx=(new Xlsx())->load($path);
+            $sheet=$xlsx->getSheetByName('Proyeksi Kas');
+            $this->assertNotNull($sheet);
+            foreach ($table['rows'] as $i=>$row) {
+                foreach ($row as $j=>$value) {
+                    $actual=$sheet->getCell([$j+1,$i+2])->getValue();
+                    if ($j===0) $this->assertSame($value,$actual);
+                    else $this->assertSame($value,bcadd((string)$actual,'0',2));
+                }
+            }
+            $assumptionsSheet=$xlsx->getSheetByName('Dasar Proyeksi Kas');
+            $this->assertSame('Saldo awal uji 1 Januari',$assumptionsSheet->getCell('B2')->getValue());
+            $this->assertTrue($assumptionsSheet->getStyle('B9')->getAlignment()->getWrapText());
+            $this->assertGreaterThan(45,$assumptionsSheet->getRowDimension(9)->getRowHeight());
+            $xlsx->disconnectWorksheets();
+        } finally { unlink($path); }
+        // The same plan exported again must retain frozen cash assumptions, not live settings.
+        $cashService->save($cycle,$users['finance']->id,false,'','','');
+        $this->assertSame('not_configured',$capture->capture($cycle)['financial_report']['cash_projection']['status']);
+        $this->assertSame($saved,$published->fresh()->snapshot);
+        $this->assertSame('449.50',$published->fresh()->snapshot['financial_report']['cash_projection']['closing_balance']);
+        $cashService->save($cycle,$users['finance']->id,true,'100','Saldo awal uji','GRANT');
+        $newPage=Livewire::actingAs($users['owner'])->test(RkaPlatformWorkspace::class)
+            ->set('cycleName','RKA 2038')->set('cycleYear',2038)->set('cycleStart','2038-01-01')->set('cycleEnd','2038-12-31')
+            ->call('createCycle')->assertHasNoErrors()->assertSet('cashProjectionConfirmed',false)->assertSet('cashOpeningBalance','');
+        $this->assertArrayNotHasKey('cash_projection',Cycle::findOrFail($newPage->get('cycleId'))->settings);
+        $cycle->update(['status'=>'closed']);
+        $this->invalid(fn () => $cashService->save($cycle,$users['finance']->id,false,'','',''));
+    }
+
+    public function test_cash_projection_does_not_invent_separate_sharing_timing_or_unclassified_investment(): void
+    {
+        $f=$this->fixture(false,true);
+        extract($f);
+        $cashService=app(\App\Services\RkaPlatform\PlanningCashProjection::class);
+        $capture=app(PlanningBookReport::class);
+        $cashService->save($cycle,$users['finance']->id,true,'0','Saldo nol eksplisit','GRANT');
+        $cash=$capture->capture($cycle)['financial_report']['cash_projection'];
+        $this->assertSame('unavailable',$cash['status']);
+        $this->assertStringContainsString('Sharing Budget terpisah',$cash['message']);
+        $this->assertSame([],$cash['tables']);
+        $settings=$cycle->fresh()->settings;
+        unset($settings['budget_profile']['investment_categories']);
+        $cycle->update(['settings'=>$settings]);
+        $cash=$capture->capture($cycle)['financial_report']['cash_projection'];
+        $this->assertSame('unavailable',$cash['status']);
+        $this->assertStringContainsString('pemisahan kategori investasi',$cash['message']);
+        $this->assertArrayNotHasKey('closing_balance',$cash);
     }
 
 }

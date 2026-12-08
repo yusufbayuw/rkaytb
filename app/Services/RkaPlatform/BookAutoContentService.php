@@ -41,6 +41,10 @@ class BookAutoContentService
                     [!empty($snapshot['is_draft']) ? 'Rincian tersimpan' : 'Rincian disetujui',$report['budget_count']],
                     ['Rincian tanpa rencana bulanan',$report['missing_schedule_count']],
                     ['Sharing sudah termasuk beban',$report['profile']['sharing_already_in_expense'] ? 'Ya' : 'Tidak'],
+                    ...(($snapshot['reporting_schema_version'] ?? 0) >= 10 ? [
+                        ['Proyeksi kas',($report['cash_projection']['status'] ?? '') === 'available'
+                            ? 'Tersedia — skenario berdasarkan jadwal anggaran' : ($report['cash_projection']['message'] ?? 'Belum tersedia')],
+                    ] : []),
                     ['Hash sumber anggaran',$snapshot['planning_source_hash']],
                     ['Cakupan',$report['note']],
                 ]];
@@ -174,6 +178,9 @@ class BookAutoContentService
             foreach (['history_revision','history_year','history_actual','history_attainment','history_sources'] as $key) {
                 if (isset($history[$key])) $tables[] = $history[$key];
             }
+        }
+        if ($type === 'consolidated' && ($snapshot['reporting_schema_version'] ?? 0) >= 10) {
+            foreach ($snapshot['financial_report']['cash_projection']['tables'] ?? [] as $table) $tables[] = $table;
         }
         if (in_array($type,['unit_budget','unit_kpi'],true) && ($snapshot['reporting_schema_version'] ?? 0) >= 9) {
             $history = $snapshot['financial_report']['historical'] ?? [];

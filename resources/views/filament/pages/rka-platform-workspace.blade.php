@@ -462,7 +462,9 @@
                                             <tr class="border-t dark:border-gray-700"><td class="p-2">{{ $budgetRow['unit'] }}</td>
                                                 <td class="p-2">{{ $budgetRow['income'] }}</td>
                                                 <td class="p-2">{{ $budgetRow['cost'] }}</td>
-                                                <td class="p-2">{{ $budgetRow['surplus_before_sharing'] }}</td></tr>
+                                                <td class="p-2">{{ $budgetRow['surplus_before_sharing'] }}</td>
+                                                @if(isset($budgetRow['investment']))<td class="p-2">{{ $budgetRow['investment'] }}</td><td class="p-2">{{ $budgetRow['balance_after_investment'] }}</td>@endif
+                                            </tr>
                                         @endforeach
                                     </tbody>
                                 </table></div>
@@ -471,6 +473,28 @@
                                     <p class="text-sm">Investasi: {{ $budgetPreview['investment'] }} · Selisih setelah investasi (sebelum sharing): {{ $budgetPreview['balance_after_investment'] }}</p>
                                 @endif
                             </div>
+                        @endif
+                        @if($cycleCurrent?->status === 'draft')
+                            <details wire:ignore.self class="mt-4 rounded-lg border p-3 dark:border-gray-600">
+                                <summary class="cursor-pointer text-sm font-medium">Asumsi proyeksi kas (opsional)</summary>
+                                <form wire:submit.prevent="saveCashProjection" class="mt-3 space-y-3">
+                                    <p class="text-xs text-gray-500">Gunakan jadwal anggaran yang sudah diisi. Tidak perlu memasukkan ulang nominal per bulan. Hanya untuk skenario kas dari arus yang dianggarkan; bukan realisasi bank.</p>
+                                    <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="cashProjectionConfirmed" /> Konfirmasi bahwa jadwal anggaran mencerminkan waktu penerimaan/pembayaran kas</label>
+                                    @if($cashProjectionConfirmed)
+                                        <div class="grid gap-3 md:grid-cols-2">
+                                            <div><label class="block text-xs mb-1">Saldo awal kas ({{ $orgCurrency }})</label><input aria-label="Saldo awal kas" wire:model="cashOpeningBalance" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="0.00" /></div>
+                                            <div><label class="block text-xs mb-1">Referensi saldo awal</label><input aria-label="Referensi saldo awal" wire:model="cashOpeningReference" maxlength="180" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Contoh: posisi kas per 31 Desember" /></div>
+                                        </div>
+                                        <label class="block text-xs">Kode kategori nonkas (opsional, dipisah koma)<input wire:model="cashNoncashCategories" aria-label="Kategori nonkas" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Contoh: PENYUSUTAN" /></label>
+                                        <p class="text-xs text-gray-500">Hanya gunakan kategori yang seluruhnya nonkas. Investasi harus terklasifikasi dan seluruh jadwal kas harus lengkap; sharing terpisah tanpa waktu pembayaran tidak diproyeksikan.</p>
+                                    @endif
+                                    @error('cashProjection')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashOpeningBalance')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashOpeningReference')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashNoncashCategories')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    <button type="submit" class="rounded-lg bg-primary-600 px-4 py-2 text-white">Simpan Asumsi Kas</button>
+                                </form>
+                            </details>
                         @endif
                     </details>
                     <details wire:ignore.self x-data x-on:rka-budget-revision-focused.window="$el.open = true"
@@ -1356,7 +1380,7 @@
                 @endif
 
                 @if($books->count())
-                    <div id="rka-book-workflow" class="grid lg:grid-cols-3 gap-5">
+                    <div id="rka-book-workflow" class="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-5">
                         <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             <h3 class="font-semibold">Buku RKA</h3>
                             @foreach($books as $book)
@@ -1366,7 +1390,7 @@
                                 </button>
                             @endforeach
                         </div>
-                        <div class="lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                        <div class="min-w-0 lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             @if($bookId)
                                 @php
                                     $selectedBook = $books->firstWhere('id', $bookId);
@@ -1412,13 +1436,13 @@
                                     @elseif($selectedSection && ($selectedSection->block_type ?? 'narrative') !== 'narrative')
                                         @php $automaticSource = $selectedBook->status === 'published' ? $selectedBook->snapshot : $planningBookPreview; @endphp
                                         @if($automaticSource)
-                                            <div class="mt-3 space-y-2" aria-label="Isi bagian otomatis">
+                                            <div class="mt-3 min-w-0 max-w-full space-y-2" aria-label="Isi bagian otomatis">
                                                 @foreach(app(\App\Services\RkaPlatform\BookAutoContentService::class)->printTables($selectedSection->block_type, $automaticSource) as $table)
                                                     @if(!empty($table['detail_history']))
                                                         <details wire:ignore.self class="rounded-lg border border-gray-200 p-3 dark:border-gray-700" wire:key="history-{{ $bookId }}-{{ $table['sheet'] }}">
                                                             <summary class="cursor-pointer text-sm font-medium">{{ $table['title'] }} <span class="font-normal text-gray-500">({{ count($table['rows']) }} baris)</span></summary>
                                                     @elseif(isset($table['title']))<h4 class="text-sm font-medium">{{ $table['title'] }}</h4>@endif
-                                                    <div class="overflow-x-auto">
+                                                    <div class="min-w-0 max-w-full overflow-x-auto">
                                                         <table class="w-full text-sm">
                                                             <thead><tr>@foreach($table['headers'] as $header)<th class="p-1 text-left">{{ $header }}</th>@endforeach</tr></thead>
                                                             <tbody>@foreach($table['rows'] as $rowIndex => $row)<tr class="border-t dark:border-gray-600 {{ in_array($rowIndex,$table['subtotal_rows'] ?? [],true) ? 'font-semibold bg-gray-50 dark:bg-gray-800' : '' }}">

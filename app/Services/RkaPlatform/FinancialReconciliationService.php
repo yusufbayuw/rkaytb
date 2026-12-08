@@ -170,8 +170,11 @@ class FinancialReconciliationService
         $units = Unit::where('organization_id', $org)->orderBy('id')->get();
         $profile = BudgetSummaryService::profileFor($cycle);
         $split = BudgetSummaryService::separatesInvestment($profile);
+        $financialCycle = $cycle->only(['id','organization_id','starts_on','ends_on','settings']);
+        // Cash assumptions belong to the planning book, not the journal/closing basis.
+        unset($financialCycle['settings'][PlanningCashProjection::KEY]);
         $sourceHash = hash('sha256', json_encode([
-            'cycle' => $cycle->only(['id','organization_id','starts_on','ends_on','settings']),
+            'cycle' => $financialCycle,
             'journal' => $journal->toArray(), 'batches' => $batches->toArray(),
             'mappings' => $maps->toArray(), 'budgets' => $budgets->toArray(),
             'pools' => $pools->toArray(), 'unit_consents' => $unitConsents->toArray(),
