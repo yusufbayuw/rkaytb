@@ -11,20 +11,26 @@ class BookAutoContentService
         if (!is_array($report)) return null;
         $con = $report['consolidated'] ?? [];
         if (($snapshot['document_kind'] ?? '') === 'planning') {
+            $split = array_key_exists('investment',$con);
             if ($type === 'consolidated') {
                 return ['headers'=>['Komponen rencana','Nominal'], 'rows'=>[
                     ['Pendapatan anggaran', $con['income']],
                     ['Beban langsung', $con['direct_expense']],
                     ['Sharing Budget (informasi)', $con['sharing']],
                     ['Beban rencana (sesuai kebijakan sharing)', $con['expense']],
-                    ['Surplus/(Defisit) rencana', $con['surplus']],
+                    [$split ? 'Surplus/(Defisit) sebelum investasi' : 'Surplus/(Defisit) rencana', $con['surplus']],
                     ['Pendapatan kategori pengecualian', $con['excluded_income']],
                     ['Surplus tanpa kategori pengecualian', $con['surplus_without_excluded_income']],
+                    ...($split ? [
+                        ['Anggaran investasi',$con['investment']],
+                        ['Total belanja dan investasi',$con['total_spending']],
+                        ['Selisih setelah investasi (bukan saldo kas)',$con['balance_after_investment']],
+                    ] : []),
                 ]];
             }
             if (in_array($type, ['unit_budget','unit_kpi'], true)) {
-                return ['headers'=>['Unit','Pendapatan Anggaran','Beban Anggaran','Sharing Rencana','Surplus Rencana',
-                    'Surplus Tanpa Kategori Pengecualian'], 'rows'=>array_map(fn ($row) => [
+                return ['headers'=>['Unit','Pendapatan Anggaran',$split ? 'Beban Tanpa Investasi' : 'Beban Anggaran','Sharing Rencana',
+                    $split ? 'Surplus Sebelum Investasi' : 'Surplus Rencana','Surplus Tanpa Kategori Pengecualian'], 'rows'=>array_map(fn ($row) => [
                         $row['unit'],$row['plan_income'],$row['plan_expense'],$row['plan_sharing'],
                         $row['plan_surplus'],$row['plan_surplus_without_excluded_income'],
                     ], $report['unit_managerial'])];
@@ -136,11 +142,23 @@ class BookAutoContentService
 
     public function catalogTables(string $type, array $snapshot): array
     {
-        if (($snapshot['document_kind'] ?? '') !== 'planning' || ($snapshot['reporting_schema_version'] ?? 1) < 6) return [];
+        if (($snapshot['document_kind'] ?? '') !== 'planning') {
+            if (!in_array($type,['unit_budget','unit_kpi'],true)) return [];
+            $units = $snapshot['financial_report']['unit_managerial'] ?? [];
+            if (!$units || !array_key_exists('plan_investment',$units[0])) return [];
+            $rows = array_map(fn ($unit) => [$unit['unit'],$unit['plan_investment'],
+                $unit['plan_total_spending'],$unit['plan_balance_after_investment']],$units);
+            return [[
+                'title'=>'Pagu investasi dan total belanja (realisasi investasi belum tersedia)',
+                'sheet'=>'Pagu Investasi','headers'=>['Unit','Pagu investasi','Total belanja dan investasi','Selisih setelah investasi'],
+                'rows'=>$rows,'money_columns'=>[1,2,3],'decimal_columns'=>[],'subtotal_rows'=>[],
+            ]];
+        }
+        if (($snapshot['reporting_schema_version'] ?? 1) < 6) return [];
         $catalog = $snapshot['financial_report']['catalog'] ?? [];
         $keys = match ($type) {
-            'consolidated'=>['income_categories','expense_categories'],
-            'unit_budget','unit_kpi'=>['income_units','expense_units','surplus_units','ratios'],
+            'consolidated'=>['income_categories','expense_categories','investment_categories'],
+            'unit_budget','unit_kpi'=>['income_units','expense_units','surplus_units','ratios','investment_units','investment_balance'],
             'shared_cost'=>['sharing_units'],
             default=>[],
         };

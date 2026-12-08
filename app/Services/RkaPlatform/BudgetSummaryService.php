@@ -18,7 +18,7 @@ class BudgetSummaryService
 
     public function validateProfile(array $profile): void
     {
-        if (array_diff(array_keys($profile), ['income_categories','expense_categories','sharing_already_in_expense','excluded_income_categories'])) {
+        if (array_diff(array_keys($profile), ['income_categories','expense_categories','sharing_already_in_expense','excluded_income_categories','investment_categories'])) {
             throw ValidationException::withMessages(['budgetProfileJson' => 'Profil anggaran memiliki field yang tidak dikenal.']);
         }
         foreach (['income_categories','expense_categories'] as $key) {
@@ -46,19 +46,41 @@ class BudgetSummaryService
                 throw ValidationException::withMessages(['budgetProfileJson' => 'Kategori pengecualian harus bagian dari pendapatan.']);
             }
         }
+        if (array_key_exists('investment_categories', $profile)) {
+            $investment = $profile['investment_categories'];
+            if (!is_array($investment) || !array_is_list($investment) ||
+                count($investment) > 100 ||
+                count(array_filter($investment, fn ($code) => is_string($code) &&
+                    in_array($code, $profile['expense_categories'], true))) !== count($investment) ||
+                count(array_unique($investment)) !== count($investment)) {
+                throw ValidationException::withMessages(['budgetProfileJson' => 'Kategori investasi harus unik dan merupakan bagian kategori biaya.']);
+            }
+        }
         if (array_intersect($profile['income_categories'], $profile['expense_categories'])) {
             throw ValidationException::withMessages(['budgetProfileJson' => 'Kategori pendapatan dan biaya tidak boleh tumpang tindih.']);
         }
     }
 
+    /** Absent key means legacy / not yet classified; an explicit empty list confirms no investment categories. */
+    public static function separatesInvestment(mixed $profile): bool
+    {
+        return is_array($profile) && is_array($profile['investment_categories'] ?? null);
+    }
+
+    public static function isInvestment(mixed $profile, ?string $category): bool
+    {
+        return self::separatesInvestment($profile) && in_array($category, $profile['investment_categories'], true);
+    }
+
     public function preview(Cycle $cycle, array $profile): array
     {
         $this->validateProfile($profile);
+        $split = self::separatesInvestment($profile);
         $rows = [];
         foreach (Unit::where('organization_id', $cycle->organization_id)->orderBy('name')->get() as $unit) {
-            $rows[$unit->id] = ['unit' => $unit->name, 'income' => 0, 'cost' => 0];
+            $rows[$unit->id] = ['unit' => $unit->name, 'income' => 0, 'cost' => 0, 'investment' => 0];
         }
-        $rows['none'] = ['unit' => 'Tanpa unit', 'income' => 0, 'cost' => 0];
+        $rows['none'] = ['unit' => 'Tanpa unit', 'income' => 0, 'cost' => 0, 'investment' => 0];
         $pending = 0; $unmapped = 0;
         foreach (BudgetLine::where('organization_id', $cycle->organization_id)
             ->where('cycle_id', $cycle->id)->cursor() as $budget) {
@@ -69,21 +91,22 @@ class BudgetSummaryService
             if (in_array($budget->category, $profile['income_categories'], true)) {
                 $rows[$key]['income'] += $minor;
             } elseif (in_array($budget->category, $profile['expense_categories'], true)) {
-                $rows[$key]['cost'] += $minor;
+                $rows[$key][self::isInvestment($profile,$budget->category) ? 'investment' : 'cost'] += $minor;
             } else {
                 $unmapped++;
             }
         }
-        $income = 0; $cost = 0;
+        $income = 0; $cost = 0; $investment = 0;
         $viewRows = [];
         foreach ($rows as $row) {
-            $income += $row['income']; $cost += $row['cost'];
+            $income += $row['income']; $cost += $row['cost']; $investment += $row['investment'];
             $viewRows[] = [
                 'unit' => $row['unit'],
                 'income' => $this->format($row['income']),
                 'cost' => $this->format($row['cost']),
                 'surplus_before_sharing' => $this->format($row['income'] - $row['cost']),
-            ];
+            ] + ($split ? ['investment'=>$this->format($row['investment']),
+                'balance_after_investment'=>$this->format($row['income']-$row['cost']-$row['investment'])] : []);
         }
         return [
             'rows' => $viewRows, 'income' => $this->format($income), 'cost' => $this->format($cost),
@@ -92,8 +115,10 @@ class BudgetSummaryService
             'shared_pools' => SharedPool::where('organization_id', $cycle->organization_id)
                 ->where('cycle_id', $cycle->id)->count(),
             'status' => 'PREVIEW_ONLY',
-            'warning' => 'Ringkasan anggaran ini hanya menggunakan anggaran disetujui sebelum alokasi biaya bersama; tidak mencakup jurnal realisasi, eliminasi internal, atau data legacy.',
-        ];
+            'warning' => 'Ringkasan anggaran ini hanya menggunakan anggaran disetujui sebelum alokasi biaya bersama; tidak mencakup jurnal realisasi, eliminasi internal, atau data legacy. '.
+                ($split ? 'Beban tidak mencakup investasi; selisih setelah investasi bukan saldo kas.' : 'Investasi belum dipisahkan dari kategori biaya.'),
+        ] + ($split ? ['investment'=>$this->format($investment),
+            'balance_after_investment'=>$this->format($income-$cost-$investment)] : []);
     }
 
     private function minor(string $amount): int

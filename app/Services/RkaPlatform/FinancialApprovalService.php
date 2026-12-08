@@ -11,6 +11,13 @@ class FinancialApprovalService
 {
     public function __construct(private TenantAccess $access, private AuditTrail $audit) {}
 
+    public static function reviewFingerprint(BudgetLine $line, Cycle $cycle): string
+    {
+        return hash('sha256',json_encode([
+            BudgetDraftService::fingerprint($line), BudgetSummaryService::profileFor($cycle),
+        ],JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
     public function approveBudget(BudgetLine $line, int $reviewerId, ?string $expected = null): BudgetLine
     {
         $this->access->requireRole($line->organization_id, $reviewerId, ['owner','admin','finance']);
@@ -29,8 +36,8 @@ class FinancialApprovalService
             if ($locked->isMaker($reviewerId)) {
                 throw new AuthorizationException('Penyusun anggaran tidak boleh menyetujui pekerjaannya sendiri.');
             }
-            if ($expected !== null && !hash_equals($expected, BudgetDraftService::fingerprint($locked))) {
-                throw ValidationException::withMessages(['budget' => 'Draf berubah sejak ditampilkan. Periksa ulang sebelum menyetujui.']);
+            if ($expected !== null && !hash_equals($expected, self::reviewFingerprint($locked,$cycle))) {
+                throw ValidationException::withMessages(['budget' => 'Draf atau klasifikasi berubah sejak ditampilkan. Periksa ulang sebelum menyetujui.']);
             }
             $locked->update(['status' => 'approved', 'approved_by' => $reviewerId, 'approved_at' => now()]);
             $this->audit->record($locked->organization_id, $reviewerId, 'budget.approved', 'budget_line', $locked->id);

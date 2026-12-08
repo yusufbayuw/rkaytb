@@ -667,4 +667,75 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('100.00', $parser::normalize($cross, ['2036-01' => '100.00'], '100.00')['2036-01']);
     }
 
+
+    public function test_investment_plan_is_excluded_from_profit_and_loss_monitoring_and_bad_mapping_blocks_closing(): void
+    {
+        extract($this->fixture());
+        $profile=$cycle->settings['kpi_profile'];
+        $profile['expense_categories'][]='CAPEX';
+        $profile['investment_categories']=['CAPEX'];
+        // Fixture setup only: actual application profile is locked after approval.
+        $cycle->update(['settings'=>['kpi_profile'=>$profile]]);
+        BudgetLine::where('cycle_id',$cycle->id)->where('category','COST')->update(['period_amounts'=>json_encode(['2035-04'=>'200.00'])]);
+        BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$a->id,
+            'category'=>'CAPEX','name'=>'New equipment','amount'=>'450.00','status'=>'approved','period_amounts'=>['2035-04'=>'450.00']]);
+        $recon=app(FinancialReconciliationService::class);
+        try {
+            $recon->createMapping($cycle,$author->id,'ledger','BAD_ASSET','expense',null,null,null,'CAPEX');
+            $this->fail('Investment must not map to P&L expense.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('mapping',$e->errors());
+        }
+        $mapping=$recon->createMapping($cycle,$author->id,'ledger','ASSET','non_pnl',null,null,null,'CAPEX');
+        $recon->approveMapping($org->id,$mapping,$checker->id);
+        foreach ([['ASSET','400.00','0.00'],['CASH','0.00','400.00']] as [$account,$debit,$credit]) {
+            JournalLine::create(['organization_id'=>$org->id,'batch_id'=>$batch->id,'source'=>'ledger',
+                'external_line_id'=>'INV-'.$account,'journal_no'=>'INV','posted_on'=>'2035-04-01',
+                'account_code'=>$account,'unit_id'=>$a->id,'debit'=>$debit,'credit'=>$credit,
+                'entry_kind'=>'source_expense','posting_status'=>'posted']);
+        }
+        $result=$recon->calculate($cycle,true);
+        $this->assertSame(0,$result['report']['blocker_count'],json_encode($result['report']['blockers']));
+        $this->assertSame('200.00',$result['report']['consolidated']['expense']);
+        $row=$result['report']['unit_managerial'][0];
+        $this->assertSame('200.00',$row['plan_expense']);
+        $this->assertSame('450.00',$row['plan_investment']);
+        $this->assertSame('650.00',$row['plan_total_spending']);
+        $this->assertSame('300.00',$row['plan_surplus']);
+        $this->assertSame('-150.00',$row['plan_balance_after_investment']);
+        $this->assertSame('200.00',$result['monitoring']['plans'][0]['months']['2035-04']['expense']);
+        $monitor=app(\App\Services\RkaPlatform\BudgetMonitoringService::class)->view($cycle,$author->id);
+        $this->assertTrue($monitor['investment_separated']);
+        $this->assertSame('200.00',$monitor['rows'][0]['plan_expense']);
+        $this->assertSame('450.00',$monitor['rows'][0]['plan_investment']);
+        $this->assertSame('200.00',$monitor['rows'][0]['actual_expense']);
+        $this->assertSame('0.00',$monitor['rows'][0]['remaining']);
+        $this->assertSame('200.00',collect($monitor['rows'][0]['months'])->firstWhere('month','2035-04')['plan_expense']);
+        $this->assertArrayNotHasKey('actual_investment',$monitor['rows'][0]);
+        Livewire::actingAs($author)->test(RkaPlatformWorkspace::class)->call('toggleMonev')->assertHasNoErrors()->assertSee('Pagu investasi');
+        // Simulate an already-existing invalid active map (e.g. configuration set before first approval).
+        DB::table('rka_journal_account_mappings')->where('id',$mapping)->update(['classification'=>'expense']);
+        $invalid=$recon->calculate($cycle);
+        $this->assertContains('INVESTMENT_PNL_MAPPING',array_column($invalid['report']['blockers'],'code'));
+        $this->assertSame('200.00',$invalid['report']['consolidated']['expense']);
+        DB::table('rka_journal_account_mappings')->where('id',$mapping)->update(['classification'=>'non_pnl']);
+        $run=$recon->prepare($cycle,$author->id);
+        $recon->verify($cycle,$run,$checker->id);
+        $this->policies(compact('org','cycle','owner','admin'));
+        $close=app(FinancialClosingService::class);
+        $req=$close->request($cycle,$submitter->id,'cycle.close','Investment and operating budgets separated');
+        $close->decide($req,$approverOne->id,true);
+        $close->decide($req,$approverTwo->id,true);
+        $this->assertSame('closed',$cycle->fresh()->status);
+        $frozen=app(\App\Services\RkaPlatform\BudgetMonitoringService::class)->view($cycle,$author->id);
+        $this->assertSame('closed',$frozen['status']);
+        $this->assertSame('450.00',$frozen['rows'][0]['plan_investment']);
+        $this->assertSame('200.00',$frozen['rows'][0]['actual_expense']);
+        $closingReport=json_decode(DB::table('rka_cycle_closings')->where('cycle_id',$cycle->id)->value('report'),true);
+        $table=app(\App\Services\RkaPlatform\BookAutoContentService::class)->catalogTables('unit_budget',[
+            'financial_report'=>$closingReport,'reporting_schema_version'=>4,
+        ])[0];
+        $this->assertSame(['Unit A','450.00','650.00','-150.00'],$table['rows'][0]);
+    }
+
 }

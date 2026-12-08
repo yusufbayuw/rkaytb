@@ -153,6 +153,8 @@ class RkaPlatformWorkspace extends Page
     public string $budgetProfileJson = '{"income_categories":[],"expense_categories":[]}';
     public string $budgetIncomeCategories = '';
     public string $budgetExpenseCategories = '';
+    public string $budgetInvestmentMode = 'unclassified';
+    public string $budgetInvestmentCategories = '';
     public string $budgetExcludedIncomeCategories = '';
     public bool $budgetSharingAlreadyInExpense = false;
     public bool $budgetAdvanced = false;
@@ -385,6 +387,9 @@ class RkaPlatformWorkspace extends Page
         $this->budgetIncomeCategories = implode(', ', $profile['income_categories'] ?? []);
         $this->budgetExpenseCategories = implode(', ', $profile['expense_categories'] ?? []);
         $this->budgetExcludedIncomeCategories = implode(', ', $profile['excluded_income_categories'] ?? []);
+        $this->budgetInvestmentMode = array_key_exists('investment_categories',$profile)
+            ? (empty($profile['investment_categories']) ? 'none' : 'split') : 'unclassified';
+        $this->budgetInvestmentCategories = implode(', ', $profile['investment_categories'] ?? []);
         $this->budgetSharingAlreadyInExpense = (bool)($profile['sharing_already_in_expense'] ?? false);
         $this->cycleCloseRisk = ($cycle?->settings ?? [])['close_risk'] ?? 'normal';
     }
@@ -407,12 +412,20 @@ class RkaPlatformWorkspace extends Page
                 array_map('trim', preg_split('/[,;\r\n]+/', $text)),
                 static fn ($value) => $value !== ''
             ));
+            $this->validate(['budgetInvestmentMode'=>'required|in:unclassified,none,split']);
             $profile = [
                 'income_categories' => $codes($this->budgetIncomeCategories),
                 'expense_categories' => $codes($this->budgetExpenseCategories),
                 'excluded_income_categories' => $codes($this->budgetExcludedIncomeCategories),
                 'sharing_already_in_expense' => $this->budgetSharingAlreadyInExpense,
             ];
+            if ($this->budgetInvestmentMode === 'none') $profile['investment_categories'] = [];
+            if ($this->budgetInvestmentMode === 'split') {
+                $profile['investment_categories'] = $codes($this->budgetInvestmentCategories);
+                if (!$profile['investment_categories']) {
+                    throw ValidationException::withMessages(['budgetProfileJson'=>'Isi kode kategori investasi atau pilih tidak ada investasi.']);
+                }
+            }
         }
         app(\App\Services\RkaPlatform\BudgetSummaryService::class)->validateProfile($profile);
         DB::transaction(function () use ($cycle, $profile) {
@@ -420,6 +433,25 @@ class RkaPlatformWorkspace extends Page
             if ($cycle->status !== 'draft' || BudgetLine::where('organization_id', $cycle->organization_id)
                 ->where('cycle_id', $cycle->id)->where('status', 'approved')->exists()) {
                 throw ValidationException::withMessages(['budgetProfileJson' => 'Profil dikunci setelah anggaran disetujui.']);
+            }
+            // Existing cutover assignments cannot be reclassified into the wrong spending type.
+            if (\App\Services\RkaPlatform\BudgetSummaryService::separatesInvestment(\App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycle)) &&
+                !\App\Services\RkaPlatform\BudgetSummaryService::separatesInvestment($profile) &&
+                DB::table('rka_legacy_cutovers')->where('organization_id',$cycle->organization_id)->where('cycle_id',$cycle->id)->exists()) {
+                throw ValidationException::withMessages(['budgetProfileJson'=>'Klasifikasi investasi tidak dapat dihapus setelah pengalihan anggaran legacy.']);
+            }
+            if (\App\Services\RkaPlatform\BudgetSummaryService::separatesInvestment($profile)) {
+                $cutovers = DB::table('rka_legacy_cutovers as cutover')
+                    ->join('rka_categories as category','category.id','=','cutover.source_category_id')
+                    ->where('cutover.organization_id',$cycle->organization_id)->where('cutover.cycle_id',$cycle->id)
+                    ->where('category.direction','expense')
+                    ->whereIn('category.code',array_keys(\App\Services\RkaConsolidation::CATEGORIES))
+                    ->get(['category.code','cutover.target_category']);
+                foreach ($cutovers as $cutover) {
+                    if (($cutover->code === 'investment') !== \App\Services\RkaPlatform\BudgetSummaryService::isInvestment($profile,$cutover->target_category)) {
+                        throw ValidationException::withMessages(['budgetProfileJson'=>'Klasifikasi tidak sesuai dengan pengalihan investasi/biaya legacy yang sudah dikonfirmasi. Periksa kategori tujuan.']);
+                    }
+                }
             }
             $settings = $cycle->settings ?? [];
             // Keep the historical storage key on existing cycles to avoid needless hash changes.
@@ -431,6 +463,9 @@ class RkaPlatformWorkspace extends Page
         $this->budgetIncomeCategories = implode(', ', $profile['income_categories']);
         $this->budgetExpenseCategories = implode(', ', $profile['expense_categories']);
         $this->budgetExcludedIncomeCategories = implode(', ', $profile['excluded_income_categories'] ?? []);
+        $this->budgetInvestmentMode = array_key_exists('investment_categories',$profile)
+            ? (empty($profile['investment_categories']) ? 'none' : 'split') : 'unclassified';
+        $this->budgetInvestmentCategories = implode(', ', $profile['investment_categories'] ?? []);
         $this->budgetSharingAlreadyInExpense = (bool)($profile['sharing_already_in_expense'] ?? false);
         $this->audit()->record($cycle->organization_id, (int)auth()->id(), 'budget_profile.updated', 'cycle', $cycle->id);
         $this->prepareFinancialDraft();

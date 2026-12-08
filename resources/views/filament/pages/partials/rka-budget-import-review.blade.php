@@ -5,7 +5,7 @@
         <p class="text-sm text-gray-600 dark:text-gray-300">Menampilkan 500 rincian pertama; sisanya tetap menunggu review berikutnya.</p>
     @endif
     @foreach($importReview['totals'] as $category => $amount)
-        <div class="flex justify-between gap-2 text-sm"><span>{{ $category }}</span><span>{{ \App\Support\RkaDecimal::display($amount) }}</span></div>
+        <div class="flex justify-between gap-2 text-sm"><span>{{ $category }}@if(\App\Services\RkaPlatform\BudgetSummaryService::isInvestment(\App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycleCurrent),$category)) (Investasi)@endif</span><span>{{ \App\Support\RkaDecimal::display($amount) }}</span></div>
     @endforeach
     @error('importReview') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
     @error('budget') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror

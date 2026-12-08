@@ -78,6 +78,8 @@ class BudgetMonitoringService
         }
 
         $sharingIncluded = ($report['profile']['sharing_already_in_expense'] ?? false) === true;
+        $split = BudgetSummaryService::separatesInvestment($report['profile'] ?? null);
+        if ($split) $notice .= ' Pagu beban tidak mencakup investasi. Pagu investasi ditampilkan terpisah; realisasi investasi belum dihitung dari jurnal neraca.';
         $rows = [];
         foreach ($report['unit_managerial'] ?? [] as $index => $unit) {
             $planIncome = $budgetAvailable ? $unit['plan_income'] : null;
@@ -122,9 +124,9 @@ class BudgetMonitoringService
                 'months' => $detail,
                 'missing_period_lines' => array_sum($plan['missing'] ?? []),
                 'sharing_unscheduled' => $plan['sharing_unscheduled'] ?? false,
-            ];
+            ] + ($split ? ['plan_investment'=>$budgetAvailable ? ($unit['plan_investment'] ?? null) : null] : []);
         }
         return ['status' => $status, 'notice' => $notice, 'currency' => $report['currency'],
-            'blocker_count' => $report['blocker_count'], 'rows' => $rows];
+            'blocker_count' => $report['blocker_count'], 'rows' => $rows, 'investment_separated'=>$split];
     }
 }
