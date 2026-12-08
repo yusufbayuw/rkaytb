@@ -145,7 +145,7 @@ class PlanningBookReport
             $report['note'] .= ' '.$report['draft_notice'];
         }
         $data = [
-            'document_kind'=>'planning', 'reporting_schema_version'=>8,
+            'document_kind'=>'planning', 'reporting_schema_version'=>9,
             'organization_name'=>$org->name, 'brand_name'=>$org->brand_name ?: $org->name,
             'cycle_name'=>$cycle->name, 'organization_id'=>$org->id, 'cycle_id'=>$cycle->id,
             'currency'=>$org->currency, 'brand_color'=>$org->primary_color,

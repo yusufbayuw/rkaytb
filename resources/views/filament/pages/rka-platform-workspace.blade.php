@@ -1414,11 +1414,14 @@
                                         @if($automaticSource)
                                             <div class="mt-3 space-y-2" aria-label="Isi bagian otomatis">
                                                 @foreach(app(\App\Services\RkaPlatform\BookAutoContentService::class)->printTables($selectedSection->block_type, $automaticSource) as $table)
-                                                    @if(isset($table['title']))<h4 class="text-sm font-medium">{{ $table['title'] }}</h4>@endif
+                                                    @if(!empty($table['detail_history']))
+                                                        <details wire:ignore.self class="rounded-lg border border-gray-200 p-3 dark:border-gray-700" wire:key="history-{{ $bookId }}-{{ $table['sheet'] }}">
+                                                            <summary class="cursor-pointer text-sm font-medium">{{ $table['title'] }} <span class="font-normal text-gray-500">({{ count($table['rows']) }} baris)</span></summary>
+                                                    @elseif(isset($table['title']))<h4 class="text-sm font-medium">{{ $table['title'] }}</h4>@endif
                                                     <div class="overflow-x-auto">
                                                         <table class="w-full text-sm">
                                                             <thead><tr>@foreach($table['headers'] as $header)<th class="p-1 text-left">{{ $header }}</th>@endforeach</tr></thead>
-                                                            <tbody>@foreach($table['rows'] as $row)<tr class="border-t dark:border-gray-600">
+                                                            <tbody>@foreach($table['rows'] as $rowIndex => $row)<tr class="border-t dark:border-gray-600 {{ in_array($rowIndex,$table['subtotal_rows'] ?? [],true) ? 'font-semibold bg-gray-50 dark:bg-gray-800' : '' }}">
                                                                 @foreach($row as $i => $value)
                                                                     @php $scale = $table['decimal_columns'][$i] ?? (in_array($i, $table['money_columns'] ?? [], true) ? 2 : null); @endphp
                                                                     <td class="p-1 {{ $scale !== null ? 'text-right whitespace-nowrap' : 'break-words' }}">{{ $scale !== null ? (\App\Support\RkaDecimal::display($value, $scale) ?: ($value === '' ? '—' : '0,00')) : $value }}</td>
@@ -1426,6 +1429,7 @@
                                                             </tr>@endforeach</tbody>
                                                         </table>
                                                     </div>
+                                                    @if(!empty($table['detail_history']))</details>@endif
                                                 @endforeach
                                             </div>
                                         @else

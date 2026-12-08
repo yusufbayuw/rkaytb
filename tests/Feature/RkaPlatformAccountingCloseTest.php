@@ -745,6 +745,10 @@ class RkaPlatformAccountingCloseTest extends TestCase
         extract($f);
         $profile=$cycle->settings['kpi_profile']+['investment_categories'=>[]];
         $cycle->update(['settings'=>['kpi_profile'=>$profile]]);
+        $empty=Unit::create(['organization_id'=>$org->id,'code'=>'EMPTY','name'=>'Tidak ada kegiatan']);
+        $budgetOnly=Unit::create(['organization_id'=>$org->id,'code'=>'PLAN','name'=>'Rencana saja']);
+        BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$budgetOnly->id,
+            'category'=>'COST','name'=>'Rencana tanpa jurnal','amount'=>'0.00','status'=>'approved']);
         $recon=app(FinancialReconciliationService::class);
         $run=$recon->prepare($cycle,$author->id);
         $recon->verify($cycle,$run,$checker->id);
@@ -769,6 +773,16 @@ class RkaPlatformAccountingCloseTest extends TestCase
             ['Beban tanpa investasi','300.00','300.00','0.00','100.00'],
             ['Surplus sebelum investasi','200.00','300.00','100.00','150.00'],
         ],$history['history_attainment']['rows']);
+        $unitActual=collect($history['history_actual_units']['rows']);
+        $label='A · Unit A (#'.$a->id.')';
+        $this->assertSame([$label,'Pendapatan','500.00','600.00','100.00','120.00'],
+            $unitActual->first(fn($r)=>$r[0]===$label && $r[1]==='Pendapatan'));
+        $labelB='B · Unit B (#'.$b->id.')';
+        $this->assertSame([$labelB,'Beban','100.00','100.00','0.00','100.00'],
+            $unitActual->first(fn($r)=>$r[0]===$labelB && $r[1]==='Beban'));
+        $this->assertSame(['PLAN · Rencana saja (#'.$budgetOnly->id.')','Beban','0.00','','',''],
+            $unitActual->first(fn($r)=>str_contains($r[0],'Rencana saja') && $r[1]==='Beban'));
+        $this->assertFalse($unitActual->contains(fn ($r)=>str_contains($r[0],'Tidak ada kegiatan')));
         $this->assertSame('700.00',$plan['financial_report']['consolidated']['income']);
         $this->assertCount(1,$plan['financial_report']['historical_fingerprints']);
         $closing=DB::table('rka_cycle_closings')->where('cycle_id',$cycle->id)->first();
@@ -793,6 +807,8 @@ class RkaPlatformAccountingCloseTest extends TestCase
             $this->assertSame(500.0,(float)$xlsx->getSheetByName('Realisasi Historis')->getCell('B2')->getValue());
             $this->assertSame(120.0,(float)$xlsx->getSheetByName('Capaian Historis')->getCell('E2')->getValue());
             $this->assertSame(150.0,(float)$xlsx->getSheetByName('Capaian Historis')->getCell('E4')->getValue());
+            $this->assertSame(600.0,(float)$xlsx->getSheetByName('Realisasi per Unit')->getCell('D2')->getValue());
+            $this->assertSame(120.0,(float)$xlsx->getSheetByName('Realisasi per Unit')->getCell('F2')->getValue());
             $xlsx->disconnectWorksheets();
         } finally { unlink($path); }
         $this->assertNull($book->fresh()->snapshot);
@@ -803,6 +819,24 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertArrayNotHasKey('history_actual',$invalid);
         $this->assertContains('Closing tidak dapat diverifikasi',array_column($invalid['history_sources']['rows'],3));
         DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report_hash'=>$closing->report_hash]);
+
+        // Simulate the shape of a previously verified legacy closing: no stable unit identifiers.
+        // Neither source is rewritten by the application; only this isolated test fixture is changed.
+        $legacy=json_decode($closing->report,true);
+        foreach ($legacy['unit_managerial'] as &$row) unset($row['unit_id'],$row['unit_code'],$row['plan_rows'],$row['pnl_rows']);
+        unset($row);
+        $legacyReport=json_encode($legacy,JSON_THROW_ON_ERROR);
+        // MySQL reorders JSON keys; use the persisted representation exactly as closing does.
+        DB::table('rka_reconciliation_runs')->where('id',$run)->update(['report'=>$legacyReport]);
+        $storedLegacy=DB::table('rka_reconciliation_runs')->where('id',$run)->value('report');
+        $legacyHash=hash('sha256',json_encode(json_decode($storedLegacy,true),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+        DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report'=>$storedLegacy,'report_hash'=>$legacyHash]);
+        $legacyHistory=$capture->capture($next)['financial_report']['historical'];
+        $this->assertArrayHasKey('history_actual',$legacyHistory);
+        $this->assertArrayNotHasKey('history_actual_units',$legacyHistory);
+        $this->assertContains('Identitas unit atau rincian closing belum tersedia/terverifikasi',array_column($legacyHistory['history_sources']['rows'],3));
+        DB::table('rka_reconciliation_runs')->where('id',$run)->update(['report'=>$closing->report]);
+        DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report'=>$closing->report,'report_hash'=>$closing->report_hash]);
 
         // Opening the historic cycle, even with a retained snapshot, removes official actuals.
         $reopen=$service->request($cycle->fresh(),$owner->id,'cycle.reopen','Reopen for historical correction');

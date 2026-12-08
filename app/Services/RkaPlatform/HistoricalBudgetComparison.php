@@ -17,10 +17,16 @@ class HistoricalBudgetComparison
         'balance_after_investment'=>'Selisih setelah investasi',
     ];
 
+    public function __construct(private HistoricalBudgetDetail $detail) {}
+
     public function build(Cycle $cycle, array $source): array
     {
         $currency = $source['currency'];
         $current = $source['financial_report'];
+        $currentDetail = $this->detail->project($source);
+        if ($currentDetail === null) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['book'=>'Rincian pembanding tidak sesuai dengan rekap anggaran.']);
+        }
         $tables = [];
         $refs = [];
         $fingerprints = [];
@@ -29,6 +35,8 @@ class HistoricalBudgetComparison
         if ($currentBooks['found']) {
             $tables['history_revision'] = $this->planTable('Perbandingan versi anggaran '.$year,
                 'Perbandingan Versi', $currentBooks, $current);
+            $tables += $this->detail->compare('revision',(string)$year,$currentBooks,$currentDetail,
+                $this->comparable($currentBooks['latest']['report'] ?? null,$current));
             $this->addRefs($refs,$fingerprints,$currentBooks,$year);
         }
 
@@ -41,6 +49,8 @@ class HistoricalBudgetComparison
             if ($books['found']) {
                 $tables['history_year'] = $this->planTable('Perbandingan anggaran '.($year-1).' dengan '.$year,
                     'Anggaran Antar Tahun',$books,$current);
+                $tables += $this->detail->compare('year',($year-1).' dengan '.$year,$books,$currentDetail,
+                    $this->comparable($books['latest']['report'] ?? null,$current));
             }
             $this->addRefs($refs,$fingerprints,$books,$year-1);
             $closing = $this->closing($prior,$currency);
@@ -51,6 +61,9 @@ class HistoricalBudgetComparison
                 $attainment = $this->attainmentTable($closing['report'],$year-1);
                 if ($attainment) $tables['history_attainment'] = $attainment;
                 else $refs[] = [(string)($year-1),'Capaian manajerial','—','Dasar pagu belum sebanding; capaian tidak dihitung'];
+                $actualUnits = $this->detail->actuals($closing['report'],$year-1,$attainment !== null);
+                if ($actualUnits) $tables['history_actual_units'] = $actualUnits;
+                else $refs[] = [(string)($year-1),'Realisasi per unit','—','Identitas unit atau rincian closing belum tersedia/terverifikasi'];
             }
         } else {
             $refs[] = [(string)($year-1),'Siklus pembanding','—','Tidak ada periode tahun sebelumnya yang sepadan'];
@@ -61,7 +74,7 @@ class HistoricalBudgetComparison
         }
 
         $note = $tables
-            ? 'Historis: RKA v1 dan revisi berasal dari buku terbit (revisi bukan otomatis RKAP). Persentase perubahan memakai revisi terakhir atau v1, hanya jika profil sama dan pembagi positif. Capaian manajerial closing mencakup transaksi internal; berbeda dari konsolidasi. Sel kosong berarti belum tersedia/tidak sebanding.'
+            ? 'Historis: RKA v1 dan revisi berasal dari buku terbit (revisi bukan otomatis RKAP). Persentase perubahan memakai revisi terakhir atau v1, hanya jika profil sama dan pembagi positif. Capaian manajerial closing mencakup transaksi internal; berbeda dari konsolidasi. Unit dicocokkan menurut ID, nama mengikuti versi terbaru tersedia. Sel kosong berarti belum tersedia/tidak sebanding atau tidak ada rincian pada sumber; subtotal kategori tidak dijumlah ulang.'
             : 'Historis: belum tersedia sumber buku terbit atau periode pembanding yang sepadan.';
         return ['tables'=>$tables,'fingerprints'=>$fingerprints,'note'=>$note];
     }
@@ -116,6 +129,7 @@ class HistoricalBudgetComparison
                 'version'=>$version,'reference'=>'Buku #'.$book->id.' v'.$version.' · '.substr(is_string($sha) ? $sha : '',0,12),
                 'fingerprint'=>$valid ? ['kind'=>'book','id'=>$book->id,'sha256'=>$sha] : null,
                 'report'=>$valid ? ['profile'=>$report['profile'],'consolidated'=>$report['consolidated']] : null,
+                'detail'=>$valid ? $this->detail->project($snapshot) : null,
                 'status'=>$valid ? 'Terbit; hash valid' : 'Identitas, mata uang, periode, atau hash buku tidak terverifikasi',
             ];
             if ($version === 1) $first = $entry;
@@ -172,6 +186,10 @@ class HistoricalBudgetComparison
         $refs[] = [(string)$year,'RKA versi pertama',$first['reference'] ?? '—',$first['status'] ?? 'Belum ada buku terbit'];
         $refs[] = [(string)$year,'Revisi terbit',$latest && $latest['version'] !== 1 ? $latest['reference'] : '—',
             $latest && $latest['version'] !== 1 ? $latest['status'] : 'Belum ada revisi terbit'];
+        if ((!empty($first['report']) && empty($first['detail'])) ||
+            (!empty($latest['report']) && empty($latest['detail']))) {
+            $refs[] = [(string)$year,'Rincian per unit/kategori','—','Rincian snapshot belum tersedia atau tidak cocok dengan rekap'];
+        }
     }
 
     private function comparable(?array $prior,array $current): bool

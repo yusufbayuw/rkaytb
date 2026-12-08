@@ -937,6 +937,25 @@ test('planning book reviews approved budget without closing or journal data', as
     await expect(ratios).toContainText('25,05');
     await expect(ratios).toContainText('74,95');
     await ratios.screenshot({ path: info.outputPath('planning-catalog-ratios.png') });
+    const unitSummary = workspace.locator('summary').filter({ hasText: /^Perbandingan anggaran per unit 2036 dengan 2037/ });
+    await expect(unitSummary).toBeVisible();
+    const unitPanel = unitSummary.locator('..');
+    await expect(unitPanel.locator('table')).not.toBeVisible();
+    await unitSummary.click();
+    const unitIncome = unitPanel.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Pendapatan', exact: true }) });
+    await expect(unitIncome).toContainText('PLAN · Unit Perencanaan');
+    await expect(unitIncome).toContainText('800,00');
+    await expect(unitIncome).toContainText('1.000,00');
+    await expect(unitIncome).toContainText('25,00');
+    const categorySummary = workspace.locator('summary').filter({ hasText: /^Perbandingan kategori dan unit 2036 dengan 2037/ });
+    await categorySummary.click();
+    const categoryPanel = categorySummary.locator('..');
+    const categoryRow = categoryPanel.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Subtotal organisasi', exact: true }) })
+        .filter({ has: page.getByRole('cell', { name: 'Beban · EXPENSE', exact: true }) });
+    await expect(categoryRow).toContainText('200,00');
+    await expect(categoryRow).toContainText('250,50');
+    await expect(categoryRow).toContainText('25,25');
+    await categoryPanel.screenshot({ path: info.outputPath('planning-history-category.png') });
     await workspace.getByRole('button', { name: 'Rekap Anggaran Organisasi', exact: true }).click();
     await workspace.screenshot({ path: info.outputPath('planning-book-review.png') });
     for (const heading of ['Pengantar','Ringkasan Anggaran per Unit','Rekap Anggaran Organisasi','Sharing Budget']) {

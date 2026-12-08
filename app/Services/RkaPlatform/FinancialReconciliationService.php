@@ -188,12 +188,13 @@ class FinancialReconciliationService
         };
         $money = fn ($number) => $this->money->toMinor((string)$number);
         $fmt = fn ($minor) => $this->money->fromMinor((int)$minor);
-        $unitNames = $units->pluck('name','id')->all();
         $perUnit = [];
-        foreach ($unitNames as $unitId => $name) {
-            $perUnit[$unitId] = $this->emptyUnit($name);
+        foreach ($units as $unit) {
+            $perUnit[$unit->id] = $this->emptyUnit($unit->name) +
+                ['unit_id'=>$unit->id,'unit_code'=>$unit->code,'plan_rows'=>0,'pnl_rows'=>0];
         }
-        $perUnit['unassigned'] = $this->emptyUnit('Tanpa unit');
+        $perUnit['unassigned'] = $this->emptyUnit('Tanpa unit') +
+            ['unit_id'=>null,'unit_code'=>'','plan_rows'=>0,'pnl_rows'=>0];
         if ($split) foreach ($perUnit as &$row) $row['plan_investment'] = 0;
         unset($row);
         $groupBalances = []; $internal = []; $clearing = [];
@@ -247,6 +248,7 @@ class FinancialReconciliationService
             if ($type === 'non_pnl') continue;
             $value = in_array($type, ['income','internal_income'], true) ? $credit - $debit : $debit - $credit;
             $perUnit[$key][$type] += $value;
+            $perUnit[$key]['pnl_rows']++;
             // Monitoring is a read-only projection, not a change to the stored report or its hash.
             // Use the same mapping and debit/credit calculation, but exclude unverified batches.
             if ($withMonitoring && $batchVerified &&
@@ -318,6 +320,7 @@ class FinancialReconciliationService
             if (!$profileValid) continue;
             $amount = $money($budget->amount);
             $approvedBudgetMinor += $amount;
+            $perUnit[$key]['plan_rows']++;
             if (in_array($budget->category, $profile['income_categories'], true)) {
                 $perUnit[$key]['plan_income'] += $amount;
                 if (in_array($budget->category, $profile['excluded_income_categories'] ?? [], true)) {
@@ -367,6 +370,7 @@ class FinancialReconciliationService
                 $allocated = $money($amount);
                 $sum += $allocated;
                 $perUnit[(int)$unitId]['plan_sharing'] += $allocated;
+                $perUnit[(int)$unitId]['plan_rows']++;
             }
             if ($sum !== $money($pool->amount)) $block('POOL_SUM_MISMATCH', (string)$pool->id);
             try {
