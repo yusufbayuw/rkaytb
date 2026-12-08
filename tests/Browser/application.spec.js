@@ -863,6 +863,14 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     await expect(row).toContainText('1234.56');
     await expect(row).toContainText('Menunggu pemeriksa independen');
     await expect(panel.getByRole('button', { name: 'Impor sebagai draf', exact: true })).toHaveCount(0);
+    const second = page.getByRole('article').filter({ has: page.getByRole('heading', { name: name + ' kedua', exact: true }) });
+    await second.getByRole('link', { name: 'Koreksi draf', exact: true }).click();
+    const correction = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Koreksi draf anggaran', exact: true }) });
+    await expect(correction.getByPlaceholder('Nama anggaran')).toHaveValue(name + ' kedua');
+    await correction.getByPlaceholder('Nominal', { exact: true }).fill('11');
+    await correction.getByRole('button', { name: 'Simpan koreksi', exact: true }).click();
+    await expect(second).toContainText('11.00');
+    await expect(second).toContainText('Menunggu pemeriksa independen');
     await switchUser(page, 'inbox-reviewer@example.test');
     await page.goto('/admin/rka-platform-workspace');
     await page.getByRole('combobox', { name: 'Siklus RKA' }).selectOption({ label: 'Siklus Impor Uji — 2022' });

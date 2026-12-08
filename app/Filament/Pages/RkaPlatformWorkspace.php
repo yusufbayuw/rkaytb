@@ -105,6 +105,11 @@ class RkaPlatformWorkspace extends Page
     public string $lineAmount = '';
     public array $linePeriods = [];
     public ?int $lineUnitId = null;
+    #[Locked]
+    public ?int $editBudgetDraftId = null;
+    #[Locked]
+    public string $editBudgetDraftHash = '';
+    public string $budgetDraftSearch = '';
     public $budgetFile = null;
     public ?int $budgetImportUnitId = null;
     #[Locked]
@@ -696,17 +701,63 @@ class RkaPlatformWorkspace extends Page
         $this->resetValidation();
         $cycle = $this->cycle();
         $finance = $this->access()->hasRole($cycle->organization_id, (int)auth()->id(), ['owner','admin','finance']);
-        app(\App\Services\RkaPlatform\BudgetDraftService::class)->create($cycle, (int) auth()->id(), [
+        $service = app(\App\Services\RkaPlatform\BudgetDraftService::class);
+        $input = [
             'lineName' => $this->lineName, 'lineCategory' => $this->lineCategory,
             'lineUnitId' => $this->lineUnitId, 'lineAccountCode' => $this->lineAccountCode,
             'lineGroup' => $this->lineGroup, 'lineSubgroup' => $this->lineSubgroup, 'lineMeasure' => $this->lineMeasure,
             'lineCalculationMode' => $this->lineCalculationMode, 'lineAmount' => $this->lineAmount,
             'lineQuantity' => $this->lineQuantity, 'lineUnitPrice' => $this->lineUnitPrice, 'linePeriods' => $this->linePeriods,
-        ]);
-        $this->reset('lineName', 'lineAmount', 'linePeriods', 'lineAccountCode', 'lineQuantity', 'lineUnitPrice');
+        ];
+        $editing = $this->editBudgetDraftId !== null;
+        if ($editing) {
+            $service->update($cycle, (int) auth()->id(), $this->editBudgetDraftId, $this->editBudgetDraftHash, $input);
+            $this->cancelBudgetDraftEdit();
+        } else {
+            $service->create($cycle, (int) auth()->id(), $input);
+            $this->reset('lineName', 'lineAmount', 'linePeriods', 'lineAccountCode', 'lineQuantity', 'lineUnitPrice');
+        }
         // Finance refreshes the draft reconciliation; unit submissions stay draft until finance approval.
         if ($finance) $this->prepareFinancialDraft();
-        \Filament\Notifications\Notification::make()->success()->title('Baris anggaran draft dibuat.')->send();
+        \Filament\Notifications\Notification::make()->success()->title($editing ? 'Koreksi draf disimpan.' : 'Baris anggaran draft dibuat.')->send();
+    }
+
+    public function beginBudgetDraftEdit(int $id): void
+    {
+        $cycle = $this->cycle();
+        $line = app(\App\Services\RkaPlatform\BudgetDraftService::class)->editable($cycle, (int) auth()->id(), $id);
+        $detail = \App\Services\RkaPlatform\BudgetDetail::effective($line->metadata, $line->amount);
+        $this->editBudgetDraftId = (int) $line->id;
+        $this->editBudgetDraftHash = \App\Services\RkaPlatform\BudgetDraftService::fingerprint($line);
+        $this->lineName = $line->name;
+        $this->lineCategory = $line->category;
+        $this->lineUnitId = $line->unit_id;
+        $this->lineAccountCode = $line->account_code ?? '';
+        $this->lineGroup = $detail['group'];
+        $this->lineSubgroup = $detail['subgroup'];
+        $this->lineMeasure = $detail['measure'];
+        $this->lineCalculationMode = $detail['quantity'] === '' ? 'manual' : 'quantity_price';
+        $this->lineQuantity = $detail['quantity'];
+        $this->lineUnitPrice = $detail['unit_price'];
+        $this->lineAmount = $line->amount;
+        $this->linePeriods = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycle, $line->period_amounts, $line->amount) ?? ($line->period_amounts ?? []);
+        $this->resetValidation();
+        $this->dispatch('rka-budget-draft-editing');
+    }
+
+    public function cancelBudgetDraftEdit(): void
+    {
+        $this->reset('editBudgetDraftId','editBudgetDraftHash','lineName','lineCategory','lineUnitId','lineAmount','linePeriods',
+            'lineAccountCode','lineGroup','lineSubgroup','lineMeasure','lineCalculationMode','lineQuantity','lineUnitPrice');
+        $this->resetValidation();
+    }
+
+    private function filterBudgetDraftList($query): void
+    {
+        $search = trim(mb_substr($this->budgetDraftSearch, 0, 180));
+        if ($search !== '') {
+            $query->where(fn ($q) => $q->where('name','like','%'.$search.'%')->orWhere('account_code','like','%'.$search.'%'));
+        }
     }
 
     public function calculatedLineAmount(): ?string
@@ -876,7 +927,7 @@ class RkaPlatformWorkspace extends Page
 
         $budget = BudgetLine::query()->where('organization_id', $orgId)
             ->where('cycle_id', $cycle->id)->where('status', 'draft')
-            ->where('created_by', '!=', $reviewer)->findOrFail($id);
+            ->independentOf($reviewer)->findOrFail($id);
         $this->reviewBudgetId = (int) $budget->id;
         $this->dispatch('rka-budget-review-focused', id: $this->reviewBudgetId);
     }
@@ -993,11 +1044,11 @@ class RkaPlatformWorkspace extends Page
         $this->budgetRevisionHistoryLimit += 20;
     }
 
-    public function approveBudget(int $id): void
+    public function approveBudget(int $id, string $expected = ''): void
     {
         $line = BudgetLine::query()->where('organization_id', $this->orgId())
             ->where('cycle_id', $this->cycle()->id)->findOrFail($id);
-        app(FinancialApprovalService::class)->approveBudget($line, (int)auth()->id());
+        app(FinancialApprovalService::class)->approveBudget($line, (int)auth()->id(), $expected);
         $this->prepareFinancialDraft();
         \Filament\Notifications\Notification::make()->success()->title('Anggaran disetujui.')->send();
     }
@@ -1457,8 +1508,10 @@ class RkaPlatformWorkspace extends Page
                 $data['legacyCategories'] = \App\Models\RkaCategory::orderBy('sort_order')->orderBy('name')->get(['id','name','direction']);
             }
             if ($data['canPrepareUnitBudget']) {
-                $data['unitBudgets'] = BudgetLine::where('organization_id', $orgId)->where('cycle_id', $cycle->id)
-                    ->where('unit_id', $membership->unit_id)->latest('id')->limit(30)->get();
+                $unitBudgetQuery = BudgetLine::where('organization_id', $orgId)->where('cycle_id', $cycle->id)
+                    ->where('unit_id', $membership->unit_id);
+                $this->filterBudgetDraftList($unitBudgetQuery);
+                $data['unitBudgets'] = $unitBudgetQuery->latest('id')->limit(30)->get();
             }
 
             if ($data['isFinance'] || ($data['requiresUnitConsent'] && in_array('unit_manager', $membership->roles ?? [], true))) {
@@ -1599,7 +1652,9 @@ class RkaPlatformWorkspace extends Page
                 $data['budgetRevisions'] = (clone $revisions)->where('status', 'pending')->latest('id')->get()
                     ->concat($history->take($this->budgetRevisionHistoryLimit));
                 $scope = BudgetLine::where('organization_id', $orgId)->where('cycle_id', $cycle->id);
-                $data['budgets'] = (clone $scope)->orderByDesc('id')->limit(30)->get();
+                $listQuery = clone $scope;
+                $this->filterBudgetDraftList($listQuery);
+                $data['budgets'] = $listQuery->orderByDesc('id')->limit(30)->get();
                 $focusedBudget = $this->reviewBudgetId ? $scope->find($this->reviewBudgetId) : null;
                 if ($focusedBudget) {
                     $data['budgets'] = $data['budgets']->reject(fn ($budget) => $budget->id === $focusedBudget->id)

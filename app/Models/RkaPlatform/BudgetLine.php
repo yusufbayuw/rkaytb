@@ -3,6 +3,7 @@
 namespace App\Models\RkaPlatform;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 
 class BudgetLine extends Model
 {
@@ -15,5 +16,17 @@ class BudgetLine extends Model
         'period_amounts' => 'array',
         'metadata' => 'array',
     ];
+
+    public function isMaker(int $actor): bool
+    {
+        return (int) $this->created_by === $actor
+            || in_array($actor, array_map('intval', $this->metadata['draft_makers'] ?? []), true);
+    }
+
+    public function scopeIndependentOf(Builder $query, int $actor): Builder
+    {
+        return $query->where('created_by', '!=', $actor)
+            ->where(fn ($q) => $q->whereNull('metadata->draft_makers')->orWhereJsonDoesntContain('metadata->draft_makers', $actor));
+    }
 
 }

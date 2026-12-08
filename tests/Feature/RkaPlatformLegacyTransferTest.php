@@ -66,8 +66,10 @@ class RkaPlatformLegacyTransferTest extends TestCase
         $this->assertSame(1,$preview['unscheduled']);
         $this->assertSame('0042',$preview['accounts'][$account->id]);
         $this->assertSame(0,BudgetLine::count());
+        $this->assertSame(0,DB::table('rka_legacy_cutovers')->count());
         $this->assertSame($before,DB::table('rka_entries')->orderBy('id')->get()->toJson());
         $page->call('transferLegacyBudget')->assertHasErrors('legacyMapping');
+        $this->assertSame(0,DB::table('rka_legacy_cutovers')->count());
         $page->set('legacyMappingConfirmed',true)->call('transferLegacyBudget')->assertHasNoErrors();
         $this->assertSame(2,BudgetLine::count());
         $line = BudgetLine::where('name','Market Day')->sole();
@@ -119,5 +121,82 @@ class RkaPlatformLegacyTransferTest extends TestCase
         $this->assertSame(1,BudgetLine::count());
         $this->assertSame('9.00',$existing->fresh()->amount);
         $this->assertSame(0,DB::table('rka_audit_events')->where('action','budget.legacy_imported')->count());
+        $this->assertSame(0,DB::table('rka_legacy_cutovers')->count());
+    }
+
+    public function test_confirmed_cutover_blocks_every_legacy_mutation_but_not_other_scopes_or_draft_correction(): void
+    {
+        extract($this->fixture());
+        $service = app(LegacyBudgetTransfer::class);
+        $drafts = app(\App\Services\RkaPlatform\BudgetDraftService::class);
+        $approval = app(\App\Services\RkaPlatform\FinancialApprovalService::class);
+        $review = app(BudgetImportReview::class);
+        $legacyOther = LegacyUnit::create(['nama'=>'Legacy lain']);
+        $otherLine = RkaEntry::create(['category_id'=>$category->id,'unit_nama'=>(string)$legacyOther->id,
+            'uraian'=>'Tetap bisa diubah','volume'=>'1','harga_satuan'=>'2']);
+        $preloaded = $leaf->fresh();
+        $preview = $service->preview($cycle,$admin->id,$source->id,$category->id,$target->id,'COST');
+        $this->assertSame(2,$service->transfer($cycle,$admin->id,$source->id,$category->id,$target->id,'COST',$preview['fingerprint'],true));
+        $this->assertDatabaseHas('rka_legacy_cutovers', [
+            'source_unit_id'=>$source->id,'source_category_id'=>$category->id,'cycle_id'=>$cycle->id,
+            'target_unit_id'=>$target->id,'source_fingerprint'=>$preview['fingerprint'],
+        ]);
+        $before = DB::table('rka_entries')->where('unit_nama',(string)$source->id)->orderBy('id')->get()->toJson();
+        $this->invalid(fn () => $preloaded->update(['volume'=>'8']));
+        $this->invalid(fn () => $leaf->fresh()->update(['januari'=>'1.00']));
+        $this->invalid(fn () => $leaf->fresh()->delete());
+        $this->invalid(fn () => $parent->fresh()->update(['uraian'=>'Changed group']));
+        $this->invalid(fn () => $withoutPlan->fresh()->update(['parent_id'=>null,'unit_nama'=>(string)$legacyOther->id]));
+        $this->invalid(fn () => $otherLine->fresh()->update(['unit_nama'=>(string)$source->id]));
+        $this->invalid(fn () => RkaEntry::create(['category_id'=>$category->id,'unit_nama'=>(string)$source->id,'uraian'=>'New','volume'=>'1','harga_satuan'=>'1']));
+        $this->invalid(fn () => RkaEntry::create(['category_id'=>$category->id,'unit_nama'=>'0'.$source->id,'uraian'=>'Alias','volume'=>'1','harga_satuan'=>'1']));
+        $this->invalid(fn () => $leaf->replicate(['document_number','origin_id','origin_source','origin_snapshot','migration_issues','migration_hash'])->save());
+        $this->assertSame($before,DB::table('rka_entries')->where('unit_nama',(string)$source->id)->orderBy('id')->get()->toJson());
+        $otherLine->refresh()->update(['volume'=>'3']);
+        $this->assertSame('6.00',$otherLine->fresh()->total);
+        $salary = RkaCategory::where('code','salary')->firstOrFail();
+        $this->assertNotNull(RkaEntry::create(['category_id'=>$salary->id,'unit_nama'=>(string)$source->id,'uraian'=>'Kategori lain','total'=>'5']));
+        $this->actingAs($admin);
+        $this->assertTrue(\App\Filament\Resources\RkaResource::canView($leaf->fresh()));
+        $this->assertFalse(\App\Filament\Resources\RkaResource::canEdit($leaf->fresh()));
+        $this->assertFalse(\App\Filament\Resources\RkaResource::canDelete($leaf->fresh()));
+        $this->assertTrue(\App\Filament\Resources\RkaResource::canEdit($otherLine->fresh()));
+        $this->assertArrayNotHasKey($source->id,\App\Support\RkaEntryAccess::writableUnits($category->id));
+        $this->assertArrayHasKey($legacyOther->id,\App\Support\RkaEntryAccess::writableUnits($category->id));
+        $this->invalid(fn () => app(\App\Services\RkaConsolidation::class)->import(), \RuntimeException::class);
+        $this->invalid(fn () => app(\App\Services\RkaConsolidation::class)->assertRollbackSafe(), \RuntimeException::class);
+        $migration = require database_path('migrations/2026_12_08_000004_create_rka_legacy_cutovers.php');
+        $this->invalid(fn () => $migration->down(), \RuntimeException::class);
+        $this->invalid(fn () => $cycle->delete(), \Illuminate\Database\QueryException::class);
+        $line = BudgetLine::where('name','Market Day')->sole();
+        $oldHash = $drafts->fingerprint($line);
+        $oldKey = $line->metadata['budget_import_key'];
+        $this->invalid(fn () => $drafts->editable($cycle,User::factory()->create()->id,$line->id),AuthorizationException::class);
+        $page = Livewire::actingAs($finance)->test(RkaPlatformWorkspace::class)
+            ->call('beginBudgetDraftEdit',$line->id)->assertHasNoErrors()
+            ->assertSet('lineName','Market Day')->assertSet('lineQuantity','7.0000')
+            ->set('lineQuantity','8')->set('linePeriods',['2037-01'=>'5.00','2037-02'=>'5.00'])
+            ->call('addBudget')->assertHasNoErrors()->assertSet('editBudgetDraftId',null);
+        $line->refresh();
+        $this->assertSame('10.00',$line->amount);
+        $this->assertSame($finance->id,$line->created_by);
+        $this->assertSame($oldKey,$line->metadata['budget_import_key']);
+        $this->assertSame($leaf->id,$line->metadata['legacy_entry_id']);
+        $this->assertSame([$admin->id,$finance->id],$line->metadata['draft_makers']);
+        $this->assertSame('draft',$line->status);
+        $this->invalid(fn () => $drafts->update($cycle,$finance->id,$line->id,$oldHash,[]));
+        $this->invalid(fn () => $approval->approveBudget($line,$finance->id),AuthorizationException::class);
+        $this->invalid(fn () => $approval->approveBudget($line,$admin->id),AuthorizationException::class);
+        $this->assertCount(0,$review->preview($cycle,$admin->id,$target->id)['lines']);
+        $this->assertCount(1,$review->preview($cycle,$finance->id,$target->id)['lines']);
+        $third = User::factory()->create();
+        Membership::create(['organization_id'=>$org->id,'user_id'=>$third->id,'roles'=>['finance'],'active'=>true]);
+        $this->invalid(fn () => $approval->approveBudget($line,$third->id,$oldHash));
+        $freshReview = $review->preview($cycle,$third->id,$target->id);
+        $this->assertSame(['COST'=>'20.00'],$freshReview['totals']);
+        $this->assertSame(2,$review->approve($cycle,$third->id,$target->id,$freshReview['fingerprint']));
+        $this->assertSame('approved',$line->fresh()->status);
+        $this->invalid(fn () => $drafts->editable($cycle,$finance->id,$line->id));
+        $this->assertSame(1,DB::table('rka_audit_events')->where('action','budget.draft_updated')->count());
     }
 }

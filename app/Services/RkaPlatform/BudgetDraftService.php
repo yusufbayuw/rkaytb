@@ -89,4 +89,59 @@ class BudgetDraftService
             return $line;
         });
     }
+
+    public function editable(Cycle $cycle, int $actor, int $id, bool $lock = false): BudgetLine
+    {
+        $this->access->requireRole($cycle->organization_id, $actor, ['owner', 'admin', 'finance', 'unit_manager']);
+        $query = BudgetLine::where('organization_id', $cycle->organization_id)->where('cycle_id', $cycle->id);
+        $line = ($lock ? $query->lockForUpdate() : $query)->findOrFail($id);
+        $this->scope($cycle, $actor, $line->unit_id === null ? null : (int) $line->unit_id);
+        // An unassigned line is not part of a unit manager's own unit.
+        if ($line->unit_id === null && !$this->access->hasRole($cycle->organization_id, $actor, ['owner','admin','finance'])) {
+            throw new AuthorizationException('Hanya boleh menyusun anggaran unit sendiri.');
+        }
+        if ($line->status !== 'draft') {
+            throw ValidationException::withMessages(['budgetDraft' => 'Hanya draf yang dapat dikoreksi. Gunakan revisi untuk anggaran disetujui.']);
+        }
+        return $line;
+    }
+
+    public static function fingerprint(BudgetLine $line): string
+    {
+        return hash('sha256', json_encode($line->getAttributes(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
+    public function update(Cycle $cycle, int $actor, int $id, string $expected, array $input): BudgetLine
+    {
+        return DB::transaction(function () use ($cycle, $actor, $id, $expected, $input) {
+            $cycle = Cycle::where('organization_id', $cycle->organization_id)->whereKey($cycle->id)->lockForUpdate()->firstOrFail();
+            $line = $this->editable($cycle, $actor, $id, true);
+            if ($expected === '' || !hash_equals($expected, self::fingerprint($line))) {
+                throw ValidationException::withMessages(['budgetDraft' => 'Draf berubah. Buka kembali sebelum menyimpan.']);
+            }
+            // Keep the mapped unit/category fixed. Source IDs and original import key are provenance.
+            $scope = $this->scope($cycle, $actor, $line->unit_id === null ? null : (int) $line->unit_id);
+            $input['lineCategory'] = $line->category;
+            $row = $this->normalize($cycle, $scope, $input);
+            $metadata = $line->metadata ?? [];
+            if (isset($row['metadata']['budget_detail'])) $metadata['budget_detail'] = $row['metadata']['budget_detail'];
+            else unset($metadata['budget_detail']);
+            $row['metadata'] = $metadata ?: null;
+            $previous = $line->only(['name','amount','account_code','period_amounts','metadata','created_by']);
+            $line->fill($row);
+            if (!$line->isDirty()) return $line;
+            // Preserve every previous maker: even the original author cannot approve a later edit.
+            $metadata['draft_makers'] = array_values(array_unique(array_filter(array_map('intval', [
+                ...($metadata['draft_makers'] ?? []), $line->created_by, $actor,
+            ]))));
+            $line->metadata = $metadata;
+            $line->created_by = $actor;
+            $line->save();
+            $this->audit->record($cycle->organization_id, $actor, 'budget.draft_updated', 'budget_line', $line->id, [
+                'previous' => $previous, 'current' => $line->only(array_keys($previous)),
+            ]);
+            return $line;
+        });
+    }
+
 }

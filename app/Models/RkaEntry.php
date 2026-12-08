@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\RkaEntryTotals;
+use App\Services\RkaPlatform\LegacyBudgetCutover;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -23,16 +24,22 @@ class RkaEntry extends Model
     public function save(array $options = [])
     {
         return DB::transaction(function () use ($options) {
-            DB::table('rka_categories')->where('id', $this->category_id)->lockForUpdate()->first();
-            if ($this->exists) $this->assertFreshForWrite();
+            $categories = array_filter([$this->category_id, $this->getRawOriginal('category_id')]);
+            DB::table('rka_categories')->whereIn('id', $categories)->orderBy('id')->lockForUpdate()->get(['id']);
+            if ($this->exists) {
+                $this->assertFreshForWrite();
+                LegacyBudgetCutover::assertWritable((int) $this->getRawOriginal('category_id'), $this->getRawOriginal('unit_nama'));
+            }
+            LegacyBudgetCutover::assertWritable((int) $this->category_id, $this->unit_nama);
             return parent::save($options);
         });
     }
     public function delete()
     {
         return DB::transaction(function () {
-            DB::table('rka_categories')->where('id', $this->category_id)->lockForUpdate()->first();
+            DB::table('rka_categories')->where('id', $this->getRawOriginal('category_id'))->lockForUpdate()->first();
             $this->assertFreshForWrite();
+            LegacyBudgetCutover::assertWritable((int) $this->getRawOriginal('category_id'), $this->getRawOriginal('unit_nama'));
             return parent::delete();
         });
     }

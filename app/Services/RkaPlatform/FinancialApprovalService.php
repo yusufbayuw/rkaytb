@@ -11,10 +11,10 @@ class FinancialApprovalService
 {
     public function __construct(private TenantAccess $access, private AuditTrail $audit) {}
 
-    public function approveBudget(BudgetLine $line, int $reviewerId): BudgetLine
+    public function approveBudget(BudgetLine $line, int $reviewerId, ?string $expected = null): BudgetLine
     {
         $this->access->requireRole($line->organization_id, $reviewerId, ['owner','admin','finance']);
-        return DB::transaction(function () use ($line, $reviewerId) {
+        return DB::transaction(function () use ($line, $reviewerId, $expected) {
             $cycle = Cycle::where('organization_id', $line->organization_id)->whereKey($line->cycle_id)
                 ->lockForUpdate()->firstOrFail();
             if ($cycle->status !== 'draft' || ApprovalRequest::where('organization_id', $cycle->organization_id)
@@ -26,8 +26,11 @@ class FinancialApprovalService
             if ($locked->status !== 'draft') {
                 throw ValidationException::withMessages(['budget' => 'Anggaran tidak berada dalam status draft.']);
             }
-            if ((int) $locked->created_by === $reviewerId) {
+            if ($locked->isMaker($reviewerId)) {
                 throw new AuthorizationException('Penyusun anggaran tidak boleh menyetujui pekerjaannya sendiri.');
+            }
+            if ($expected !== null && !hash_equals($expected, BudgetDraftService::fingerprint($locked))) {
+                throw ValidationException::withMessages(['budget' => 'Draf berubah sejak ditampilkan. Periksa ulang sebelum menyetujui.']);
             }
             $locked->update(['status' => 'approved', 'approved_by' => $reviewerId, 'approved_at' => now()]);
             $this->audit->record($locked->organization_id, $reviewerId, 'budget.approved', 'budget_line', $locked->id);

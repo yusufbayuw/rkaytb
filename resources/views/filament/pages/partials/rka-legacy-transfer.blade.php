@@ -2,7 +2,7 @@
     <summary class="cursor-pointer py-2 font-medium">Pindahkan anggaran aktif ke Workspace (superadmin)</summary>
     <div class="space-y-3">
         <p class="text-sm">Sumber: anggaran aktif RKA existing, bukan arsip. Tujuan: {{ $org->name }} · {{ $cycleCurrent->name }} ({{ $cycleCurrent->year }}). Tahun sumber tidak tersimpan; pastikan periode dan unit benar sebelum melanjutkan.</p>
-        <p class="text-xs text-gray-600 dark:text-gray-300">Hanya rincian dipindahkan sebagai draf. Subtotal dihitung ulang dari rincian; data sumber tidak dihapus. Nama master akun lama menjadi referensi akun tujuan, bukan mapping jurnal otomatis.</p>
+        <p class="text-xs text-gray-600 dark:text-gray-300">Hanya rincian dipindahkan sebagai draf. Setelah berhasil, unit/kategori sumber dikunci menjadi baca saja, termasuk bagi superadmin. Subtotal dihitung ulang; data sumber tidak dihapus. Nama master akun lama menjadi referensi akun tujuan, bukan mapping jurnal otomatis.</p>
         @if(!$budgetCategories)
             <p class="text-sm">Tetapkan kategori pendapatan dan biaya pada ringkasan anggaran terlebih dahulu.</p>
         @else
@@ -57,8 +57,8 @@
                         @endforeach</tbody>
                     </table>
                 </div>
-                <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="legacyMappingConfirmed" class="mt-1" />Saya telah memastikan tahun, unit dan kategori tujuan benar. Setelah disalin, penyusunan kategori ini dilanjutkan di Workspace, bukan di menu lama.</label>
-                <x-filament::button type="button" wire:click="transferLegacyBudget" wire:confirm="Salin rincian sumber sebagai draf anggaran Workspace?" wire:loading.attr="disabled" wire:target="legacyMapping,legacyMappingConfirmed,transferLegacyBudget" :disabled="!$legacyMappingConfirmed">Pindahkan sebagai draf</x-filament::button>
+                <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="legacyMappingConfirmed" class="mt-1" />Saya telah memastikan tahun, unit dan kategori tujuan benar. Saya memahami unit/kategori sumber akan dikunci menjadi baca saja; penyusunan selanjutnya dilakukan di Workspace.</label>
+                <x-filament::button type="button" wire:click="transferLegacyBudget" wire:confirm="Salin rincian sebagai draf Workspace dan kunci penulisan di sumber lama?" wire:loading.attr="disabled" wire:target="legacyMapping,legacyMappingConfirmed,transferLegacyBudget" :disabled="!$legacyMappingConfirmed">Pindahkan sebagai draf</x-filament::button>
             </div>
         @endif
         @endif

@@ -26,9 +26,13 @@ class RkaResource extends Resource
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-table-cells';
 
     public static function canViewAny(): bool { return RkaEntryAccess::canViewAny(); }
-    public static function canCreate(): bool { return RkaEntryAccess::canWrite(); }
+    public static function canCreate(): bool { return RkaEntryAccess::canCreate(); }
     public static function canView(Model $record): bool { return $record instanceof RkaEntry && RkaEntryAccess::canView($record); }
-    public static function canEdit(Model $record): bool { return static::canView($record) && RkaEntryAccess::canWrite(); }
+    public static function canEdit(Model $record): bool
+    {
+        return static::canView($record) && RkaEntryAccess::canWrite()
+            && !RkaEntryAccess::migrated((int) $record->category_id, $record->unit_nama);
+    }
     public static function canDelete(Model $record): bool { return static::canEdit($record); }
     public static function canDeleteAny(): bool { return RkaEntryAccess::canWrite(); }
 
@@ -46,15 +50,21 @@ class RkaResource extends Resource
         return $schema->components([
             Section::make('Anggaran')->schema([
                 Select::make('category_id')->label('Kategori')->required()->native()->live()
-                    ->options(fn (?RkaEntry $record) => RkaCategory::where('is_active', true)
-                        ->when($record, fn ($q) => $q->orWhereKey($record->category_id))->orderBy('sort_order')->pluck('name', 'id'))
+                    ->options(fn (?RkaEntry $record) => $record
+                        ? RkaCategory::where('is_active', true)->orWhereKey($record->category_id)->orderBy('sort_order')->pluck('name', 'id')
+                        : RkaEntryAccess::writableCategories())
                     ->default(fn ($livewire) => is_numeric($livewire->activeTab ?? null) ? $livewire->activeTab : null)
                     ->disabled(fn (?RkaEntry $record) => $record !== null)
-                    ->afterStateUpdated(function (Set $set): void {
+                    ->afterStateUpdated(function (Set $set, Get $get): void {
                         foreach (['parent_id', 'volume', 'harga_satuan', 'total'] as $field) $set($field, null);
+                        if (RkaEntryAccess::superadmin() && RkaEntryAccess::migrated((int) $get('category_id'), $get('unit_nama'))) {
+                            $set('unit_nama', null);
+                        }
                     }),
                 TextInput::make('uraian')->label('Uraian')->required()->maxLength(255),
-                Select::make('unit_nama')->label('Unit')->options(fn () => Unit::orderBy('nama')->pluck('nama', 'id'))
+                Select::make('unit_nama')->label('Unit')->options(fn (Get $get, ?RkaEntry $record) => $record
+                    ? Unit::orderBy('nama')->pluck('nama', 'id')
+                    : RkaEntryAccess::writableUnits($get('category_id') ? (int) $get('category_id') : null))
                     ->required()->default(fn () => auth()->user()->unit_id)->live()->dehydrated()
                     ->disabled(fn () => !RkaEntryAccess::superadmin())
                     ->dehydrateStateUsing(fn ($state) => RkaEntryAccess::superadmin() ? $state : auth()->user()->unit_id)
@@ -123,7 +133,9 @@ class RkaResource extends Resource
                         ->extraAttributes(fn (RkaEntry $record) => ['style' => 'padding-inline-start: '.(min(20, (int) ($record->depth ?? 0)) * 12).'px']),
                 TextColumn::make('is_parent')->label('Jenis baris')->formatStateUsing(fn ($state) => $state ? 'Induk' : 'Rincian')
                     ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('unit_nama')->label('Unit')->formatStateUsing(fn ($state) => $units[$state] ?? $state),
+                TextColumn::make('unit_nama')->label('Unit')->formatStateUsing(fn ($state) => $units[$state] ?? $state)
+                    ->description(fn (RkaEntry $record) => RkaEntryAccess::migrated((int) $record->category_id, $record->unit_nama)
+                        ? 'Baca saja · Dialihkan ke Workspace RKA' : null),
                 $edit ? TextInputColumn::make('volume')->type('number')->step('0.0001')->rules(['required', 'numeric', 'min:0'])
                     ->disabled(fn (RkaEntry $record) => !static::canEdit($record) || $record->manual() || $record->is_parent)
                     : TextColumn::make('volume')->formatStateUsing(fn ($state) => RkaDecimal::display($state, 4)),

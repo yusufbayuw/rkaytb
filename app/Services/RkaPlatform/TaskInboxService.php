@@ -76,7 +76,7 @@ class TaskInboxService
         if ($finance) {
             $budgets = $currentCycle->status === 'draft'
                 ? BudgetLine::where('organization_id', $org)->where('cycle_id', $cycle)
-                    ->where('status','draft')->where('created_by','!=',$user)->whereNull('metadata->budget_import_key')->limit(25)->get()
+                    ->where('status','draft')->independentOf($user)->whereNull('metadata->budget_import_key')->limit(25)->get()
                 : collect();
             $unitNames = $budgets->isEmpty() ? collect() : Unit::where('organization_id', $org)
                 ->whereIn('id', $budgets->pluck('unit_id')->filter()->unique())->pluck('name', 'id');

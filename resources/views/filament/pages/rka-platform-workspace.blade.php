@@ -389,7 +389,7 @@
                 @endif
 
                 @if($canPrepareUnitBudget ?? false)
-                    <details wire:ignore.self open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self open x-data x-on:rka-budget-draft-editing.window="$el.open = true; $nextTick(() => document.getElementById('budget-draft-name')?.focus())" class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Anggaran unit saya</summary>
                         @if($cycleCurrent?->status === 'draft')
                             @if($budgetCategories)
@@ -400,9 +400,15 @@
                             @endif
                         @endif
                         <div class="mt-3 space-y-2">
-                            <p class="text-xs text-gray-500">30 baris terbaru</p>
+                            <label class="block text-sm">Cari anggaran<input wire:model.live.debounce.350ms="budgetDraftSearch" maxlength="180" placeholder="Uraian atau akun" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+                            <p class="text-xs text-gray-500">Maksimal 30 hasil terbaru</p>
                             @forelse($unitBudgets as $line)
-                                <p class="text-sm">{{ $line->name }} · {{ \App\Support\RkaDecimal::display($line->amount) }} · {{ $line->status === 'approved' ? 'Disetujui' : 'Draf' }}</p>
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <p class="text-sm">{{ $line->name }} · {{ \App\Support\RkaDecimal::display($line->amount) }} · {{ $line->status === 'approved' ? 'Disetujui' : 'Draf' }}</p>
+                                    @if($line->status === 'draft' && $cycleCurrent?->status === 'draft' && $budgetCategories)
+                                        <x-filament::button type="button" color="gray" size="sm" wire:click="beginBudgetDraftEdit({{ $line->id }})">Koreksi draf</x-filament::button>
+                                    @endif
+                                </div>
                             @empty
                                 <p class="text-sm text-gray-500">Belum ada anggaran unit.</p>
                             @endforelse
@@ -465,12 +471,15 @@
                         @if(isset($importReview))
                             @include('filament.pages.partials.rka-budget-import-review')
                         @endif
+                        <label class="mt-4 block text-sm">Cari anggaran<input wire:model.live.debounce.350ms="budgetDraftSearch" maxlength="180" placeholder="Uraian atau akun" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
                         <div class="mt-4 space-y-3" aria-label="Baris anggaran terakhir">
                             <h4 class="font-medium text-sm">Baris Anggaran Terakhir</h4>
+                            @error('budget') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                            @error('budgetDraft') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                             @forelse($budgets as $budget)
                                 @php
                                     $cycleAcceptsApproval = $cycleCurrent?->status === 'draft';
-                                    $isOwnDraft = $budget->created_by !== null && (int) $budget->created_by === (int) auth()->id();
+                                    $isOwnDraft = $budget->isMaker((int) auth()->id());
                                     $canApproveLine = $isFinance && $cycleAcceptsApproval && $budget->status === 'draft' && !$isOwnDraft;
                                 @endphp
                                 <article id="rka-budget-review-{{ $budget->id }}" tabindex="-1"
@@ -520,8 +529,11 @@
                                             @endif
                                         </p>
                                     </div>
+                                    @if($cycleAcceptsApproval && $budget->status === 'draft')
+                                        <a href="#budget-draft-name" wire:click.prevent="beginBudgetDraftEdit({{ $budget->id }})" class="text-sm font-medium text-primary-600 underline">Koreksi draf</a>
+                                    @endif
                                     @if($canApproveLine)
-                                        <button type="button" wire:click="approveBudget({{ $budget->id }})" aria-describedby="budget-next-{{ $budget->id }}"
+                                        <button type="button" wire:click="approveBudget({{ $budget->id }}, '{{ \App\Services\RkaPlatform\BudgetDraftService::fingerprint($budget) }}')" aria-describedby="budget-next-{{ $budget->id }}"
                                             class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Setujui anggaran</button>
                                     @endif
                                 </article>
@@ -756,7 +768,7 @@
                                 </div>
                             </details>
                             @endif
-                            <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+                            <details wire:ignore.self x-data x-on:rka-budget-draft-editing.window="$el.open = true; $nextTick(() => document.getElementById('budget-draft-name')?.focus())" class="rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="min-h-11 cursor-pointer py-2 font-medium">Siapkan draf anggaran</summary>
                                 @include('filament.pages.partials.rka-budget-draft-form')
                                 @if($cycleCurrent?->status === 'draft')
