@@ -233,7 +233,7 @@ class BookExportService
             'th{background-color:#e6edf4}th,td{border:1px solid #cbd5e1;padding:5px 6px;text-align:left;overflow-wrap:break-word}'.
             'tr{page-break-inside:avoid}.small{color:#64748b;font-size:8pt}.chart{width:100%;height:auto}'.
             'h3{font-size:10pt;color:'.$color.';page-break-after:avoid;margin:5mm 0 2mm}'.
-            'td.money{text-align:right}.cover{text-align:center;padding-top:12mm;padding-bottom:5mm}'.
+            'td.money{text-align:right}.subtotal td{font-weight:bold;background:#f2f5f8}.cover{text-align:center;padding-top:12mm;padding-bottom:5mm}'.
             '.cover h1{font-size:24pt;line-height:1.25;margin:5mm 0}.cover p{margin:2mm 0}.identity{font-size:11pt;color:#334155}'.
             '.contents{padding-top:3mm}.contents h2{margin:4mm 0}.contents p{margin:1mm 0;line-height:1.25}.new-body{page-break-before:always}'.
             '</style></head><body>';
@@ -347,6 +347,20 @@ class BookExportService
                 $this->fill($recon, $this->blocks()->table('reconciliation', $snapshot), []);
                 $this->addBudgetChart($unitBudget, count($financial['unit_managerial'] ?? []), $planning);
                 if ($planning) {
+                    foreach (['consolidated','unit_budget','shared_cost'] as $type) {
+                        foreach ($this->blocks()->catalogTables($type,$snapshot) as $table) {
+                            $catalogSheet = $book->createSheet();
+                            $catalogSheet->setTitle($table['sheet']);
+                            $this->fill($catalogSheet,$table,$table['money_columns'],$table['decimal_columns']);
+                            $last = count($table['rows']) + 1;
+                            $end = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($table['headers']));
+                            $catalogSheet->getStyle('A'.$last.':'.$end.$last)->getFont()->setBold(true);
+                            $catalogSheet->getStyle('A1:'.$end.'1')->getAlignment()->setWrapText(true);
+                            $catalogSheet->getRowDimension(1)->setRowHeight(42);
+                            $catalogSheet->getColumnDimension('A')->setWidth(40);
+                            $catalogSheet->getComment('A1')->getText()->createTextRun($table['title'].'. '.$financial['note']);
+                        }
+                    }
                     $identity = $book->createSheet(0);
                     $identity->setTitle('Identitas RKA');
                     $this->fill($identity, ['headers'=>['Informasi','Nilai'], 'rows'=>[
@@ -357,7 +371,7 @@ class BookExportService
                     ]], []);
                     $identity->getColumnDimension('B')->setWidth(85);
                     $identity->getStyle('B2:B9')->getAlignment()->setWrapText(true);
-                    $identity->getRowDimension(8)->setRowHeight(!empty($snapshot['is_draft']) ? 120 : 60);
+                    $identity->getRowDimension(8)->setRowHeight(max(60, min(360, 15 * (int)ceil(mb_strlen($financial['note'])/72) + 15)));
                     $book->setActiveSheetIndex(0);
                 }
             }

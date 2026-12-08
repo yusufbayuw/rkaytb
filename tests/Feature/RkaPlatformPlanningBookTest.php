@@ -109,7 +109,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$cycle->fresh()->status);
         $this->assertSame(0,DB::table('rka_journal_lines')->count());
         $this->assertSame(0,DB::table('rka_cycle_closings')->count());
-        $this->assertSame(5,$s['reporting_schema_version']);
+        $this->assertSame(6,$s['reporting_schema_version']);
         $this->assertSame(1,$s['planning_version']);
         $this->assertNull($s['supersedes_book_id']);
         $this->assertArrayNotHasKey('closing',$s);
@@ -122,7 +122,19 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertCount(3,$s['budgets']);
         $this->assertSame('250.50',$s['budgets'][2]['amount']);
         $this->assertSame('250.50',$s['budgets'][2]['period_amounts']['2037-01']);
-        $this->assertStringStartsWith('%PDF-',$this->bytes($book,'pdf'));
+        $catalog = $s['financial_report']['catalog'];
+        $this->assertCount(7,$catalog);
+        $this->assertSame(['Total','1100.00','100.00'],end($catalog['income_categories']['rows']));
+        $this->assertSame(['A · Unit A','27.34','72.66'],$catalog['ratios']['rows'][0]);
+        $this->assertSame(['A · Unit A','50.25','100.00','4.57'],$catalog['sharing_units']['rows'][0]);
+        $this->assertSame(['A · Unit A','799.25','100.00','699.25'],$catalog['surplus_units']['rows'][0]);
+        $pdf = $this->bytes($book,'pdf');
+        $this->assertStringStartsWith('%PDF-',$pdf);
+        if (getenv('RKA_EXPORT_QA') === '1') {
+            $directory = base_path('.tools/export-qa');
+            if (!is_dir($directory)) mkdir($directory,0775,true);
+            file_put_contents($directory.'/planning-catalog.pdf',$pdf);
+        }
         $path = tempnam(sys_get_temp_dir(),'plan-book-');
         try {
             file_put_contents($path,$this->bytes($book,'docx'));
@@ -133,6 +145,8 @@ class RkaPlatformPlanningBookTest extends TestCase
             $this->assertStringContainsString('799,25',$xml);
             $this->assertStringNotContainsString('Surplus Aktual',$xml);
             $this->assertStringNotContainsString('Closing v',$xml);
+            foreach ($catalog as $table) $this->assertStringContainsString($table['title'],$xml);
+            $this->assertStringContainsString('72,66',$xml);
             $this->assertTrue((new \DOMDocument())->loadXML($xml));
             $zip->close();
             file_put_contents($path,$this->bytes($book,'xlsx'));
@@ -142,6 +156,19 @@ class RkaPlatformPlanningBookTest extends TestCase
             $this->assertNull($xlsx->getSheetByName('Rekonsiliasi'));
             $this->assertNotNull($xlsx->getSheetByName('Rincian Anggaran'));
             $this->assertEquals(799.25,$xlsx->getSheetByName('Anggaran per Unit')->getCell('E2')->getValue());
+            foreach ($catalog as $table) {
+                $sheet = $xlsx->getSheetByName($table['sheet']);
+                $this->assertNotNull($sheet);
+                foreach ($table['rows'] as $i=>$row) {
+                    foreach ($row as $j=>$value) {
+                        $cell = $sheet->getCell([($j+1),($i+2)])->getValue();
+                        if (in_array($j,$table['money_columns'],true) || isset($table['decimal_columns'][$j])) {
+                            if ($value === '') $this->assertSame('',(string)$cell);
+                            else $this->assertSame($value,bcadd((string)$cell,'0',2));
+                        } else $this->assertSame((string)$value,(string)$cell);
+                    }
+                }
+            }
             $xlsx->disconnectWorksheets();
         } finally { unlink($path); }
         $this->invalid(fn () => $svc->saveSection($intro,$users['editor']->id,'Overwrite'));
@@ -170,6 +197,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $svc->saveSection($intro,$users['editor']->id,'Narasi awal.');
         $plan = $report->capture($cycle);
         $this->assertSame('849.50',$plan['financial_report']['consolidated']['surplus']);
+        $this->assertSame(['A · Unit A','22.77','77.23'],$plan['financial_report']['catalog']['ratios']['rows'][0]);
         $token = BookPublishingService::reviewFingerprint($intro->fresh(),$plan['planning_source_hash']);
         $svc->saveSection($intro,$users['editor']->id,'Narasi berubah.');
         $this->invalid(fn () => $svc->approveSection($intro,$users['reviewer']->id,$token));
@@ -221,6 +249,8 @@ class RkaPlatformPlanningBookTest extends TestCase
         $s = $draftService->capture($book,$users['owner']->id);
         $this->assertTrue($s['is_draft']);
         $this->assertSame('774.50',$s['financial_report']['consolidated']['surplus']);
+        $this->assertSame(['Total','270.25','100.00'],end($s['financial_report']['catalog']['expense_categories']['rows']));
+        $this->assertSame(['Total','55.25','100.00','5.02'],end($s['financial_report']['catalog']['sharing_units']['rows']));
         $this->assertCount(4,$s['budgets']);
         $this->assertSame('Belum disetujui',$s['budgets'][3]['approval_status']);
         $this->assertSame('Belum disetujui',$s['shared_pools'][1]['approval_status']);
@@ -279,6 +309,58 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$book->fresh()->status);
         $this->assertNull($book->fresh()->snapshot);
         $this->assertSame('draft',$cycle->fresh()->status);
+    }
+
+
+    public function test_catalog_preserves_unit_and_group_identity_and_does_not_infer_missing_or_zero_denominator(): void
+    {
+        $f=$this->fixture();
+        extract($f);
+        $b=Unit::create(['organization_id'=>$org->id,'code'=>'B','name'=>'Unit A']);
+        Unit::create(['organization_id'=>$org->id,'code'=>'EMPTY','name'=>'Belum menyusun']);
+        Unit::create(['organization_id'=>$org->id,'code'=>'INACTIVE','name'=>'Nonaktif','active'=>false]);
+        $lines[0]->update(['metadata'=>['budget_detail'=>['group'=>'Penerimaan rutin']]]);
+        $approval=app(FinancialApprovalService::class);
+        foreach ([
+            [$unit->id,'REV','Pendaftaran','20.00','Penerimaan non rutin'],
+            [$b->id,'COST','Biaya unit tanpa pendapatan','30.00','Operasional'],
+            [null,'COST','Beban terpusat','10.00','Administrasi'],
+        ] as [$unitId,$category,$name,$amount,$group]) {
+            $line=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$unitId,
+                'category'=>$category,'name'=>$name,'amount'=>$amount,'created_by'=>$users['owner']->id,
+                'metadata'=>['budget_detail'=>['group'=>$group]]]);
+            $approval->approveBudget($line,$users['finance']->id);
+        }
+        $source=app(PlanningBookReport::class)->capture($cycle);
+        $catalog=$source['financial_report']['catalog'];
+        $this->assertSame([
+            ['A · Unit A','GRANT','Tanpa kelompok','100.00'],
+            ['A · Unit A','REV','Penerimaan non rutin','20.00'],
+            ['A · Unit A','REV','Penerimaan rutin','1000.00'],
+            ['Total','','','1120.00'],
+        ],$catalog['income_units']['rows']);
+        $this->assertSame([
+            ['A · Unit A','COST','250.50'],
+            ['B · Unit A','COST','30.00'],
+            ['Tanpa unit','COST','10.00'],
+            ['Total','','290.50'],
+        ],$catalog['expense_units']['rows']);
+        $this->assertSame(['B · Unit A','',''],$catalog['ratios']['rows'][1]);
+        $this->assertSame(['Tanpa unit','',''],$catalog['ratios']['rows'][2]);
+        $this->assertSame(['Total','30.42','69.58'],end($catalog['ratios']['rows']));
+        $this->assertSame(['B · Unit A','-30.00','0.00','-30.00'],$catalog['surplus_units']['rows'][1]);
+        $this->assertCount(4,$catalog['ratios']['rows']);
+        $this->assertSame('779.25',$source['financial_report']['consolidated']['surplus']);
+        $invalid=$source;
+        $invalid['financial_report']['unit_managerial'][0]['plan_income']='0.00';
+        $this->invalid(fn () => app(\App\Services\RkaPlatform\PlanningFinancialCatalog::class)->build($invalid));
+        $blocks=app(BookAutoContentService::class);
+        $this->assertCount(5,$blocks->printTables('unit_budget',$source));
+        $historical=$source;
+        $historical['reporting_schema_version']=5;
+        unset($historical['financial_report']['catalog']);
+        $this->assertCount(2,$blocks->printTables('unit_budget',$historical));
+        $this->assertSame([],$blocks->catalogTables('consolidated',$historical));
     }
 
 }
