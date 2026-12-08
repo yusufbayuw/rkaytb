@@ -44,7 +44,7 @@ class BudgetChangePreview
         }
 
         return $query->orderByDesc('id')->limit(30)->get(['id', 'name', 'category'])
-            ->merge($approved->whereKey($selected)->get(['id', 'name', 'category', 'amount']));
+            ->merge($approved->whereKey($selected)->get(['id', 'name', 'category', 'amount', 'period_amounts']));
     }
 
     public function preview(Cycle $cycle, int $actor, int $unit, array $lines, ?int $destination = null): array
@@ -58,13 +58,13 @@ class BudgetChangePreview
         foreach ($lines as $line) {
             $id = $line['id'] ?? '';
             $amount = $line['amount'] ?? '';
-            if ($id === '' && $amount === '') {
+            if ($id === '' && $amount === '' && empty($line['periods']) && empty($line['month'])) {
                 continue;
             }
             if (!preg_match('/^[1-9][0-9]{0,17}$/D', (string) $id) || isset($chosen[(int) $id])) {
                 throw ValidationException::withMessages(['budgetSimulation' => 'Pilih baris anggaran yang berbeda dan isi nominal usulannya.']);
             }
-            $chosen[(int) $id] = RkaDecimal::input($amount, 'budgetSimulation');
+            $chosen[(int) $id] = $line;
         }
         if (!$chosen) {
             throw ValidationException::withMessages(['budgetSimulation' => 'Pilih sekurangnya satu baris anggaran dan isi nominal usulannya.']);
@@ -77,11 +77,25 @@ class BudgetChangePreview
 
         $rows = [];
         $totalBefore = $totalProposed = '0.00';
-        foreach ($chosen as $id => $proposed) {
+        foreach ($chosen as $id => $input) {
             $line = $approved[$id];
             $base = (string) $line->amount;
+            $schedule = $this->baselineSchedule($cycle, $line);
+            $fields = [];
+            if ($schedule !== null) {
+                $plan = BudgetPeriodPlan::revision($cycle, $input['periods'] ?? null);
+                $proposed = $plan['amount'];
+                if (($input['amount'] ?? '') !== '' &&
+                    RkaDecimal::input($input['amount'], 'budgetSimulation') !== $proposed) {
+                    $this->fail('Nominal usulan harus sama dengan jumlah rencana bulanan.');
+                }
+                $fields = ['baseline_periods' => $schedule, 'proposed_periods' => $plan['periods']];
+            } else {
+                if (!empty($input['periods']) || !empty($input['month'])) $this->fail('Baris ini tidak memiliki rencana bulanan.');
+                $proposed = RkaDecimal::input($input['amount'] ?? '', 'budgetSimulation');
+            }
             $rows[] = ['id' => $id, 'name' => $line->name, 'category' => $line->category,
-                'baseline' => $base, 'proposed' => $proposed, 'difference' => bcsub($proposed, $base, 2)];
+                'baseline' => $base, 'proposed' => $proposed, 'difference' => bcsub($proposed, $base, 2)] + $fields;
             $totalBefore = bcadd($totalBefore, $base, 2);
             $totalProposed = bcadd($totalProposed, $proposed, 2);
         }
@@ -120,13 +134,47 @@ class BudgetChangePreview
             throw ValidationException::withMessages(['budgetSimulation' => 'Kedua unit harus aktif.']);
         }
         $rows = [];
-        foreach ([[$from, bcsub($from->amount, $amount, 2)], [$to, $received]] as [$line, $proposed]) {
+        foreach ([[$from, bcsub($from->amount, $amount, 2)], [$to, $received]] as $index => [$line, $proposed]) {
+            $schedule = $this->baselineSchedule($cycle, $line);
+            $month = $lines[$index]['month'] ?? '';
+            $fields = [];
+            if (!empty($lines[$index]['periods'])) $this->fail('Untuk transfer, pilih bulan penyesuaian saja.');
+            if ($schedule !== null) {
+                if (!is_string($month) || !array_key_exists($month, $schedule)) $this->fail('Pilih bulan penyesuaian transfer untuk baris yang memiliki rencana bulanan.');
+                $adjusted = $schedule;
+                $adjusted[$month] = bcadd($schedule[$month], bcsub($proposed, $line->amount, 2), 2);
+                if (bccomp($adjusted[$month], '0', 2) < 0) $this->fail('Nominal transfer melebihi alokasi bulan asal.');
+                $adjusted = BudgetPeriodPlan::normalize($cycle, $adjusted, $proposed);
+                $fields = ['baseline_periods' => $schedule, 'proposed_periods' => $adjusted, 'period_month' => $month];
+            } elseif ($month !== '') {
+                $this->fail('Baris ini tidak memiliki rencana bulanan.');
+            }
             $rows[] = ['id' => $line->id, 'name' => $line->name, 'category' => $line->category,
                 'unit_id' => $line->unit_id, 'unit_name' => $units[$line->unit_id],
                 'baseline' => (string) $line->amount, 'proposed' => $proposed,
-                'difference' => bcsub($proposed, $line->amount, 2)];
+                'difference' => bcsub($proposed, $line->amount, 2)] + $fields;
         }
         $total = bcadd($from->amount, $to->amount, 2);
         return ['rows' => $rows, 'baseline' => $total, 'proposed' => $total, 'difference' => '0.00'];
     }
+
+    private function fail(string $message): never
+    {
+        throw ValidationException::withMessages(['budgetSimulation' => $message]);
+    }
+
+    private function baselineSchedule(Cycle $cycle, BudgetLine $line): ?array
+    {
+        if (!BudgetPeriodPlan::hasSchedule($line->period_amounts)) return null;
+        $plan = BudgetPeriodPlan::read($cycle, $line->period_amounts, $line->amount);
+        if ($plan === null) $this->fail('Rencana bulanan historis belum valid. Koreksi sumber sebelum revisi.');
+        return $plan;
+    }
+
+    public static function changed(array $row): bool
+    {
+        return bccomp($row['difference'], '0', 2) !== 0 ||
+            ($row['baseline_periods'] ?? null) !== ($row['proposed_periods'] ?? null);
+    }
+
 }

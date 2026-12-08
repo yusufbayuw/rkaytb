@@ -121,6 +121,11 @@ class BrowserTestSeeder extends Seeder
             BudgetLine::create(array_replace($reviewBudget, ['unit_id' => $simUnit->id,
                 'name' => 'Pagu simulasi fiktif', 'category' => $simCategory, 'amount' => $simAmount, 'status' => 'approved']));
         }
+        BudgetLine::create(array_replace($reviewBudget, [
+            'name' => 'Rencana bulanan fiktif', 'category' => 'operasional',
+            'status' => 'approved', 'amount' => '100000.00',
+            'period_amounts' => ['2026-01' => '60000.00', '2026-02' => '40000.00'],
+        ]));
         foreach (['desktop', 'mobile'] as $viewport) {
             BudgetLine::create(array_replace($reviewBudget, ['name' => 'Uji anggaran sama '.$viewport]));
             BudgetLine::create(array_replace($reviewBudget, ['name' => 'Pagu revisi fiktif '.$viewport,

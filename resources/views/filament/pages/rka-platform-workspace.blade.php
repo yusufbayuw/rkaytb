@@ -550,6 +550,8 @@
                                                         $transferMode = $budgetSimulationDestination !== '';
                                                         $lineChoices = $transferMode && $index === 1 ? $budgetDestinationChoices : $budgetSimulationChoices;
                                                         $approvedLine = $lineChoices->first(fn ($line) => (string) $line->id === $selectedId && array_key_exists('amount', $line->getAttributes()));
+                                                        $hasSchedule = $approvedLine && \App\Services\RkaPlatform\BudgetPeriodPlan::hasSchedule($approvedLine->period_amounts);
+                                                        $schedule = $hasSchedule ? \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycleCurrent, $approvedLine->period_amounts, $approvedLine->amount) : null;
                                                     @endphp
                                                     <fieldset class="grid min-w-0 gap-2 rounded-lg border p-3 sm:grid-cols-2 dark:border-gray-600">
                                                         <legend class="px-1 text-sm font-medium">{{ $transferMode ? ($index === 0 ? 'Anggaran asal' : 'Anggaran tujuan') : 'Baris '.($index + 1).($index ? ' (opsional)' : '') }}</legend>
@@ -569,7 +571,7 @@
                                                                 @endif
                                                             </p>
                                                         </div>
-                                                        @if(!$transferMode || $index === 0)
+                                                        @if(($transferMode && $index === 0) || (!$transferMode && !$hasSchedule))
                                                         <div>
                                                             <label class="block text-xs font-medium" for="budget-simulation-amount-{{ $index }}">{{ $transferMode ? 'Nominal transfer (IDR)' : 'Nilai baru setelah perubahan (IDR)' }}</label>
                                                             <input id="budget-simulation-amount-{{ $index }}" type="text" inputmode="decimal" maxlength="18"
@@ -577,12 +579,48 @@
                                                                 class="w-full rounded-lg border p-2 dark:bg-gray-900" />
                                                         </div>
                                                         @endif
+                                                        @if($hasSchedule)
+                                                            @if($schedule === null)
+                                                                <p class="text-xs text-amber-700 dark:text-amber-300 sm:col-span-2">Rencana bulanan belum valid. Baris ini tidak dapat direvisi hingga sumber dikoreksi.</p>
+                                                            @elseif($transferMode)
+                                                                <div class="sm:col-span-2" wire:key="transfer-month-{{ $index }}-{{ $selectedId }}">
+                                                                    <label for="budget-simulation-month-{{ $index }}" class="block text-xs font-medium">Bulan penyesuaian {{ $index === 0 ? 'asal' : 'tujuan' }}</label>
+                                                                    <select id="budget-simulation-month-{{ $index }}" wire:model="budgetSimulationLines.{{ $index }}.month" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                                        <option value="">Pilih bulan</option>
+                                                                        @foreach(\App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent) as $month => $label)
+                                                                            @if($index !== 0 || bccomp($schedule[$month], '0', 2) > 0)
+                                                                                <option value="{{ $month }}">{{ $label }} · {{ $rupiah($schedule[$month]) }}</option>
+                                                                            @endif
+                                                                        @endforeach
+                                                                    </select>
+                                                                </div>
+                                                            @else
+                                                                <div class="space-y-2 sm:col-span-2" wire:key="revision-periods-{{ $index }}-{{ $selectedId }}">
+                                                                    <p class="text-sm font-medium">Ubah rencana bulanan</p>
+                                                                    <p class="text-xs text-gray-600 dark:text-gray-300">Jadwal disetujui sudah terisi. Ubah bulan yang diperlukan; total usulan dihitung otomatis, termasuk jika hanya memindahkan jadwal.</p>
+                                                                    <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                                                                        @foreach(\App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent) as $month => $label)
+                                                                            <div>
+                                                                                <label for="revision-period-{{ $index }}-{{ $month }}" class="block text-xs">{{ $label }}</label>
+                                                                                <input id="revision-period-{{ $index }}-{{ $month }}" wire:model="budgetSimulationLines.{{ $index }}.periods.{{ $month }}" type="text" inputmode="decimal" maxlength="18" placeholder="0" class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900" />
+                                                                            </div>
+                                                                        @endforeach
+                                                                    </div>
+                                                                </div>
+                                                            @endif
+                                                        @endif
                                                     </fieldset>
                                                 @endforeach
                                                 <button type="submit" wire:loading.attr="disabled" wire:target="simulateBudgetChanges"
                                                     class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Lihat simulasi</button>
                                             @endif
                                             @error('budgetSimulation') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                            @error('linePeriods') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                            @foreach($errors->getMessages() as $field => $messages)
+                                                @if(str_starts_with($field, 'budgetSimulationLines.'))
+                                                    @foreach($messages as $message)<p class="text-sm text-danger-600" role="alert">{{ $message }}</p>@endforeach
+                                                @endif
+                                            @endforeach
                                         </form>
                                         <section aria-label="Hasil simulasi anggaran" class="space-y-2">
                                             @if($budgetSimulationResult)
@@ -607,9 +645,10 @@
                                                                 <div><dt>Usulan</dt><dd>{{ $rupiah($row['proposed']) }}</dd></div>
                                                                 <div><dt>Selisih</dt><dd>{{ $signedRupiah($row['difference']) }}</dd></div>
                                                             </dl>
+                                                            @include('filament.pages.partials.rka-revision-period-changes', ['row' => $row])
                                                         </article>
                                                     @endforeach
-                                                    @if($cycleCurrent->status === 'draft' && collect($budgetSimulationResult['rows'])->contains(fn ($row) => bccomp($row['difference'], '0', 2) !== 0))
+                                                    @if($cycleCurrent->status === 'draft' && collect($budgetSimulationResult['rows'])->contains(fn ($row) => \App\Services\RkaPlatform\BudgetChangePreview::changed($row)))
                                                         <form wire:submit.prevent="submitBudgetRevision" class="space-y-2 border-t pt-3 dark:border-gray-600">
                                                             <label for="budget-revision-reason" class="block text-sm font-medium">Alasan revisi (opsional bila hanya simulasi)</label>
                                                             <textarea id="budget-revision-reason" wire:model="budgetRevisionReason" rows="2" maxlength="1000" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Isi alasan hanya jika ingin mengajukan revisi"></textarea>
@@ -654,6 +693,7 @@
                                                 <div class="rounded-lg bg-gray-50 p-2 dark:bg-gray-900">
                                                     <p class="font-medium break-words">{{ isset($row['unit_name']) ? $row['unit_name'].' · ' : '' }}{{ $row['name'] }} · {{ $row['category'] }} · #{{ $row['id'] }}</p>
                                                     <p>Rp {{ \App\Support\RkaDecimal::display($row['baseline']) }} → Rp {{ \App\Support\RkaDecimal::display($row['proposed']) }} (selisih Rp {{ \App\Support\RkaDecimal::display($row['difference']) }})</p>
+                                                    @include('filament.pages.partials.rka-revision-period-changes', ['row' => $row])
                                                 </div>
                                             @endforeach
                                             @if($revision->decided_at)

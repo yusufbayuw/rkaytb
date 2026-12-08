@@ -59,9 +59,7 @@ class BudgetRevisionService
             if ((int) $line->unit_id !== (int) ($row['unit_id'] ?? $unit)) {
                 $this->fail('Unit baris anggaran telah berubah.');
             }
-            if (!empty($line->period_amounts)) {
-                $this->fail('Baris dengan rincian periode belum dapat direvisi melalui alur ini.');
-            }
+            $this->assertSchedule($cycle, $line, $row);
             if (DB::table('rka_close_exceptions')->where('organization_id', $cycle->organization_id)
                 ->where('cycle_id', $cycle->id)->where('budget_line_id', $line->id)
                 ->whereIn('status', ['requested', 'approved'])->exists()) {
@@ -69,6 +67,20 @@ class BudgetRevisionService
             }
         }
         return $lines;
+    }
+
+    private function assertSchedule(Cycle $cycle, BudgetLine $line, array $row): void
+    {
+        if (!BudgetPeriodPlan::hasSchedule($line->period_amounts)) {
+            if (isset($row['baseline_periods']) || isset($row['proposed_periods'])) $this->fail('Rencana bulanan berubah. Ajukan ulang.');
+            return;
+        }
+        $current = BudgetPeriodPlan::read($cycle, $line->period_amounts, $line->amount);
+        $proposed = BudgetPeriodPlan::read($cycle, $row['proposed_periods'] ?? null, $row['proposed']);
+        if ($current === null || $proposed === null || $current !== ($row['baseline_periods'] ?? null) ||
+            $proposed !== $row['proposed_periods']) {
+            $this->fail('Rencana bulanan berubah atau tidak lengkap. Ajukan ulang.');
+        }
     }
 
     private function fingerprint(BudgetLine $line): string
@@ -88,8 +100,8 @@ class BudgetRevisionService
             $this->assertOpen($cycle);
             $actual = $this->preview->preview($cycle, $actor, $unit, $inputs, $destination);
             if (!$expected || $actual !== $expected) $this->fail('Simulasi berubah. Jalankan simulasi kembali.');
-            $rows = array_values(array_filter($actual['rows'], fn ($row) => bccomp($row['difference'], '0', 2) !== 0));
-            if (!$rows) $this->fail('Tidak ada perubahan nominal.');
+            $rows = array_values(array_filter($actual['rows'], BudgetChangePreview::changed(...)));
+            if (!$rows) $this->fail('Tidak ada perubahan nominal atau rencana bulanan.');
             $lines = $this->lockedLines($cycle, $unit, $rows, $destination);
             $units = $destination === null ? [$unit] : [$unit, $destination];
             if (BudgetRevision::forCycle($cycle)->where('status', 'pending')
@@ -136,11 +148,11 @@ class BudgetRevisionService
                     $rows = $revision->rows;
                     $amount = bcsub($rows[0]['baseline'], $rows[0]['proposed'], 2);
                     $preview = $this->preview->preview($cycle, $actor, (int) $revision->unit_id, [
-                        ['id' => (string) $rows[0]['id'], 'amount' => $amount],
-                        ['id' => (string) $rows[1]['id'], 'amount' => ''],
+                        ['id' => (string) $rows[0]['id'], 'amount' => $amount, 'month' => $rows[0]['period_month'] ?? ''],
+                        ['id' => (string) $rows[1]['id'], 'amount' => '', 'month' => $rows[1]['period_month'] ?? ''],
                     ], $destination);
                     foreach ($preview['rows'] as $i => $row) {
-                        if ($row['baseline'] !== $rows[$i]['baseline'] || $row['proposed'] !== $rows[$i]['proposed']) {
+                        if ($row != array_diff_key($rows[$i], array_flip(['baseline_hash', 'before']))) {
                             $this->fail('Pagu transfer berubah. Ajukan ulang.');
                         }
                     }
@@ -150,8 +162,13 @@ class BudgetRevisionService
                     if (!hash_equals($row['baseline_hash'], $this->fingerprint($line))) {
                         $this->fail('Anggaran telah berubah. Tolak atau batalkan, kemudian ajukan revisi baru.');
                     }
-                    $line->update(['amount' => $row['proposed'], 'approved_by' => $actor, 'approved_at' => now()]);
-                    if (bccomp($line->fresh()->amount, $row['proposed'], 2) !== 0) {
+                    $changes = ['amount' => $row['proposed'], 'approved_by' => $actor, 'approved_at' => now()];
+                    if (isset($row['proposed_periods'])) $changes['period_amounts'] = $row['proposed_periods'];
+                    $line->update($changes);
+                    $stored = $line->fresh();
+                    if (bccomp($stored->amount, $row['proposed'], 2) !== 0 ||
+                        (isset($row['proposed_periods']) &&
+                            BudgetPeriodPlan::read($cycle, $stored->period_amounts, $stored->amount) !== $row['proposed_periods'])) {
                         $this->fail('Presisi nominal tidak dapat disimpan; revisi dibatalkan.');
                     }
                 }

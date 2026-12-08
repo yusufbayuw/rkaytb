@@ -615,6 +615,24 @@ test('budget simulation compares signed IDR amounts without creating or changing
     await amount1.fill('12000000.00');
     await simulate.click();
     await expect(result).toContainText(/Rp 12\.000\.000,00\s*→\s*Rp 12\.000\.000,00 · Selisih Rp 0,00/);
+
+    await search.fill('Rencana bulanan fiktif');
+    await expect(panel.locator('form[data-search]')).toHaveAttribute('data-search', 'Rencana bulanan fiktif');
+    const scheduled = options.filter({ hasText: /^Rencana bulanan fiktif · operasional · #/ });
+    await expect(scheduled).toHaveCount(1);
+    await expect(first).toBeEnabled();
+    await first.selectOption(await scheduled.getAttribute('value'));
+    const january = firstRow.locator('#revision-period-0-2026-01');
+    const february = firstRow.locator('#revision-period-0-2026-02');
+    await expect(january).toHaveValue('60000.00');
+    await expect(february).toHaveValue('40000.00');
+    await expect(amount1).toHaveCount(0);
+    await january.fill('50000.00');
+    await february.fill('50000.00');
+    await simulate.click();
+    await expect(total).toContainText('Selisih Rp 0,00');
+    await expect(result).toContainText('2026-01 · Rp 60.000,00 → Rp 50.000,00');
+    await expect(result.getByRole('button', { name: 'Ajukan revisi', exact: true })).toBeVisible();
 });
 
 test('budget revision uses existing simulation and independent task review', async ({ page }, info) => {
