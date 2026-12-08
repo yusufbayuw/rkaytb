@@ -162,6 +162,10 @@ class RkaPlatformWorkspace extends Page
     public string $cashOpeningBalance = '';
     public string $cashOpeningReference = '';
     public string $cashNoncashCategories = '';
+    public array $cashAdditionalFlows = [];
+    public bool $cashSharingInternal = false;
+    public string $cashSharingReference = '';
+
 
     public ?int $memberUnitId = null;
     public string $mappingSource = 'primary';
@@ -402,7 +406,7 @@ class RkaPlatformWorkspace extends Page
 
     private function loadCashProjection(?Cycle $cycle): void
     {
-        $this->reset('cashProjectionConfirmed','cashOpeningBalance','cashOpeningReference','cashNoncashCategories');
+        $this->reset('cashProjectionConfirmed','cashOpeningBalance','cashOpeningReference','cashNoncashCategories','cashAdditionalFlows','cashSharingInternal','cashSharingReference');
         if (!$cycle || !$this->access()->hasRole($cycle->organization_id,(int)auth()->id(),['owner','admin','finance'])) return;
         $cash = ($cycle->settings ?? [])[\App\Services\RkaPlatform\PlanningCashProjection::KEY] ?? null;
         if (!is_array($cash)) return;
@@ -411,6 +415,32 @@ class RkaPlatformWorkspace extends Page
         $this->cashOpeningReference = is_string($cash['reference'] ?? null) ? $cash['reference'] : '';
         $codes = $cash['noncash_categories'] ?? [];
         $this->cashNoncashCategories = is_array($codes) ? implode(', ',array_filter($codes,'is_string')) : '';
+        $this->cashSharingInternal = ($cash['sharing_internal'] ?? false) === true;
+        $this->cashSharingReference = is_string($cash['sharing_reference'] ?? null) ? $cash['sharing_reference'] : '';
+        $rows = $cash['additional_flows'] ?? [];
+        if (is_array($rows)) {
+            foreach (array_slice($rows,0,\App\Services\RkaPlatform\PlanningCashProjection::MAX_FLOWS) as $row) {
+                if (!is_array($row)) continue;
+                $this->cashAdditionalFlows[] = array_map(fn ($key) => is_string($row[$key] ?? null) ? $row[$key] : '',
+                    ['type'=>'type','month'=>'month','amount'=>'amount','reference'=>'reference']);
+            }
+        }
+    }
+
+    public function addCashFlow(): void
+    {
+        $this->access()->requireRole($this->orgId(),(int)auth()->id(),['owner','admin','finance']);
+        abort_unless($this->cycle()->status === 'draft',403);
+        if (count($this->cashAdditionalFlows) >= \App\Services\RkaPlatform\PlanningCashProjection::MAX_FLOWS) return;
+        $this->cashAdditionalFlows[] = ['type'=>'','month'=>'','amount'=>'','reference'=>''];
+    }
+
+    public function removeCashFlow(int $index): void
+    {
+        $this->access()->requireRole($this->orgId(),(int)auth()->id(),['owner','admin','finance']);
+        abort_unless($this->cycle()->status === 'draft',403);
+        unset($this->cashAdditionalFlows[$index]);
+        $this->cashAdditionalFlows = array_values($this->cashAdditionalFlows);
     }
 
     public function saveCashProjection(): void
@@ -418,9 +448,11 @@ class RkaPlatformWorkspace extends Page
         $this->access()->requireRole($this->orgId(),(int)auth()->id(),['owner','admin','finance']);
         $this->validate([
             'cashOpeningBalance'=>'string|max:24','cashOpeningReference'=>'string|max:180','cashNoncashCategories'=>'string|max:16300',
+            'cashAdditionalFlows'=>'array|max:60','cashSharingReference'=>'string|max:180',
         ]);
         app(\App\Services\RkaPlatform\PlanningCashProjection::class)->save($this->cycle(),(int)auth()->id(),
-            $this->cashProjectionConfirmed,$this->cashOpeningBalance,$this->cashOpeningReference,$this->cashNoncashCategories);
+            $this->cashProjectionConfirmed,$this->cashOpeningBalance,$this->cashOpeningReference,$this->cashNoncashCategories,
+            $this->cashAdditionalFlows,$this->cashSharingInternal,$this->cashSharingReference);
         $this->loadCashProjection($this->cycle());
         \Filament\Notifications\Notification::make()->success()->title('Asumsi proyeksi kas disimpan.')->send();
     }
