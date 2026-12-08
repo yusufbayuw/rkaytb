@@ -160,7 +160,7 @@
             @if($canPreviewLegacy)
                 <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                     <summary class="font-semibold cursor-pointer">Audit Referensi RKA Existing (Baca Saja)</summary>
-                    <p class="text-xs text-gray-500 mt-2">Data lama tidak memiliki pemetaan organisasi dan tahun yang terverifikasi. Pratinjau ini tidak mengimpor atau menghitung ulang RKA.</p>
+                    <p class="text-xs text-gray-500 mt-2">Bagian arsip ini hanya membaca tabel historis. Untuk memindahkan anggaran aktif, gunakan pemetaan di bawah jika tersedia.</p>
                     <form wire:submit.prevent="previewLegacy" class="flex gap-3 flex-wrap items-end mt-4">
                         <div><label class="block text-xs mb-1">Jenis sumber</label>
                             <select wire:model="legacySource" class="border rounded-lg p-2 dark:bg-gray-900">
@@ -193,6 +193,9 @@
                                 </tbody>
                             </table></div>
                         </div>
+                    @endif
+                    @if(isset($legacyCategories))
+                        @include('filament.pages.partials.rka-legacy-transfer')
                     @endif
                 </details>
             @endif
