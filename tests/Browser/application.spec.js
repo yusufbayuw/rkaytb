@@ -818,6 +818,7 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     test.setTimeout(120000);
     await login(page, 'inbox-maker@example.test');
     await page.goto('/admin/rka-platform-workspace');
+    await page.getByRole('combobox', { name: 'Siklus RKA' }).selectOption({ label: 'Siklus Impor Uji — 2022' });
     await page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ }).click();
     await page.locator('summary').filter({ hasText: /^Siapkan draf anggaran$/ }).click();
     const disclosure = page.locator('summary').filter({ hasText: /^Impor anggaran dari Excel$/ });
@@ -848,6 +849,7 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     await expect(panel.getByRole('button', { name: 'Impor sebagai draf', exact: true })).toHaveCount(0);
     await switchUser(page, 'inbox-reviewer@example.test');
     await page.goto('/admin/rka-platform-workspace');
+    await page.getByRole('combobox', { name: 'Siklus RKA' }).selectOption({ label: 'Siklus Impor Uji — 2022' });
     const task = page.locator('#rka-my-tasks').getByRole('button', { name: 'Tinjau impor', exact: true });
     await task.click();
     const review = page.getByRole('region', { name: 'Review anggaran impor', exact: true });
