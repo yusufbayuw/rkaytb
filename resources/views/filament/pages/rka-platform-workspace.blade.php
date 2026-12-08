@@ -69,6 +69,8 @@
                                 <button type="button" wire:click="selectInstance({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Buka tugas</button>
                             @elseif($task['action'] === 'review_budget')
                                 <button type="button" wire:click="focusBudgetReview({{ $task['id'] }})" class="min-h-11 rounded-lg border px-3 py-2 font-medium">Tinjau anggaran</button>
+                            @elseif($task['action'] === 'review_budget_import')
+                                <x-filament::button type="button" color="gray" wire:click="focusBudgetImportReview({{ $task['id'] }})">Tinjau impor</x-filament::button>
                             @elseif($task['action'] === 'review_budget_revision')
                                 <x-filament::button type="button" color="gray" wire:click="focusBudgetRevision({{ $task['id'] }})">Tinjau revisi</x-filament::button>
                             @elseif($task['action'] === 'review_sharing_pool')
@@ -447,6 +449,7 @@
                     </details>
                     <details wire:ignore.self x-data x-on:rka-budget-revision-focused.window="$el.open = true"
                         x-on:rka-sharing-pool-focused.window="$el.open = true"
+                        x-on:rka-budget-import-review-focused.window="$el.open = true; $nextTick(() => document.getElementById('rka-import-review')?.focus())"
                         x-on:rka-budget-review-focused.window="
                             const id = $event.detail.id;
                             $el.open = true;
@@ -456,6 +459,9 @@
                             });
                         " class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Anggaran dan Sharing Budget</summary>
+                        @if(isset($importReview))
+                            @include('filament.pages.partials.rka-budget-import-review')
+                        @endif
                         <div class="mt-4 space-y-3" aria-label="Baris anggaran terakhir">
                             <h4 class="font-medium text-sm">Baris Anggaran Terakhir</h4>
                             @forelse($budgets as $budget)

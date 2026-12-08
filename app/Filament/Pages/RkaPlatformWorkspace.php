@@ -39,6 +39,10 @@ class RkaPlatformWorkspace extends Page
     public ?int $sectionId = null;
     #[Locked]
     public ?int $reviewBudgetId = null;
+    #[Locked]
+    public ?int $reviewImportUnitId = null;
+    #[Locked]
+    public string $reviewImportFingerprint = '';
     public string $budgetSimulationUnit = '';
     public string $budgetSimulationDestination = '';
     public string $budgetSimulationSearch = '';
@@ -792,6 +796,31 @@ class RkaPlatformWorkspace extends Page
         \Filament\Notifications\Notification::make()->success()->title('Alokasi draft dihitung.')->send();
     }
 
+    public function focusBudgetImportReview(int $unitId): void
+    {
+        $cycle = $this->cycle();
+        $review = app(\App\Services\RkaPlatform\BudgetImportReview::class)->preview($cycle, (int) auth()->id(), $unitId);
+        $this->reviewImportUnitId = $unitId;
+        $this->reviewImportFingerprint = $review['fingerprint'];
+        $this->resetValidation();
+        $this->dispatch('rka-budget-import-review-focused');
+    }
+
+    public function approveBudgetImport(): void
+    {
+        $cycle = $this->cycle();
+        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance']);
+        if (!$this->reviewImportUnitId) {
+            throw ValidationException::withMessages(['importReview' => 'Buka tugas review anggaran impor terlebih dahulu.']);
+        }
+        $this->resetValidation();
+        $count = app(\App\Services\RkaPlatform\BudgetImportReview::class)
+            ->approve($cycle, (int) auth()->id(), $this->reviewImportUnitId, $this->reviewImportFingerprint);
+        $this->reset('reviewImportUnitId','reviewImportFingerprint');
+        $this->prepareFinancialDraft();
+        \Filament\Notifications\Notification::make()->success()->title($count.' rincian anggaran disetujui.')->send();
+    }
+
     public function focusBudgetReview(int $id): void
     {
         $orgId = $this->orgId();
@@ -1489,6 +1518,11 @@ class RkaPlatformWorkspace extends Page
                 ? Book::where('organization_id', $orgId)->where('cycle_id', $cycle->id)->latest()->get()
                 : collect();
             if ($data['isFinance']) {
+                if ($this->reviewImportUnitId && $cycle->status === 'draft' &&
+                    $data['units']->contains('id', $this->reviewImportUnitId)) {
+                    $data['importReview'] = app(\App\Services\RkaPlatform\BudgetImportReview::class)
+                        ->preview($cycle, (int) auth()->id(), $this->reviewImportUnitId);
+                }
                 if ($data['org']->currency === 'IDR' &&
                     preg_match('/^[1-9][0-9]{0,17}$/D', $this->budgetSimulationUnit) &&
                     $data['units']->contains('id', (int) $this->budgetSimulationUnit)) {

@@ -76,7 +76,7 @@ class TaskInboxService
         if ($finance) {
             $budgets = $currentCycle->status === 'draft'
                 ? BudgetLine::where('organization_id', $org)->where('cycle_id', $cycle)
-                    ->where('status','draft')->where('created_by','!=',$user)->limit(25)->get()
+                    ->where('status','draft')->where('created_by','!=',$user)->whereNull('metadata->budget_import_key')->limit(25)->get()
                 : collect();
             $unitNames = $budgets->isEmpty() ? collect() : Unit::where('organization_id', $org)
                 ->whereIn('id', $budgets->pluck('unit_id')->filter()->unique())->pluck('name', 'id');
@@ -87,6 +87,14 @@ class TaskInboxService
                 ]);
             }
             if ($currentCycle->status === 'draft') {
+                $groups = BudgetImportReview::eligible($currentCycle, $user)
+                    ->selectRaw('unit_id, COUNT(*) as total')->groupBy('unit_id')->orderBy('unit_id')->limit(25)->get();
+                $importUnits = Unit::where('organization_id', $org)->whereIn('id', $groups->pluck('unit_id'))->pluck('name','id');
+                foreach ($groups as $group) {
+                    if (!isset($importUnits[$group->unit_id])) continue;
+                    $add('budget-import:'.$group->unit_id, 'Periksa anggaran impor',
+                        $importUnits[$group->unit_id].' · '.$group->total.' rincian', 'review_budget_import', (int) $group->unit_id);
+                }
                 foreach (BudgetRevision::forCycle($currentCycle)->where('status', 'pending')
                     ->where('requested_by', '!=', $user)->oldest('id')->limit(25)->get() as $revision) {
                     $add('budget-revision:'.$revision->id, 'Tinjau revisi anggaran',
