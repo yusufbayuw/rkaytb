@@ -478,20 +478,75 @@
                             <details wire:ignore.self class="mt-4 rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="cursor-pointer text-sm font-medium">Asumsi proyeksi kas (opsional)</summary>
                                 <form wire:submit.prevent="saveCashProjection" class="mt-3 space-y-3">
-                                    <p class="text-xs text-gray-500">Gunakan jadwal anggaran yang sudah diisi. Tidak perlu memasukkan ulang nominal per bulan. Hanya untuk skenario kas dari arus yang dianggarkan; bukan realisasi bank.</p>
-                                    <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="cashProjectionConfirmed" /> Konfirmasi bahwa jadwal anggaran mencerminkan waktu penerimaan/pembayaran kas</label>
+                                    <p class="text-xs text-gray-500">Gunakan jadwal anggaran yang sudah diisi. Tidak perlu memasukkan ulang nominal per bulan. Skenario proyeksi kas, bukan realisasi bank. Tambahkan hanya arus yang memang belum tercakup dalam anggaran.</p>
+                                    <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="cashProjectionConfirmed" /> Konfirmasi bahwa jadwal anggaran mencerminkan waktu penerimaan/pembayaran kas dan rincian tambahan tidak dihitung ganda</label>
                                     @if($cashProjectionConfirmed)
                                         <div class="grid gap-3 md:grid-cols-2">
                                             <div><label class="block text-xs mb-1">Saldo awal kas ({{ $orgCurrency }})</label><input aria-label="Saldo awal kas" wire:model="cashOpeningBalance" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="0.00" /></div>
                                             <div><label class="block text-xs mb-1">Referensi saldo awal</label><input aria-label="Referensi saldo awal" wire:model="cashOpeningReference" maxlength="180" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Contoh: posisi kas per 31 Desember" /></div>
                                         </div>
                                         <label class="block text-xs">Kode kategori nonkas (opsional, dipisah koma)<input wire:model="cashNoncashCategories" aria-label="Kategori nonkas" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Contoh: PENYUSUTAN" /></label>
-                                        <p class="text-xs text-gray-500">Hanya gunakan kategori yang seluruhnya nonkas. Investasi harus terklasifikasi dan seluruh jadwal kas harus lengkap; sharing terpisah tanpa waktu pembayaran tidak diproyeksikan.</p>
+                                        <p class="text-xs text-gray-500">Gunakan kategori yang seluruhnya nonkas. Investasi harus terklasifikasi dan jadwal kas harus lengkap.</p>
+                                        @php
+                                            $sharingExtra = '0.00';
+                                            foreach ($pools as $cashPool) {
+                                                $cashPool = $pendingPoolRevisions->get($cashPool->id)?->baselinePool() ?? $cashPool;
+                                                $sharingExtra = bcadd($sharingExtra,$cashPool->amount,2);
+                                            }
+                                            $storedProfile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycleCurrent);
+                                            $sharingSeparate = !($storedProfile['sharing_already_in_expense'] ?? false) && bccomp($sharingExtra,'0',2)>0;
+                                        @endphp
+                                        @if($sharingSeparate || $cashSharingInternal)
+                                            <div class="rounded-lg border p-3 space-y-2 dark:border-gray-600">
+                                                <p class="text-sm font-medium">Sharing terpisah: {{ \App\Support\RkaDecimal::display($sharingExtra) }} {{ $orgCurrency }}</p>
+                                                <p class="text-xs text-gray-500">Jika merupakan pembayaran tambahan, jadwalkan seluruh nominal pada rincian arus kas di bawah. Jika hanya alokasi internal, konfirmasikan tidak ada kas tambahan.</p>
+                                                <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="cashSharingInternal" /> Sharing terpisah tidak memerlukan pembayaran kas tambahan</label>
+                                                @if($cashSharingInternal)
+                                                    <label class="block text-xs">Dasar perlakuan sharing<input wire:model="cashSharingReference" aria-label="Dasar perlakuan sharing" maxlength="180" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Contoh: alokasi internal, biaya sudah dibayar pusat" /></label>
+                                                @endif
+                                            </div>
+                                        @endif
+                                        <details wire:ignore.self class="rounded-lg border p-3 space-y-2 dark:border-gray-600">
+                                            <summary class="cursor-pointer text-sm font-medium">Arus kas tambahan ({{ count($cashAdditionalFlows) }} rincian, opsional)</summary>
+                                            <p class="text-xs text-gray-500">Hanya penerimaan/pembayaran yang tidak ada dalam jadwal anggaran langsung, dengan referensi yang dapat diperiksa. Nominal tahunan anggaran tidak berubah.</p>
+                                            @foreach($cashAdditionalFlows as $index => $flow)
+                                                <div wire:key="cash-flow-{{ $index }}" class="rounded-lg border p-2 space-y-2 dark:border-gray-600">
+                                                    <div class="grid gap-2 md:grid-cols-2">
+                                                        <label class="block text-xs">Jenis arus
+                                                            <select aria-label="Jenis arus tambahan {{ $index+1 }}" wire:model="cashAdditionalFlows.{{ $index }}.type" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                                <option value="">Pilih jenis</option>
+                                                                @foreach(\App\Services\RkaPlatform\PlanningCashProjection::FLOW_TYPES as $code => $definition)
+                                                                    @if($code !== 'sharing' || ($sharingSeparate && !$cashSharingInternal) || ($flow['type'] ?? '') === 'sharing')
+                                                                        <option value="{{ $code }}">{{ $definition[0] }}</option>
+                                                                    @endif
+                                                                @endforeach
+                                                            </select>
+                                                        </label>
+                                                        <label class="block text-xs">Bulan
+                                                            <select aria-label="Bulan arus tambahan {{ $index+1 }}" wire:model="cashAdditionalFlows.{{ $index }}.month" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                                <option value="">Pilih bulan</option>
+                                                                @foreach(\App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent) as $key => $label)
+                                                                    <option value="{{ $key }}">{{ $label }}</option>
+                                                                @endforeach
+                                                            </select>
+                                                        </label>
+                                                        <label class="block text-xs">Nominal<input wire:model="cashAdditionalFlows.{{ $index }}.amount" aria-label="Nominal arus tambahan {{ $index+1 }}" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+                                                        <label class="block text-xs">Referensi<input wire:model="cashAdditionalFlows.{{ $index }}.reference" aria-label="Referensi arus tambahan {{ $index+1 }}" maxlength="180" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+                                                    </div>
+                                                    <button type="button" wire:click="removeCashFlow({{ $index }})" class="text-sm underline text-gray-600 dark:text-gray-300">Hapus rincian {{ $index+1 }}</button>
+                                                </div>
+                                            @endforeach
+                                            @if(count($cashAdditionalFlows) < \App\Services\RkaPlatform\PlanningCashProjection::MAX_FLOWS)
+                                                <button type="button" wire:click="addCashFlow" class="rounded-lg border px-3 py-2 text-sm">Tambah arus kas</button>
+                                            @endif
+                                        </details>
                                     @endif
                                     @error('cashProjection')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                                     @error('cashOpeningBalance')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                                     @error('cashOpeningReference')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                                     @error('cashNoncashCategories')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashAdditionalFlows')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashSharingReference')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                                     <button type="submit" class="rounded-lg bg-primary-600 px-4 py-2 text-white">Simpan Asumsi Kas</button>
                                 </form>
                             </details>

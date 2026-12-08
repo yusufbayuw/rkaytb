@@ -370,8 +370,17 @@ class BookExportService
                         $catalogSheet->getStyle('A1:'.$end.'1')->getAlignment()->setWrapText(true);
                         $catalogSheet->getRowDimension(1)->setRowHeight(42);
                         $catalogSheet->getColumnDimension('A')->setWidth(40);
-                        if ($table['sheet'] === 'Proyeksi Kas') {
+                        if (in_array($table['sheet'],['Proyeksi Kas','Komponen Kas'],true)) {
                             $catalogSheet->getColumnDimension('A')->setWidth(20);
+                        }
+                        if ($table['sheet'] === 'Arus Tambahan') {
+                            $catalogSheet->getColumnDimension('A')->setWidth(16);
+                            $catalogSheet->getColumnDimension('B')->setWidth(36);
+                            $catalogSheet->getColumnDimension('C')->setWidth(60);
+                            $catalogSheet->getStyle('B2:C'.(count($table['rows'])+1))->getAlignment()->setWrapText(true);
+                            foreach ($table['rows'] as $index=>$row) {
+                                $catalogSheet->getRowDimension($index+2)->setRowHeight(max(30,15*((int)ceil(mb_strlen($row[2])/52)+1)));
+                            }
                         }
                         if ($table['sheet'] === 'Dasar Proyeksi Kas') {
                             $catalogSheet->getColumnDimension('B')->setWidth(88);
