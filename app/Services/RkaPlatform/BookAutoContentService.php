@@ -32,7 +32,7 @@ class BookAutoContentService
             if ($type === 'reconciliation') {
                 return ['headers'=>['Validasi perencanaan','Hasil'], 'rows'=>[
                     ['Periode',implode(' s.d. ', $report['period'])],
-                    ['Rincian disetujui',$report['budget_count']],
+                    [!empty($snapshot['is_draft']) ? 'Rincian tersimpan' : 'Rincian disetujui',$report['budget_count']],
                     ['Rincian tanpa rencana bulanan',$report['missing_schedule_count']],
                     ['Sharing sudah termasuk beban',$report['profile']['sharing_already_in_expense'] ? 'Ya' : 'Tidak'],
                     ['Hash sumber anggaran',$snapshot['planning_source_hash']],
@@ -77,10 +77,10 @@ class BookAutoContentService
                 foreach (($pool['allocations'] ?? []) as $unitId => $amount) {
                     $rows[] = [$pool['code'] ?? '', $pool['name'] ?? '',
                         $pool['method'] ?? '', $names[(string)$unitId] ?? (string)$unitId,
-                        (string)$amount];
+                        (string)$amount, ...(!empty($snapshot['is_draft']) ? [$pool['approval_status'] ?? 'Belum disetujui'] : [])];
                 }
             }
-            return ['headers' => ['Pool','Nama','Metode','Penerima','Alokasi'], 'rows' => $rows];
+            return ['headers' => ['Pool','Nama','Metode','Penerima','Alokasi', ...(!empty($snapshot['is_draft']) ? ['Persetujuan pusat'] : [])], 'rows' => $rows];
         }
         if ($type === 'reconciliation') {
             $closing = $snapshot['closing'] ?? [];
@@ -166,7 +166,7 @@ class BookAutoContentService
             'rows' => $rows, 'money_columns' => [3],
             'planned' => $planned,
             'notice' => "Rencana bulanan valid: {$planned} baris; belum tersedia: {$missing}; rincian tidak valid: {$invalid}. ".
-                'Hanya alokasi eksplisit dari anggaran disetujui. Bukan bukti kegiatan terlaksana; Sharing Budget terpisah tidak diprorata.',
+                (!empty($snapshot['is_draft']) ? 'Alokasi eksplisit dari anggaran tersimpan (termasuk draf).' : 'Hanya alokasi eksplisit dari anggaran disetujui.').' Bukan bukti kegiatan terlaksana; Sharing Budget terpisah tidak diprorata.',
         ];
     }
 

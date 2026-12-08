@@ -1423,6 +1423,14 @@
                                     </div>
                                     @endif
                                 @elseif($selectedBook)
+                                    @if($isPlan && ($canEditBook || $canPublishBook))
+                                        <p class="mt-3 text-sm">Unduhan draf mencakup anggaran tersimpan, termasuk rincian belum disetujui. Bukan dokumen resmi.</p>
+                                        <div class="flex flex-wrap gap-3 mt-2">
+                                            @foreach(['docx','pdf','xlsx'] as $format)
+                                                <a class="underline text-primary-600" href="{{ route('rka-platform.books.download', ['book'=>$bookId,'format'=>$format,'preview'=>1]) }}">Unduh draf {{ strtoupper($format) }}</a>
+                                            @endforeach
+                                        </div>
+                                    @endif
                                     @if(!config('rka_platform.enable_official_publication', false))
                                         <p class="mt-4 text-xs text-amber-700">Penerbitan resmi belum diaktifkan oleh pengelola sistem.</p>
                                     @elseif($canPublishBook)

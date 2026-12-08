@@ -323,4 +323,95 @@ class RkaPlatformBookExportTest extends TestCase
         $this->assertSame([$original], $tables->printTables('unit_budget', $snapshot));
     }
 
+
+    public function test_detailed_appendix_preserves_every_leaf_and_month_in_mixed_orientation_book(): void
+    {
+        $book = $this->publishedBook();
+        $s = $book->snapshot;
+        $s['reporting_schema_version'] = 4;
+        $s['units'] = [['id'=>1,'code'=>'A','name'=>'Unit identik'],['id'=>2,'code'=>'B','name'=>'Unit identik']];
+        $s['budgets'] = [];
+        for ($i=1; $i<=44; $i++) {
+            $s['budgets'][] = ['unit_id'=>$i<=40 ? 1 : 2,'account_code'=>'0042','category'=>'OPERASIONAL',
+                'name'=>sprintf('Kegiatan lengkap %03d',$i),'amount'=>'8.75',
+                'period_amounts'=>$i===3 ? null : ($i===4 ? ['2035-01'=>'1.00'] : ['2035-01'=>'5.00','2035-12'=>'3.75']),
+                'detail'=>['group'=>'Program pendidikan','subgroup'=>'Kegiatan unit','measure'=>'paket',
+                    'quantity'=>'7.0000','unit_price'=>'1.2500','calculation'=>'Volume × harga']];
+        }
+        $s['budgets'][] = ['unit_id'=>2,'account_code'=>'BIG','category'=>'OPERASIONAL',
+            'name'=>'Nominal presisi tinggi','amount'=>'999999999999999.99',
+            'period_amounts'=>['2035-12'=>'999999999999999.99']];
+        $book->update(['snapshot'=>$s]);
+        $s = $book->fresh()->snapshot;
+        $appendix = app(\App\Services\RkaPlatform\BudgetAppendix::class);
+        $matrix = $appendix->table($s);
+        $groups = $appendix->printGroups($s);
+        $this->assertCount(2,$groups);
+        $this->assertStringContainsString('A · Unit identik',$groups[0]['title']);
+        $this->assertStringContainsString('B · Unit identik',$groups[1]['title']);
+        $this->assertCount(4,$groups[0]['tables']);
+        foreach ($groups as $group) {
+            $details = $group['tables'][0];
+            foreach ($details['rows'] as $index=>$row) {
+                $source = $matrix['rows'][$row[0]-1];
+                $this->assertSame($source[10],$row[7]);
+                $this->assertSame($source[6],$row[3]);
+                foreach (array_slice($group['tables'],1) as $band=>$table) {
+                    $this->assertSame(array_slice($source,13+$band*4,4),array_slice($table['rows'][$index],3));
+                }
+            }
+        }
+        foreach (['pdf','docx','xlsx'] as $format) {
+            $bytes = $this->bytes($book,$format);
+            if (getenv('RKA_EXPORT_QA') === '1') {
+                $directory=base_path('.tools/export-qa');
+                if (!is_dir($directory)) mkdir($directory,0775,true);
+                file_put_contents($directory.'/full-appendix.'.$format,$bytes);
+            }
+            $this->assertSame($s,$book->fresh()->snapshot);
+            if ($format === 'pdf') {
+                $pdf = new \setasign\Fpdi\Fpdi('P','pt');
+                $count=$pdf->setSourceFile(\setasign\Fpdi\PdfParser\StreamReader::createByString($bytes));
+                $sizes=[];
+                for ($i=1;$i<=$count;$i++) $sizes[]=$pdf->getTemplateSize($pdf->importPage($i));
+                $this->assertSame('P',$sizes[0]['orientation']);
+                $this->assertSame('L',$sizes[$count-1]['orientation']);
+                $this->assertGreaterThan(1100,$sizes[$count-1]['width']);
+                continue;
+            }
+            $path=tempnam(sys_get_temp_dir(),'appendix-');
+            file_put_contents($path,$bytes);
+            try {
+                if ($format==='docx') {
+                    $zip=new ZipArchive();
+                    $this->assertTrue($zip->open($path)===true);
+                    $xml=$zip->getFromName('word/document.xml');
+                    $document=new DOMDocument();
+                    $this->assertTrue($document->loadXML($xml));
+                    $xp=new \DOMXPath($document);
+                    $xp->registerNamespace('w','http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+                    $this->assertSame(2,$xp->query('//w:sectPr')->length);
+                    $this->assertSame(1,$xp->query('//w:pgSz[@w:orient="landscape"]')->length);
+                    foreach (['Kegiatan lengkap 001','Kegiatan lengkap 044','Nominal presisi tinggi','999.999.999.999.999,99','Subtotal kategori','2035-12','Tidak valid','Belum tersedia'] as $needle) $this->assertStringContainsString($needle,$xml);
+                    foreach ($xp->query('//w:tbl[w:tblPr/w:tblW[@w:w="22228"]]') as $table) {
+                        $sum=0;
+                        foreach ($xp->query('w:tblGrid/w:gridCol',$table) as $col) $sum+=(int)$col->getAttribute('w:w');
+                        $this->assertSame(22228,$sum);
+                        $this->assertGreaterThanOrEqual(1,$xp->query('w:tr/w:trPr/w:tblHeader',$table)->length);
+                    }
+                    $zip->close();
+                } else {
+                    $xlsx=(new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path);
+                    $sheet=$xlsx->getSheetByName('Rincian Anggaran');
+                    $this->assertSame('0042',$sheet->getCell('F2')->getValue());
+                    $this->assertSame('Kegiatan lengkap 001',$sheet->getCell('G2')->getValue());
+                    $this->assertSame(5.0,(float)$sheet->getCell('N2')->getValue());
+                    $this->assertSame(3.75,(float)$sheet->getCell('Y2')->getValue());
+                    $this->assertSame('',(string)$sheet->getCell('N4')->getValue());
+                    $xlsx->disconnectWorksheets();
+                }
+            } finally { unlink($path); }
+        }
+    }
+
 }

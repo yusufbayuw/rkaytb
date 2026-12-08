@@ -28,8 +28,10 @@ class BudgetAppendix
             ];
         }
         $rows = [];
-        foreach ($groups as $categories) {
+        $scopes = [];
+        foreach ($groups as $unitKey => $categories) {
             foreach ($categories as $category => $groupRows) {
+                $start = count($rows);
                 $categoryLeaves = [];
                 foreach ($groupRows as $group => $subgroups) {
                     $groupLeaves = [];
@@ -42,7 +44,7 @@ class BudgetAppendix
                                 $leaf['unit'], $category, $group, $subgroup, 'Rincian',
                                 $b['account_code'] ?? '', $b['name'], $d['measure'] ?? '',
                                 $d['quantity'] ?? '', $d['unit_price'] ?? '', $b['amount'],
-                                $d['calculation'] ?? 'Nominal langsung',
+                                ($d['calculation'] ?? 'Nominal langsung').(!empty($snapshot['is_draft']) ? ' · '.($b['approval_status'] ?? 'Belum disetujui') : ''),
                                 $schedule !== null ? 'Lengkap' :
                                     (BudgetPeriodPlan::hasSchedule($b['period_amounts'] ?? null) ? 'Tidak valid' : 'Belum tersedia'),
                                 ...array_map(fn ($month) => $schedule[$month] ?? '', $months),
@@ -55,13 +57,59 @@ class BudgetAppendix
                     $categoryLeaves = array_merge($categoryLeaves, $groupLeaves);
                 }
                 $rows[] = $this->subtotal($categoryLeaves, $category, '', '', 'Subtotal kategori', $months);
+                for ($i = $start; $i < count($rows); $i++) $scopes[$i] = [$unitKey, $category];
             }
         }
         return [
             'headers' => ['Unit', 'Kategori', 'Kelompok', 'Subkelompok', 'Jenis baris', 'Akun',
-                'Uraian', 'Satuan', 'Volume', 'Harga satuan', 'Nominal', 'Perhitungan', 'Status rencana', ...$months],
-            'rows' => $rows, 'money_columns' => [10, ...array_keys(array_fill(13, count($months), true))],
+                'Uraian', 'Satuan', 'Volume', 'Harga satuan', 'Nominal', !empty($snapshot['is_draft']) ? 'Perhitungan / persetujuan' : 'Perhitungan', 'Status rencana', ...$months],
+            'rows' => $rows, 'scopes'=>$scopes, 'money_columns' => [10, ...array_keys(array_fill(13, count($months), true))],
         ];
+    }
+
+    /** Same appendix projection as Excel, split into readable financial and month tables. */
+    public function printGroups(array $snapshot): array
+    {
+        $table = $this->table($snapshot);
+        if (!$table || !$table['rows']) return [];
+        $groups = [];
+        $unitCodes = array_column($snapshot['units'] ?? [], 'code', 'id');
+        foreach ($table['rows'] as $i => $row) {
+            $key = json_encode($table['scopes'][$i], JSON_THROW_ON_ERROR);
+            $code = $unitCodes[$table['scopes'][$i][0]] ?? '';
+            $groups[$key]['title'] = ($code !== '' ? $code.' · ' : '').$row[0].' — '.$row[1];
+            $groups[$key]['rows'][] = [$i + 1, $row];
+        }
+        $result = [];
+        foreach ($groups as $group) {
+            $tables = [[
+                'title' => 'Rincian dan subtotal anggaran',
+                'headers' => ['No.','Kelompok / subkelompok','Akun','Uraian','Satuan','Volume','Harga satuan','Nominal',!empty($snapshot['is_draft']) ? 'Perhitungan / persetujuan' : 'Perhitungan'],
+                'rows' => array_map(fn ($item) => [
+                    $item[0], implode(' / ', array_filter([$item[1][2], $item[1][3]], fn ($v) => $v !== '')),
+                    $item[1][5], $item[1][6], $item[1][7], $item[1][8], $item[1][9], $item[1][10], $item[1][11],
+                ], $group['rows']),
+                'subtotal_rows' => array_keys(array_filter($group['rows'], fn ($item) => $item[1][4] !== 'Rincian')),
+                'money_columns' => [7], 'decimal_columns' => [5=>4,6=>4],
+                'widths' => [4,14,8,23,6,9,12,15,9],
+            ]];
+            $months = array_slice($table['headers'], 13);
+            foreach (array_chunk($months, 4, true) as $chunk) {
+                $columns = array_map(fn ($i) => $i+13, array_keys($chunk));
+                $count = count($columns);
+                $tables[] = [
+                    'title' => 'Rencana bulanan · '.reset($chunk).' s.d. '.end($chunk),
+                    'headers' => ['No.','Uraian','Status rencana', ...array_values($chunk)],
+                    'rows' => array_map(fn ($item) => [$item[0], $item[1][6], $item[1][12],
+                        ...array_map(fn ($col) => $item[1][$col], $columns)], $group['rows']),
+                    'subtotal_rows' => $tables[0]['subtotal_rows'],
+                    'money_columns' => range(3, 2+$count),
+                    'widths' => [4,20,10,...array_fill(0, $count, 66/$count)],
+                ];
+            }
+            $result[] = ['title'=>$group['title'], 'tables'=>$tables];
+        }
+        return $result;
     }
 
     private function subtotal(array $leaves, string $category, string $group, string $subgroup, string $kind, array $months): array

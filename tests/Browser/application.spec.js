@@ -907,6 +907,11 @@ test('planning book reviews approved budget without closing or journal data', as
     await workspace.getByRole('button', { name: 'Pengantar', exact: true }).click();
     await workspace.getByPlaceholder('Narasi bagian buku').fill('Narasi kegiatan untuk pengujian.');
     await workspace.getByRole('button', { name: 'Ajukan Review Bagian', exact: true }).click();
+    const previewDownload = page.waitForEvent('download');
+    await workspace.getByRole('link', { name: 'Unduh draf XLSX', exact: true }).click();
+    const draftFile = await previewDownload;
+    expect(draftFile.suggestedFilename()).toMatch(/^DRAF-rka-.*\.xlsx$/);
+    await draftFile.saveAs(info.outputPath('draft-rka.xlsx'));
     await switchUser(page, 'plan-reviewer@example.test');
     await page.goto('/admin/rka-platform-workspace');
     await workspace.getByRole('button', { name: title + ' · Perencanaan · Draf', exact: true }).click();

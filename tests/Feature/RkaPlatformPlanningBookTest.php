@@ -200,4 +200,85 @@ class RkaPlatformPlanningBookTest extends TestCase
         $svc->publish($book,$users['publisher']->id,$newExpected);
         $this->assertSame('848.50',$book->fresh()->snapshot['financial_report']['consolidated']['surplus']);
     }
+
+    public function test_draft_downloads_have_explicit_statuses_and_do_not_publish_or_change_data(): void
+    {
+        $f = $this->fixture();
+        extract($f);
+        $book = $this->createBook($f,'Draf RKA 2037');
+        $draft = BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
+            'category'=>'COST','name'=>'Kegiatan belum review','amount'=>'19.75','created_by'=>$users['owner']->id,
+            'period_amounts'=>['2037-07'=>'19.75']]);
+        $pool2 = SharedPool::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'code'=>'DRAF','name'=>'Pool draf',
+            'amount'=>'5.00','method'=>'equal','drivers'=>[$unit->id=>1],'allocations'=>[$unit->id=>'5.00'],
+            'created_by'=>$users['owner']->id]);
+        config()->set('rka_platform.enable_official_publication',false);
+        $draftService = app(\App\Services\RkaPlatform\PlanningBookDraft::class);
+        $before = $book->fresh()->getAttributes();
+        $beforeBudget = DB::table('rka_budget_lines')->orderBy('id')->get()->toJson();
+        $beforePool = DB::table('rka_shared_pools')->orderBy('id')->get()->toJson();
+        $beforeAudit = DB::table('rka_audit_events')->count();
+        $s = $draftService->capture($book,$users['owner']->id);
+        $this->assertTrue($s['is_draft']);
+        $this->assertSame('774.50',$s['financial_report']['consolidated']['surplus']);
+        $this->assertCount(4,$s['budgets']);
+        $this->assertSame('Belum disetujui',$s['budgets'][3]['approval_status']);
+        $this->assertSame('Belum disetujui',$s['shared_pools'][1]['approval_status']);
+        $this->assertStringContainsString('1 rincian belum disetujui',$s['draft_notice']);
+        $this->assertStringContainsString('1 pool belum disetujui',$s['draft_notice']);
+        $this->invalid(fn () => app(PlanningBookReport::class)->capture($cycle));
+        $this->actingAs($users['owner']);
+        $url = fn ($format) => route('rka-platform.books.download', ['book'=>$book,'format'=>$format,'preview'=>1]);
+        $this->get(route('rka-platform.books.download', [$book,'pdf']))->assertNotFound();
+        $this->actingAs($users['unit_manager'])->get($url('xlsx'))->assertForbidden();
+        $this->actingAs($users['reviewer'])->get($url('xlsx'))->assertForbidden();
+        $this->actingAs(User::factory()->create())->get($url('xlsx'))->assertForbidden();
+        $this->actingAs($users['editor']);
+        foreach (['pdf','docx','xlsx'] as $format) {
+            $response = $this->get($url($format))->assertOk();
+            $this->assertStringContainsString('DRAF-rka-', $response->headers->get('Content-Disposition'));
+            $bytes = $response->streamedContent();
+            $this->assertGreaterThan(1000,strlen($bytes));
+            if ($format === 'pdf') {
+                $this->assertStringStartsWith('%PDF-',$bytes);
+                $parser = new \setasign\Fpdi\Fpdi('P','pt');
+                $count = $parser->setSourceFile(\setasign\Fpdi\PdfParser\StreamReader::createByString($bytes));
+                $sizes = [];
+                for ($i=1;$i<=$count;$i++) $sizes[] = $parser->getTemplateSize($parser->importPage($i));
+                $this->assertSame('P',$sizes[0]['orientation']);
+                $this->assertSame('L',$sizes[$count-1]['orientation']);
+                continue;
+            }
+            $path = tempnam(sys_get_temp_dir(),'draft-book-');
+            file_put_contents($path,$bytes);
+            try {
+                if ($format === 'docx') {
+                    $zip = new \ZipArchive();
+                    $this->assertTrue($zip->open($path)===true);
+                    $xml = $zip->getFromName('word/document.xml');
+                    foreach (['DRAF - BELUM DISAHKAN','Kegiatan belum review','19,75','2037-07','Belum disetujui','w:orient="landscape"'] as $needle) {
+                        $this->assertStringContainsString($needle,$xml);
+                    }
+                    $this->assertStringContainsString('DRAF - BELUM DISAHKAN',$zip->getFromName('word/footer1.xml'));
+                    $this->assertTrue((new \DOMDocument())->loadXML($xml));
+                    $zip->close();
+                } else {
+                    $xlsx = (new Xlsx())->load($path);
+                    $this->assertSame('DRAF - BELUM DISAHKAN',$xlsx->getSheetByName('Identitas RKA')->getCell('B2')->getValue());
+                    $this->assertSame('Belum disetujui',$xlsx->getSheetByName('RKA')->getCell('F5')->getValue());
+                    $this->assertSame('Belum disetujui',$xlsx->getSheetByName('Sharing Budget')->getCell('F3')->getValue());
+                    $this->assertStringContainsString('DRAF - BELUM DISAHKAN',$xlsx->getSheetByName('Rincian Anggaran')->getHeaderFooter()->getOddHeader());
+                    $xlsx->disconnectWorksheets();
+                }
+            } finally { unlink($path); }
+        }
+        $this->assertSame($before,$book->fresh()->getAttributes());
+        $this->assertSame($beforeBudget,DB::table('rka_budget_lines')->orderBy('id')->get()->toJson());
+        $this->assertSame($beforePool,DB::table('rka_shared_pools')->orderBy('id')->get()->toJson());
+        $this->assertSame($beforeAudit,DB::table('rka_audit_events')->count());
+        $this->assertSame('draft',$book->fresh()->status);
+        $this->assertNull($book->fresh()->snapshot);
+        $this->assertSame('draft',$cycle->fresh()->status);
+    }
+
 }
