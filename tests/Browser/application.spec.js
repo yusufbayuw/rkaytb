@@ -852,8 +852,8 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     await task.click();
     const review = page.getByRole('region', { name: 'Review anggaran impor', exact: true });
     await expect(review).toBeVisible();
-    await expect(review.getByText(name, { exact: true })).toBeVisible();
-    await expect(review.getByText(name + ' kedua', { exact: true })).toBeVisible();
+    await expect(review.getByRole('cell', { name: name + ' · #', exact: false })).toBeVisible();
+    await expect(review.getByRole('cell', { name: name + ' kedua · #', exact: false })).toBeVisible();
     await expect(review.getByRole('cell', { name: '1.234,56', exact: true })).toBeVisible();
     await review.screenshot({ path: info.outputPath('budget-import-review.png') });
     page.once('dialog', dialog => dialog.accept());
