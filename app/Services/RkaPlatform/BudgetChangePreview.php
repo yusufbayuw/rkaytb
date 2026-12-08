@@ -24,9 +24,14 @@ class BudgetChangePreview
             ->where('cycle_id', $cycle->id)->where('unit_id', $unit)->where('status', 'approved');
     }
 
-    public function choices(Cycle $cycle, int $actor, int $unit, string $search, array $selected): Collection
+    public function choices(Cycle $cycle, int $actor, int $unit, string $search, array $selected, bool $expensesOnly = false): Collection
     {
         $approved = $this->approved($cycle, $actor, $unit);
+        if ($expensesOnly) {
+            $profile = BudgetSummaryService::profileFor($cycle);
+            $expenses = is_array($profile) ? ($profile['expense_categories'] ?? []) : [];
+            $approved->whereIn('category', is_array($expenses) ? $expenses : []);
+        }
         $search = trim(mb_substr($search, 0, 80));
         $query = clone $approved;
         if ($search !== '') {
@@ -42,8 +47,9 @@ class BudgetChangePreview
             ->merge($approved->whereKey($selected)->get(['id', 'name', 'category', 'amount']));
     }
 
-    public function preview(Cycle $cycle, int $actor, int $unit, array $lines): array
+    public function preview(Cycle $cycle, int $actor, int $unit, array $lines, ?int $destination = null): array
     {
+        if ($destination !== null) return $this->transfer($cycle, $actor, $unit, $destination, $lines);
         $scope = $this->approved($cycle, $actor, $unit);
         $chosen = [];
         if (count($lines) > 2) {
@@ -82,5 +88,45 @@ class BudgetChangePreview
 
         return ['rows' => $rows, 'baseline' => $totalBefore, 'proposed' => $totalProposed,
             'difference' => bcsub($totalProposed, $totalBefore, 2)];
+    }
+
+    private function transfer(Cycle $cycle, int $actor, int $source, int $destination, array $lines): array
+    {
+        $sourceScope = $this->approved($cycle, $actor, $source);
+        $destinationScope = $this->approved($cycle, $actor, $destination);
+        if ($source === $destination || count($lines) !== 2 || !array_is_list($lines) ||
+            !preg_match('/^[1-9][0-9]{0,17}$/D', (string) ($lines[0]['id'] ?? '')) ||
+            !preg_match('/^[1-9][0-9]{0,17}$/D', (string) ($lines[1]['id'] ?? '')) ||
+            ($lines[1]['amount'] ?? '') !== '') {
+            throw ValidationException::withMessages(['budgetSimulation' => 'Pilih unit asal dan tujuan yang berbeda, dua baris anggaran, serta satu nominal transfer.']);
+        }
+        $from = $sourceScope->find((int) $lines[0]['id']);
+        $to = $destinationScope->find((int) $lines[1]['id']);
+        $profile = BudgetSummaryService::profileFor($cycle);
+        $expenses = is_array($profile) ? ($profile['expense_categories'] ?? []) : [];
+        if (!$from || !$to || !is_array($expenses) ||
+            !in_array($from->category, $expenses, true) || !in_array($to->category, $expenses, true)) {
+            throw ValidationException::withMessages(['budgetSimulation' => 'Transfer hanya untuk dua baris belanja disetujui dengan kategori biaya yang sudah dipetakan.']);
+        }
+        $amount = RkaDecimal::input($lines[0]['amount'] ?? '', 'budgetSimulation');
+        if (bccomp($amount, '0', 2) <= 0 || bccomp($amount, $from->amount, 2) > 0) {
+            throw ValidationException::withMessages(['budgetSimulation' => 'Nominal transfer harus positif dan tidak melebihi pagu asal.']);
+        }
+        $received = bcadd($to->amount, $amount, 2);
+        RkaDecimal::input($received, 'budgetSimulation');
+        $units = Unit::where('organization_id', $cycle->organization_id)->where('active', true)
+            ->whereKey([$source, $destination])->pluck('name', 'id');
+        if ($units->count() !== 2) {
+            throw ValidationException::withMessages(['budgetSimulation' => 'Kedua unit harus aktif.']);
+        }
+        $rows = [];
+        foreach ([[$from, bcsub($from->amount, $amount, 2)], [$to, $received]] as [$line, $proposed]) {
+            $rows[] = ['id' => $line->id, 'name' => $line->name, 'category' => $line->category,
+                'unit_id' => $line->unit_id, 'unit_name' => $units[$line->unit_id],
+                'baseline' => (string) $line->amount, 'proposed' => $proposed,
+                'difference' => bcsub($proposed, $line->amount, 2)];
+        }
+        $total = bcadd($from->amount, $to->amount, 2);
+        return ['rows' => $rows, 'baseline' => $total, 'proposed' => $total, 'difference' => '0.00'];
     }
 }

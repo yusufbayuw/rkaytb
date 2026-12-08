@@ -497,6 +497,23 @@
                                                 @error('budgetSimulationUnit') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                             </div>
                                             @if($budgetSimulationUnit)
+                                                @if($units->where('active', true)->contains(fn ($unit) => (string) $unit->id !== $budgetSimulationUnit) || $budgetSimulationDestination !== '')
+                                                <div>
+                                                    <label class="block text-sm font-medium" for="budget-simulation-destination">Transfer ke unit lain (opsional)</label>
+                                                    <select id="budget-simulation-destination" wire:model.live="budgetSimulationDestination" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                        <option value="">Tidak, revisi dalam unit ini</option>
+                                                        @foreach($units->where('active', true) as $unit)
+                                                            @if((string) $unit->id !== $budgetSimulationUnit)
+                                                                <option value="{{ $unit->id }}">{{ $unit->name }}</option>
+                                                            @endif
+                                                        @endforeach
+                                                    </select>
+                                                    @error('budgetSimulationDestination') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                                    @if($budgetSimulationDestination !== '')
+                                                        <p class="text-xs text-gray-600 dark:text-gray-300">Pilih baris belanja asal dan tujuan yang telah disetujui serta dipetakan. Cukup isi satu nominal transfer; total pagu tidak berubah.</p>
+                                                    @endif
+                                                </div>
+                                                @endif
                                                 <div>
                                                     <label class="block text-sm font-medium" for="budget-simulation-search">Cari baris disetujui</label>
                                                     <input id="budget-simulation-search" type="search" wire:model.live.debounce.350ms="budgetSimulationSearch" maxlength="80"
@@ -506,16 +523,18 @@
                                                 @foreach([0, 1] as $index)
                                                     @php
                                                         $selectedId = data_get($budgetSimulationLines, $index.'.id');
-                                                        $approvedLine = $budgetSimulationChoices->first(fn ($line) => (string) $line->id === $selectedId && array_key_exists('amount', $line->getAttributes()));
+                                                        $transferMode = $budgetSimulationDestination !== '';
+                                                        $lineChoices = $transferMode && $index === 1 ? $budgetDestinationChoices : $budgetSimulationChoices;
+                                                        $approvedLine = $lineChoices->first(fn ($line) => (string) $line->id === $selectedId && array_key_exists('amount', $line->getAttributes()));
                                                     @endphp
                                                     <fieldset class="grid min-w-0 gap-2 rounded-lg border p-3 sm:grid-cols-2 dark:border-gray-600">
-                                                        <legend class="px-1 text-sm font-medium">Baris {{ $index + 1 }}{{ $index ? ' (opsional)' : '' }}</legend>
+                                                        <legend class="px-1 text-sm font-medium">{{ $transferMode ? ($index === 0 ? 'Anggaran asal' : 'Anggaran tujuan') : 'Baris '.($index + 1).($index ? ' (opsional)' : '') }}</legend>
                                                         <div>
                                                             <label class="block text-xs font-medium" for="budget-simulation-line-{{ $index }}">Anggaran disetujui {{ $index + 1 }}</label>
                                                             <select id="budget-simulation-line-{{ $index }}" wire:model.live="budgetSimulationLines.{{ $index }}.id"
                                                                 class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900">
                                                                 <option value="">Pilih baris anggaran</option>
-                                                                @foreach($budgetSimulationChoices as $line)
+                                                                @foreach($lineChoices as $line)
                                                                     <option value="{{ $line->id }}">{{ $line->name }} · {{ $line->category }} · #{{ $line->id }}</option>
                                                                 @endforeach
                                                             </select>
@@ -525,12 +544,14 @@
                                                                 @endif
                                                             </p>
                                                         </div>
+                                                        @if(!$transferMode || $index === 0)
                                                         <div>
-                                                            <label class="block text-xs font-medium" for="budget-simulation-amount-{{ $index }}">Nilai baru setelah perubahan (IDR)</label>
+                                                            <label class="block text-xs font-medium" for="budget-simulation-amount-{{ $index }}">{{ $transferMode ? 'Nominal transfer (IDR)' : 'Nilai baru setelah perubahan (IDR)' }}</label>
                                                             <input id="budget-simulation-amount-{{ $index }}" type="text" inputmode="decimal" maxlength="18"
                                                                 aria-describedby="budget-simulation-baseline-{{ $index }}" wire:model="budgetSimulationLines.{{ $index }}.amount"
                                                                 class="w-full rounded-lg border p-2 dark:bg-gray-900" />
                                                         </div>
+                                                        @endif
                                                     </fieldset>
                                                 @endforeach
                                                 <button type="submit" wire:loading.attr="disabled" wire:target="simulateBudgetChanges"
@@ -555,7 +576,7 @@
                                                 <div class="space-y-2" x-show="simulationFresh">
                                                     @foreach($budgetSimulationResult['rows'] as $row)
                                                         <article class="rounded-lg border p-3 text-sm dark:border-gray-600">
-                                                            <h6 class="font-medium">{{ $row['name'] }} · {{ $row['category'] }} · #{{ $row['id'] }}</h6>
+                                                            <h6 class="font-medium">{{ isset($row['unit_name']) ? $row['unit_name'].' · ' : '' }}{{ $row['name'] }} · {{ $row['category'] }} · #{{ $row['id'] }}</h6>
                                                             <dl class="mt-2 grid gap-2 sm:grid-cols-3">
                                                                 <div><dt>Anggaran disetujui</dt><dd>{{ $rupiah($row['baseline']) }}</dd></div>
                                                                 <div><dt>Usulan</dt><dd>{{ $rupiah($row['proposed']) }}</dd></div>
@@ -597,7 +618,7 @@
                                         <article id="rka-budget-revision-{{ $revision->id }}" tabindex="-1" wire:key="budget-revision-{{ $revision->id }}"
                                             class="space-y-2 rounded-lg border p-3 text-sm dark:border-gray-600">
                                             <div class="flex flex-wrap items-center justify-between gap-2">
-                                                <h5 class="font-medium">#{{ $revision->id }} · {{ $units->firstWhere('id', $revision->unit_id)?->name ?? 'Unit lama' }}</h5>
+                                                <h5 class="font-medium">#{{ $revision->id }} · {{ $units->firstWhere('id', $revision->unit_id)?->name ?? 'Unit lama' }}@if($revision->destination_unit_id) → {{ $units->firstWhere('id', $revision->destination_unit_id)?->name ?? 'Unit lama' }} @endif</h5>
                                                 <x-filament::badge :color="match($revision->status) { 'approved' => 'success', 'pending' => 'warning', 'rejected' => 'danger', default => 'gray' }">
                                                     {{ match($revision->status) { 'approved' => 'Diterapkan', 'pending' => 'Menunggu keputusan', 'rejected' => 'Ditolak', 'cancelled' => 'Dibatalkan', default => $revision->status } }}
                                                 </x-filament::badge>
@@ -606,7 +627,7 @@
                                             <p class="text-xs text-gray-600 dark:text-gray-300">Pengusul: {{ $users->firstWhere('id', $revision->requested_by)?->name ?? '#'.$revision->requested_by }} · {{ $revision->created_at->format('d M Y H:i') }}</p>
                                             @foreach($revision->rows as $row)
                                                 <div class="rounded-lg bg-gray-50 p-2 dark:bg-gray-900">
-                                                    <p class="font-medium break-words">{{ $row['name'] }} · {{ $row['category'] }} · #{{ $row['id'] }}</p>
+                                                    <p class="font-medium break-words">{{ isset($row['unit_name']) ? $row['unit_name'].' · ' : '' }}{{ $row['name'] }} · {{ $row['category'] }} · #{{ $row['id'] }}</p>
                                                     <p>Rp {{ \App\Support\RkaDecimal::display($row['baseline']) }} → Rp {{ \App\Support\RkaDecimal::display($row['proposed']) }} (selisih Rp {{ \App\Support\RkaDecimal::display($row['difference']) }})</p>
                                                 </div>
                                             @endforeach

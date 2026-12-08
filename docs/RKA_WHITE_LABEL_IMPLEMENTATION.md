@@ -116,7 +116,7 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 
 **Batas finansial:** mesin angka saat ini memakai dua desimal untuk semua mata uang. Organisasi yang memakai presisi selain dua desimal (contohnya JPY atau KWD) memerlukan perluasan skema dan kalkulator sebelum digunakan untuk laporan resmi.
 
-**Release policy: PR tetap Draft, tanpa merge ke main atau deploy.** Publikasi resmi dimatikan secara default sampai business UAT dan quality gate disetujui.
+**Release policy:** merge kode ke main hanya setelah review dan CI kandidat lulus; merge bukan izin deploy produksi. Publikasi resmi tetap dimatikan secara default sampai business UAT dan quality gate disetujui.
 
 
 ## Otomatisasi workflow (branch pengembangan)
@@ -133,7 +133,8 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 ## Revisi pagu sederhana (tahap C1)
 
 - Keuangan, administrator atau owner menggunakan simulasi yang sama, lalu mengisi alasan dan memilih **Ajukan revisi**. Tidak ada role atau menu baru.
-- Maksimal dua baris disetujui dalam satu unit (IDR). Satu pengajuan pending per unit; pengusul dapat membatalkan, pemeriksa independen dapat menyetujui atau menolak melalui Tugas Saya. Riwayat menyimpan nominal awal, usulan, identitas pengusul/pemeriksa, dan snapshot baseline.
+- Maksimal dua baris disetujui (IDR). Satu pengajuan pending per unit terkait; pengusul dapat membatalkan, pemeriksa independen dapat menyetujui atau menolak melalui Tugas Saya. Riwayat menyimpan nominal awal, usulan, identitas pengusul/pemeriksa, dan snapshot baseline.
 - Persetujuan memeriksa ulang baseline di dalam transaksi, menerapkan nominal pada baris approved, dan menyiapkan rekonsiliasi draft baru. Rekonsiliasi/closing lama tidak ditimpa. Closing dan revisi pending saling memblokir agar persetujuan tidak berkonflik.
 - Revisi atas baris dengan rincian periode atau pengecualian materialitas aktif ditolak. Tidak mengubah jurnal, Sharing Budget, aturan approval closing, atau buku yang telah diterbitkan.
-- Transfer lintas unit, revisi alokasi Sharing Budget, dan approval tambahan khusus kebijakan organisasi tetap di luar tahap ini; jangan menambah role atau konfigurasi sebelum kebutuhan operasional jelas.
+- Transfer lintas unit: pilih unit tujuan opsional pada simulasi yang sama, dua baris belanja approved dengan kategori biaya yang telah dipetakan, dan satu nominal. Pagu asal dikurangi dan pagu tujuan ditambah otomatis dengan selisih total nol; kedua unit dicadangkan sampai keputusan. Proses persetujuan dan riwayat tetap sama.
+- Revisi alokasi Sharing Budget dan approval tambahan khusus kebijakan organisasi tetap di luar tahap ini; jangan menambah role atau konfigurasi sebelum kebutuhan operasional jelas.

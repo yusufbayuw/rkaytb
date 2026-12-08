@@ -649,6 +649,45 @@ test('budget revision uses existing simulation and independent task review', asy
     await line.selectOption(await option.getAttribute('value'));
     await expect(panel.getByText('Nilai disetujui saat ini: Rp 275.000,50')).toBeVisible();
     await history.screenshot({ path: info.outputPath('budget-revision-applied.png') });
+
+    // Reuse the same simulation and reviewer flow for an inter-unit transfer.
+    await panel.getByLabel('Transfer ke unit lain (opsional)').selectOption({ label: 'Unit Inbox B' });
+    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
+    await expect(option).toHaveCount(1);
+    await line.selectOption(await option.getAttribute('value'));
+    const destinationName = 'Tujuan transfer fiktif ' + info.project.name;
+    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(destinationName);
+    const destinationLine = panel.getByLabel('Anggaran disetujui 2', { exact: true });
+    const destinationOption = destinationLine.locator('option').filter({ hasText: destinationName });
+    await expect(destinationOption).toHaveCount(1);
+    await destinationLine.selectOption(await destinationOption.getAttribute('value'));
+    await expect(panel.getByText('Nilai disetujui saat ini: Rp 275.000,50')).toBeVisible();
+    await expect(panel.getByText('Nilai disetujui saat ini: Rp 100.000,00')).toBeVisible();
+    await expect(panel.getByLabel('Nominal transfer (IDR)', { exact: true })).toHaveCount(1);
+    await panel.getByLabel('Nominal transfer (IDR)', { exact: true }).fill('25000.50');
+    await panel.getByRole('button', { name: 'Lihat simulasi', exact: true }).click();
+    await expect(panel.getByRole('status', { name: 'Total simulasi anggaran' })).toContainText('Selisih Rp 0,00');
+    const transferReason = 'Transfer kebutuhan ' + info.project.name;
+    await panel.getByLabel('Alasan revisi (opsional bila hanya simulasi)').fill(transferReason);
+    await panel.getByRole('button', { name: 'Ajukan revisi', exact: true }).click();
+    const transfer = history.getByRole('article').filter({ hasText: transferReason });
+    await expect(transfer).toContainText('Unit Inbox A');
+    await expect(transfer).toContainText('Unit Inbox B');
+    await expect(transfer).toContainText('Rp 250.000,00');
+    await expect(transfer).toContainText('Rp 125.000,50');
+    await expect(transfer.getByRole('button', { name: 'Setujui dan terapkan' })).toHaveCount(0);
+
+    await page.context().clearCookies();
+    await login(page, 'inbox-maker@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const transferTask = page.locator('#rka-my-tasks').getByText(transferReason, { exact: true }).locator('../..');
+    await transferTask.getByRole('button', { name: 'Tinjau revisi', exact: true }).click();
+    await expect(transfer).toBeFocused();
+    page.once('dialog', dialog => dialog.accept());
+    await transfer.getByRole('button', { name: 'Setujui dan terapkan', exact: true }).click();
+    await expect(transfer).toContainText('Diterapkan');
+    await expect(page.locator('#rka-my-tasks').getByText(transferReason, { exact: true })).toHaveCount(0);
+    await history.screenshot({ path: info.outputPath('budget-transfer-applied.png') });
 });
 
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {

@@ -40,6 +40,7 @@ class RkaPlatformWorkspace extends Page
     #[Locked]
     public ?int $reviewBudgetId = null;
     public string $budgetSimulationUnit = '';
+    public string $budgetSimulationDestination = '';
     public string $budgetSimulationSearch = '';
     public array $budgetSimulationLines = [
         ['id' => '', 'amount' => ''],
@@ -681,8 +682,19 @@ class RkaPlatformWorkspace extends Page
 
     public function updatedBudgetSimulationUnit(): void
     {
+        $this->reset('budgetSimulationDestination', 'budgetSimulationLines', 'budgetSimulationSearch', 'budgetSimulationResult', 'budgetRevisionReason');
+        $this->resetValidation(['budgetSimulation', 'budgetSimulationUnit', 'budgetSimulationDestination', 'budgetSimulationLines.*', 'budgetRevision']);
+    }
+
+    public function updatedBudgetSimulationDestination(): void
+    {
         $this->reset('budgetSimulationLines', 'budgetSimulationSearch', 'budgetSimulationResult', 'budgetRevisionReason');
-        $this->resetValidation(['budgetSimulation', 'budgetSimulationUnit', 'budgetSimulationLines.*']);
+        $this->resetValidation(['budgetSimulation', 'budgetSimulationDestination', 'budgetSimulationLines.*', 'budgetRevision']);
+    }
+
+    private function simulationDestination(): ?int
+    {
+        return $this->budgetSimulationDestination === '' ? null : (int) $this->budgetSimulationDestination;
     }
 
     public function updatedBudgetSimulationLines(): void
@@ -696,6 +708,7 @@ class RkaPlatformWorkspace extends Page
         $this->reset('budgetSimulationResult');
         $this->validate([
             'budgetSimulationUnit' => 'required|integer|min:1',
+            'budgetSimulationDestination' => 'nullable|integer|min:1|different:budgetSimulationUnit',
             'budgetSimulationLines' => 'required|array|max:2',
             'budgetSimulationLines.*' => 'required|array:id,amount',
             'budgetSimulationLines.*.id' => 'nullable|string|max:18',
@@ -703,7 +716,7 @@ class RkaPlatformWorkspace extends Page
         ]);
 
         $this->budgetSimulationResult = app(\App\Services\RkaPlatform\BudgetChangePreview::class)->preview(
-            $this->cycle(), (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationLines,
+            $this->cycle(), (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationLines, $this->simulationDestination(),
         );
         $this->dispatch('rka-budget-simulated');
     }
@@ -713,6 +726,7 @@ class RkaPlatformWorkspace extends Page
         $this->access()->requireRole($this->orgId(), (int) auth()->id(), ['owner', 'admin', 'finance']);
         $this->validate([
             'budgetSimulationUnit' => 'required|integer|min:1',
+            'budgetSimulationDestination' => 'nullable|integer|min:1|different:budgetSimulationUnit',
             'budgetSimulationLines' => 'required|array|max:2',
             'budgetSimulationLines.*' => 'required|array:id,amount',
             'budgetSimulationLines.*.id' => 'nullable|string|max:18',
@@ -721,7 +735,7 @@ class RkaPlatformWorkspace extends Page
         ]);
         app(BudgetRevisionService::class)->submit($this->cycle(), (int) auth()->id(),
             (int) $this->budgetSimulationUnit, $this->budgetSimulationLines, $this->budgetSimulationResult,
-            $this->budgetRevisionReason);
+            $this->budgetRevisionReason, $this->simulationDestination());
         $this->reset('budgetSimulationResult', 'budgetRevisionReason', 'budgetSimulationLines');
         $this->dispatch('rka-budget-revision-submitted');
         \Filament\Notifications\Notification::make()->success()->title('Revisi diajukan. Anggaran belum berubah.')->send();
@@ -1154,7 +1168,7 @@ class RkaPlatformWorkspace extends Page
             'units' => collect(), 'users' => collect(), 'cycles' => collect(), 'questions' => collect(),
             'instances' => collect(), 'invitations' => collect(), 'answers' => collect(), 'syntheses' => collect(),
             'books' => collect(), 'bookSections' => collect(), 'templates' => collect(),
-            'budgets' => collect(), 'budgetSimulationChoices' => collect(),
+            'budgets' => collect(), 'budgetSimulationChoices' => collect(), 'budgetDestinationChoices' => collect(),
             'budgetRevisions' => collect(), 'moreBudgetRevisions' => false, 'pools' => collect(), 'batches' => collect(), 'conflicts' => collect(),
             'myTasks' => [],
         ];
@@ -1296,12 +1310,23 @@ class RkaPlatformWorkspace extends Page
                 if ($data['org']->currency === 'IDR' &&
                     preg_match('/^[1-9][0-9]{0,17}$/D', $this->budgetSimulationUnit) &&
                     $data['units']->contains('id', (int) $this->budgetSimulationUnit)) {
-                    $selected = collect($this->budgetSimulationLines)->pluck('id')->filter(
+                    $transfer = $this->budgetSimulationDestination !== '';
+                    $selected = static fn ($rows) => collect($rows)->pluck('id')->filter(
                         fn ($id) => is_string($id) && preg_match('/^[1-9][0-9]{0,17}$/D', $id)
                     )->take(2)->map(fn ($id) => (int) $id)->all();
-                    $data['budgetSimulationChoices'] = app(\App\Services\RkaPlatform\BudgetChangePreview::class)->choices(
-                        $cycle, (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationSearch, $selected,
+                    $preview = app(\App\Services\RkaPlatform\BudgetChangePreview::class);
+                    $data['budgetSimulationChoices'] = $preview->choices(
+                        $cycle, (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationSearch,
+                        $selected($transfer ? array_slice($this->budgetSimulationLines, 0, 1) : $this->budgetSimulationLines), $transfer,
                     );
+                    if ($transfer && preg_match('/^[1-9][0-9]{0,17}$/D', $this->budgetSimulationDestination) &&
+                        $data['units']->contains(fn ($unit) => (int) $unit->id === (int) $this->budgetSimulationDestination && $unit->active) &&
+                        (int) $this->budgetSimulationUnit !== (int) $this->budgetSimulationDestination) {
+                        $data['budgetDestinationChoices'] = $preview->choices(
+                            $cycle, (int) auth()->id(), (int) $this->budgetSimulationDestination, $this->budgetSimulationSearch,
+                            $selected(array_slice($this->budgetSimulationLines, 1, 1)), true,
+                        );
+                    }
                 }
                 $revisions = BudgetRevision::forCycle($cycle);
                 $history = (clone $revisions)->where('status', '!=', 'pending')->latest('id')
