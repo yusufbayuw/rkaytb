@@ -56,6 +56,7 @@ class RkaPlatformBudgetRevisionTest extends TestCase
     public function test_workspace_revision_reuses_simulation_and_requires_independent_decision(): void
     {
         extract($this->fixture());
+        $line->update(['metadata' => ['budget_detail' => ['quantity' => '2.0000', 'unit_price' => '50.0000', 'calculated_amount' => '100.00', 'group' => 'Kegiatan']]]);
         $recon = app(FinancialReconciliationService::class);
         $initialId = $recon->prepare($cycle, $maker->id);
         $initial = (array) DB::table('rka_reconciliation_runs')->find($initialId);
@@ -86,6 +87,11 @@ class RkaPlatformBudgetRevisionTest extends TestCase
             ->call('decideBudgetRevision', $revision->id, 'approved')->assertHasNoErrors()
             ->assertSee('Diterapkan');
         $this->assertSame('80.00', $line->fresh()->amount);
+        $effective = \App\Services\RkaPlatform\BudgetDetail::effective($line->fresh()->metadata, $line->fresh()->amount);
+        $this->assertSame('Nominal revisi', $effective['calculation']);
+        $this->assertSame('', $effective['quantity']);
+        $this->assertSame('Kegiatan', $effective['group']);
+        $this->assertSame('2.0000', $line->fresh()->metadata['budget_detail']['quantity']);
         $this->assertSame('70.00', $second->fresh()->amount);
         $this->assertSame('approved', $revision->fresh()->status);
         $this->assertSame($checker->id, $revision->fresh()->decided_by);

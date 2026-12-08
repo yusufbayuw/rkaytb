@@ -383,6 +383,27 @@
                     </details>
                 @endif
 
+                @if($canPrepareUnitBudget ?? false)
+                    <details wire:ignore.self open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                        <summary class="font-semibold cursor-pointer">Anggaran unit saya</summary>
+                        @if($cycleCurrent?->status === 'draft')
+                            @if($budgetCategories)
+                                @include('filament.pages.partials.rka-budget-draft-form')
+                            @else
+                                <p class="mt-2 text-sm">Keuangan perlu menetapkan kategori sebelum unit menyusun anggaran.</p>
+                            @endif
+                        @endif
+                        <div class="mt-3 space-y-2">
+                            <p class="text-xs text-gray-500">30 baris terbaru</p>
+                            @forelse($unitBudgets as $line)
+                                <p class="text-sm">{{ $line->name }} · {{ \App\Support\RkaDecimal::display($line->amount) }} · {{ $line->status === 'approved' ? 'Disetujui' : 'Draf' }}</p>
+                            @empty
+                                <p class="text-sm text-gray-500">Belum ada anggaran unit.</p>
+                            @endforelse
+                        </div>
+                    </details>
+                @endif
+
                 @if($isFinance)
                     <details wire:ignore.self id="rka-finance-workflow" open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Ringkasan Anggaran — Pratinjau Sebelum Sharing Budget</summary>
@@ -449,6 +470,10 @@
                                     <div class="min-w-0 space-y-1">
                                         <h5 id="rka-budget-title-{{ $budget->id }}" class="font-medium break-words">{{ $budget->name }}</h5>
                                         <p class="text-xs text-gray-700 dark:text-gray-200">Unit: {{ $budget->unit_id ? ($units->firstWhere('id', $budget->unit_id)?->name ?? 'Tidak tercatat') : 'Tanpa unit' }} · Kategori: {{ $budget->category }}</p>
+                                        @php $detail = \App\Services\RkaPlatform\BudgetDetail::effective($budget->metadata, $budget->amount); @endphp
+                                        @if($budget->account_code || $detail['group'] || $detail['quantity'] !== '' || $detail['calculation'] === 'Nominal revisi')
+                                            <p class="text-xs text-gray-600 dark:text-gray-300">{{ implode(' · ', array_filter([$budget->account_code, $detail['group'], $detail['subgroup']])) }} @if($detail['quantity'] !== '') · {{ \App\Support\RkaDecimal::display($detail['quantity'], 4) }} {{ $detail['measure'] }} × {{ \App\Support\RkaDecimal::display($detail['unit_price'], 4) }} @elseif($detail['calculation'] === 'Nominal revisi') · Nominal revisi @endif</p>
+                                        @endif
                                         <p>{{ $budget->amount }} ·
                                             @switch($budget->status)
                                                 @case('draft') Draf, belum disetujui @break
@@ -723,33 +748,7 @@
                             @endif
                             <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="min-h-11 cursor-pointer py-2 font-medium">Siapkan draf anggaran</summary>
-                                <form wire:submit.prevent="addBudget" class="space-y-2">
-                                    <h3 class="font-medium">Baris Anggaran</h3>
-                                    <input wire:model="lineName" placeholder="Nama anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <input wire:model="lineCategory" placeholder="Kategori anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <input wire:model="lineAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <select wire:model="lineUnitId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                        <option value="">Tanpa unit</option>
-                                        @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
-                                    </select>
-                                    @if($cycleCurrent?->status === 'draft' && ($planMonths = \App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent)))
-                                        <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
-                                            <summary class="cursor-pointer text-sm font-medium">Rencana bulanan (opsional)</summary>
-                                            <p class="mt-2 text-xs text-gray-500">Isi hanya bulan yang direncanakan. Jumlahnya harus sama dengan nominal anggaran; bulan kosong pada rencana yang lengkap dianggap tidak dialokasikan.</p>
-                                            <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                                                @foreach($planMonths as $month => $label)
-                                                    <div>
-                                                        <label for="line-period-{{ $month }}" class="block text-xs">{{ $label }}</label>
-                                                        <input id="line-period-{{ $month }}" wire:model="linePeriods.{{ $month }}" type="text" inputmode="decimal" maxlength="18" placeholder="0"
-                                                            class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900" />
-                                                    </div>
-                                                @endforeach
-                                            </div>
-                                        </details>
-                                    @endif
-                                    @error('linePeriods') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
-                                    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan draf anggaran</button>
-                                </form>
+                                @include('filament.pages.partials.rka-budget-draft-form')
                             </details>
                             <details wire:ignore.self x-data
                                 x-on:rka-sharing-revision-editing.window="$el.open = true; $nextTick(() => document.getElementById('pool-amount')?.focus())"

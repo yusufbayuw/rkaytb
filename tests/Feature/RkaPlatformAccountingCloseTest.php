@@ -314,7 +314,7 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('300.00', $snapshot['financial_report']['consolidated']['surplus']);
         $this->assertSame('consolidated', $snapshot['sections'][1]['block_type']);
         $this->assertSame('unit_budget', $snapshot['sections'][2]['block_type']);
-        $this->assertSame(3, $snapshot['reporting_schema_version']);
+        $this->assertSame(4, $snapshot['reporting_schema_version']);
         $this->assertSame($f['org']->name, $snapshot['organization_name']);
         $this->assertSame($f['cycle']->name, $snapshot['cycle_name']);
         $this->assertSame('unit_kpi', $kpi->fresh()->block_type);
@@ -360,6 +360,19 @@ class RkaPlatformAccountingCloseTest extends TestCase
     public function test_full_finance_to_published_book_flow_uses_one_frozen_source_for_all_exports(): void
     {
         $f = $this->fixture();
+        $unitManager = $this->actor($f['org']->id, ['unit_manager'], $f['a']->id);
+        Livewire::actingAs($unitManager)->test(RkaPlatformWorkspace::class)
+            ->set('lineName', 'Kegiatan fixture')->set('lineCategory', 'COST')
+            ->set('lineAccountCode', '0042')->set('lineGroup', 'Program')->set('lineSubgroup', 'Kegiatan')
+            ->set('lineCalculationMode', 'quantity_price')->set('lineMeasure', 'paket')
+            ->set('lineQuantity', '7')->set('lineUnitPrice', '1.25')
+            ->assertSee('8,75')->set('linePeriods', ['2035-01' => '5.00', '2035-02' => '3.75'])
+            ->call('addBudget')->assertHasNoErrors();
+        $detailLine = BudgetLine::where('name', 'Kegiatan fixture')->sole();
+        $this->assertSame('8.75', $detailLine->amount);
+        $this->assertSame($f['a']->id, $detailLine->unit_id);
+        $this->assertSame('draft', $detailLine->status);
+        app(\App\Services\RkaPlatform\FinancialApprovalService::class)->approveBudget($detailLine, $f['checker']->id);
         $recon = app(FinancialReconciliationService::class);
         $run = $recon->prepare($f['cycle'], $f['author']->id);
         $recon->verify($f['cycle'], $run, $f['checker']->id);
@@ -411,6 +424,26 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame($actualClosing->source_hash,$snapshot['closing']['source_hash']);
         $this->assertSame('300.00',$snapshot['financial_report']['consolidated']['surplus']);
         $this->assertSame('consolidated',$snapshot['sections'][1]['block_type']);
+        $this->assertSame('208.75', $snapshot['financial_report']['unit_managerial'][0]['plan_expense']);
+        $frozen = collect($snapshot['budgets'])->firstWhere('name', 'Kegiatan fixture');
+        $this->assertSame('7.0000', $frozen['detail']['quantity']);
+        $this->assertSame('1.2500', $frozen['detail']['unit_price']);
+        $this->assertSame('0042', $frozen['account_code']);
+        $this->assertSame('8.75', $frozen['amount']);
+        $matrix = app(\App\Services\RkaPlatform\BudgetAppendix::class)->table($snapshot);
+        $rows = collect($matrix['rows']);
+        $leaf = $rows->first(fn ($row) => $row[6] === 'Kegiatan fixture');
+        $this->assertSame('8.75', $leaf[10]);
+        $this->assertSame('5.00', $leaf[13]);
+        $this->assertSame('3.75', $leaf[14]);
+        $this->assertSame('0.00', $leaf[15]);
+        $this->assertSame('8.75', $rows->first(fn ($row) => $row[4] === 'Subtotal subkelompok')[10]);
+        $category = $rows->first(fn ($row) => $row[1] === 'COST' && $row[4] === 'Subtotal kategori');
+        $this->assertSame('208.75', $category[10]);
+        $this->assertSame('Sebagian belum tersedia/valid', $category[12]);
+        $this->assertSame('', $category[13]);
+        $detailLine->update(['metadata' => null, 'amount' => '999.00']);
+        $this->assertSame($matrix, app(\App\Services\RkaPlatform\BudgetAppendix::class)->table($published->fresh()->snapshot));
 
         $this->actingAs($f['owner']);
         foreach ([
@@ -422,6 +455,25 @@ class RkaPlatformAccountingCloseTest extends TestCase
                 ->assertOk()->assertHeader('Content-Type',$mime);
         }
 
+        $response = app(\App\Services\RkaPlatform\BookExportService::class)->export($published, 'xlsx');
+        $path = tempnam(sys_get_temp_dir(), 'rka-detail-');
+        ob_start();
+        $response->sendContent();
+        file_put_contents($path, ob_get_clean());
+        try {
+            $spreadsheet = (new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path);
+            $sheet = $spreadsheet->getSheetByName('Rincian Anggaran');
+            $this->assertNotNull($sheet);
+            $index = array_search($leaf, $matrix['rows'], true) + 2;
+            $this->assertSame('0042', $sheet->getCell('F'.$index)->getValue());
+            $this->assertEquals(7, $sheet->getCell('I'.$index)->getValue());
+            $this->assertEquals(1.25, $sheet->getCell('J'.$index)->getValue());
+            $this->assertEquals(8.75, $sheet->getCell('K'.$index)->getValue());
+            $this->assertEquals(5, $sheet->getCell('N'.$index)->getValue());
+            $spreadsheet->disconnectWorksheets();
+        } finally {
+            @unlink($path);
+        }
         // Exports must not mutate or recompute the signed financial snapshot.
         $this->assertSame($snapshot['sha256'],$published->fresh()->snapshot['sha256']);
         $this->assertSame($actualClosing->report_hash,

@@ -253,6 +253,26 @@ class BookExportService
                 $schedule->getStyle('F1')->getAlignment()->setWrapText(true);
                 $schedule->getRowDimension(1)->setRowHeight(75);
             }
+            if ($detail = app(BudgetAppendix::class)->table($snapshot)) {
+                $appendix = $book->createSheet();
+                $appendix->setTitle('Rincian Anggaran');
+                $this->fill($appendix, $detail, $detail['money_columns'], [8 => 4, 9 => 4]);
+                $appendix->getColumnDimension('G')->setWidth(48);
+                $appendix->getColumnDimension('L')->setWidth(24);
+                $appendix->getColumnDimension('M')->setWidth(34);
+                $appendix->freezePane('D2');
+                $appendix->getPageSetup()->setOrientation(\PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::ORIENTATION_LANDSCAPE)
+                    ->setPaperSize(\PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::PAPERSIZE_A3)
+                    ->setFitToWidth(1)->setFitToHeight(0)->setRowsToRepeatAtTopByStartAndEnd(1, 1);
+                // Totals already include their children. Filter Jenis baris = Rincian before summing.
+                $appendix->getComment('E1')->getText()->createTextRun('Subtotal hanya untuk penyajian. Untuk penjumlahan seluruh rincian, filter Jenis baris = Rincian.');
+                foreach ($detail['rows'] as $index => $row) {
+                    if ($row[4] !== 'Rincian') {
+                        $end = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($detail['headers']));
+                        $appendix->getStyle('A'.($index + 2).':'.$end.($index + 2))->getFont()->setBold(true);
+                    }
+                }
+            }
             $narrative = $book->createSheet(); $narrative->setTitle('Narasi');
             $narrative->fromArray(['Bagian','Jenis','Isi'], null, 'A1');
             foreach ($snapshot['sections'] ?? [] as $i => $section) {
@@ -272,7 +292,7 @@ class BookExportService
         }
     }
 
-    private function fill(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, array $table, array $moneyColumns): void
+    private function fill(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, array $table, array $moneyColumns, array $decimalColumns = []): void
     {
         $columns = count($table['headers']);
         $sheet->fromArray([$table['headers']], null, 'A1');
@@ -282,10 +302,12 @@ class BookExportService
             $rowNumber = $i + 2;
             foreach ($row as $j => $value) {
                 $cell = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($j + 1).$rowNumber;
-                if (in_array($j, $moneyColumns, true) && preg_match('/^-?\d+(?:\.\d{1,2})?$/', (string)$value)
+                $scale = $decimalColumns[$j] ?? (in_array($j, $moneyColumns, true) ? 2 : null);
+                if ($scale !== null && preg_match('/^-?\d+(?:\.\d{1,'.$scale.'})?$/', (string)$value)
                     && strlen(ltrim(str_replace(['-', '.'], '', (string)$value), '0')) <= 15) {
                     $sheet->setCellValue($cell, (float)$value);
-                    $sheet->getStyle($cell)->getNumberFormat()->setFormatCode('#,##0.00;[Red](#,##0.00);-');
+                    $numberFormat = '#,##0.'.str_repeat('0', $scale);
+                    $sheet->getStyle($cell)->getNumberFormat()->setFormatCode($numberFormat.';[Red]('.$numberFormat.');-');
                 } else {
                     $sheet->setCellValueExplicit($cell, (string)$value, DataType::TYPE_STRING);
                 }

@@ -61,4 +61,44 @@ class RkaPlatformBudgetInboxTest extends TestCase
         $this->assertDatabaseHas('rka_budget_lines', ['id' => $olderBudget->id, 'status' => 'draft', 'approved_by' => null]);
         $this->assertDatabaseHas('rka_budget_lines', ['id' => $foreignBudget->id, 'status' => 'draft', 'approved_by' => null]);
     }
+
+    public function test_unit_budget_preparation_is_scoped_to_own_unit_and_requires_independent_finance(): void
+    {
+        $org = Organization::create(['name' => 'Scoped RKA', 'slug' => 'scoped-rka']);
+        $a = \App\Models\RkaPlatform\Unit::create(['organization_id' => $org->id, 'code' => 'A', 'name' => 'Unit A']);
+        $b = \App\Models\RkaPlatform\Unit::create(['organization_id' => $org->id, 'code' => 'B', 'name' => 'Unit B']);
+        $cycle = Cycle::create(['organization_id' => $org->id, 'name' => 'RKA 2037', 'year' => 2037,
+            'starts_on' => '2037-01-01', 'ends_on' => '2037-12-31',
+            'settings' => ['budget_profile' => ['income_categories' => ['REV'], 'expense_categories' => ['COST']]]]);
+        $unitManager = User::factory()->create();
+        $finance = User::factory()->create();
+        $guest = User::factory()->create();
+        foreach ([[$unitManager, 'unit_manager', $a->id], [$finance, 'finance', null], [$guest, 'contributor', $a->id]] as [$who, $role, $unit]) {
+            Membership::create(['organization_id' => $org->id, 'user_id' => $who->id, 'roles' => [$role], 'unit_id' => $unit, 'active' => true]);
+        }
+        $private = BudgetLine::create(['organization_id' => $org->id, 'cycle_id' => $cycle->id,
+            'unit_id' => $b->id, 'category' => 'COST', 'name' => 'Anggaran privat B', 'amount' => '42.00', 'created_by' => $finance->id]);
+        $page = Livewire::actingAs($unitManager)->test(RkaPlatformWorkspace::class)
+            ->assertSee('Anggaran unit saya')->assertDontSee('Anggaran privat B')->assertDontSee('Pemetaan Akun dan Klasifikasi Jurnal')
+            ->set('lineName', 'Anggaran A')->set('lineCategory', 'COST')->set('lineAmount', '15.00');
+        $page->set('lineUnitId', $b->id)->call('addBudget')->assertForbidden();
+        $page = Livewire::actingAs($unitManager)->test(RkaPlatformWorkspace::class)
+            ->set('lineName', 'Anggaran A')->set('lineCategory', 'INVALID')->set('lineAmount', '15.00')
+            ->call('addBudget')->assertHasErrors('lineCategory');
+        $page->set('lineCategory', 'COST')->call('addBudget')->assertHasNoErrors()->assertSee('Anggaran A');
+        $line = BudgetLine::where('name', 'Anggaran A')->sole();
+        $this->assertSame($a->id, $line->unit_id);
+        $this->assertSame($unitManager->id, $line->created_by);
+        $this->assertSame('15.00', $line->amount);
+        $this->assertSame('draft', $line->status);
+        $page->call('approveBudget', $line->id)->assertForbidden();
+        Livewire::actingAs($guest)->test(RkaPlatformWorkspace::class)
+            ->assertDontSee('Anggaran unit saya')->call('addBudget')->assertForbidden();
+        Livewire::actingAs($finance)->test(RkaPlatformWorkspace::class)
+            ->call('focusBudgetReview', $line->id)->call('approveBudget', $line->id)->assertHasNoErrors();
+        $this->assertSame('approved', $line->fresh()->status);
+        $this->assertSame('draft', $private->fresh()->status);
+        $this->assertSame(2, BudgetLine::count());
+    }
+
 }

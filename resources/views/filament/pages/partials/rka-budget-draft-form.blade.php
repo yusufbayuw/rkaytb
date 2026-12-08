@@ -1,0 +1,64 @@
+<form wire:submit.prevent="addBudget" class="space-y-2">
+    <h3 class="font-medium">Baris Anggaran</h3>
+    <input wire:model="lineName" placeholder="Nama anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+    @if($isFinance)
+        <input wire:model="lineCategory" placeholder="Kategori anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+    @else
+        <label class="block text-sm">Kategori anggaran
+            <select wire:model="lineCategory" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                <option value="">Pilih kategori</option>
+                @foreach($budgetCategories as $category)<option value="{{ $category }}">{{ $category }}</option>@endforeach
+            </select>
+        </label>
+    @endif
+    <label class="block text-sm">Cara menghitung
+        <select wire:model.live="lineCalculationMode" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+            <option value="manual">Nominal langsung</option>
+            <option value="quantity_price">Volume × harga satuan</option>
+        </select>
+    </label>
+    @if($lineCalculationMode === 'quantity_price')
+        <div class="grid gap-2 sm:grid-cols-3">
+            <label class="text-sm">Satuan<input wire:model="lineMeasure" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Paket" /></label>
+            <label class="text-sm">Volume<input wire:model.blur="lineQuantity" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+            <label class="text-sm">Harga satuan<input wire:model.blur="lineUnitPrice" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+        </div>
+        <p class="text-sm font-medium">Nominal otomatis: {{ \App\Support\RkaDecimal::display($this->calculatedLineAmount()) ?: '—' }}</p>
+    @else
+        <input wire:model="lineAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+    @endif
+    <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+        <summary class="cursor-pointer text-sm font-medium">Rincian akun dan kelompok (opsional)</summary>
+        <div class="mt-2 grid gap-2 sm:grid-cols-3">
+            <label class="text-sm">Kode akun<input wire:model="lineAccountCode" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+            <label class="text-sm">Kelompok<input wire:model="lineGroup" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+            <label class="text-sm">Subkelompok<input wire:model="lineSubgroup" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+        </div>
+        <p class="text-xs text-gray-500">Subtotal kelompok dihitung otomatis; jangan masukkan kembali sebagai baris anggaran.</p>
+    </details>
+    @if($isFinance)
+    <select aria-label="Unit anggaran" wire:model="lineUnitId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
+        <option value="">Tanpa unit</option>
+        @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
+    </select>
+    @endif
+    @if($cycleCurrent?->status === 'draft' && ($planMonths = \App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent)))
+        <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+            <summary class="cursor-pointer text-sm font-medium">Rencana bulanan (opsional)</summary>
+            <p class="mt-2 text-xs text-gray-500">Isi hanya bulan yang direncanakan. Jumlahnya harus sama dengan nominal anggaran; bulan kosong pada rencana yang lengkap dianggap tidak dialokasikan.</p>
+            <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                @foreach($planMonths as $month => $label)
+                    <div>
+                        <label for="line-period-{{ $month }}" class="block text-xs">{{ $label }}</label>
+                        <input id="line-period-{{ $month }}" wire:model="linePeriods.{{ $month }}" type="text" inputmode="decimal" maxlength="18" placeholder="0"
+                            class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900" />
+                    </div>
+                @endforeach
+            </div>
+        </details>
+    @endif
+    @foreach(['lineName','lineCategory','lineAmount','lineQuantity','lineUnitPrice','lineCalculationMode','lineAccountCode','lineGroup','lineSubgroup','lineMeasure','lineUnitId','linePeriods','total','cycle'] as $field)
+        @error($field) <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+    @endforeach
+    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan draf anggaran</button>
+</form>

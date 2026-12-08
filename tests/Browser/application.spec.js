@@ -137,8 +137,12 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     const name = 'Draft anggaran tanpa KPI ' + info.project.name;
     await form.getByPlaceholder('Nama anggaran').fill(name);
     await form.getByPlaceholder('Kategori anggaran').fill('EXPENSE');
-    await form.getByPlaceholder('Nominal', { exact: true }).fill('1234.56');
-    await form.getByRole('combobox').selectOption({ label: 'Unit Organisasi ' + organization });
+    await form.getByRole('combobox', { name: 'Cara menghitung' }).selectOption('quantity_price');
+    await form.getByLabel('Volume', { exact: true }).fill('2');
+    await form.getByLabel('Harga satuan', { exact: true }).fill('617.28');
+    await form.getByLabel('Harga satuan', { exact: true }).blur();
+    await expect(form.getByText('Nominal otomatis: 1.234,56', { exact: true })).toBeVisible();
+    await form.getByRole('combobox', { name: 'Unit anggaran' }).selectOption({ label: 'Unit Organisasi ' + organization });
     const periods = form.locator('summary').filter({ hasText: /^Rencana bulanan \(opsional\)$/ });
     await periods.click();
     await form.locator('#line-period-2026-01').fill('1234.56');

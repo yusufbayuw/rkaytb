@@ -90,6 +90,13 @@ class RkaPlatformWorkspace extends Page
     public string $synthesisText = '';
     public array $synthesisAnswerIds = [];
     public string $lineName = '';
+    public string $lineAccountCode = '';
+    public string $lineGroup = '';
+    public string $lineSubgroup = '';
+    public string $lineMeasure = '';
+    public string $lineCalculationMode = 'manual';
+    public string $lineQuantity = '';
+    public string $lineUnitPrice = '';
     public string $lineCategory = 'operational';
     public string $lineAmount = '';
     public array $linePeriods = [];
@@ -633,24 +640,30 @@ class RkaPlatformWorkspace extends Page
 
     public function addBudget(): void
     {
-        $this->access()->requireRole($this->orgId(), (int)auth()->id(), ['owner','admin','finance']);
+        $this->resetValidation();
         $cycle = $this->cycle();
-        if ($cycle->status !== 'draft') throw ValidationException::withMessages(['cycle' => 'Siklus sudah ditutup.']);
-        $this->validate(['lineName' => 'required|string|max:180', 'lineCategory' => 'required|max:80',
-            'lineAmount' => 'required|numeric|min:0', 'linePeriods' => 'array|max:24']);
-        $periods = \App\Services\RkaPlatform\BudgetPeriodPlan::normalize($cycle, $this->linePeriods, $this->lineAmount);
-        if ($this->lineUnitId) Unit::query()->where('organization_id', $this->orgId())->findOrFail($this->lineUnitId);
-        $line = BudgetLine::create([
-            'organization_id' => $this->orgId(), 'cycle_id' => $cycle->id,
-            'unit_id' => $this->lineUnitId, 'name' => $this->lineName,
-            'category' => $this->lineCategory, 'amount' => $this->lineAmount,
-            'period_amounts' => $periods, 'created_by' => auth()->id(),
+        $finance = $this->access()->hasRole($cycle->organization_id, (int)auth()->id(), ['owner','admin','finance']);
+        app(\App\Services\RkaPlatform\BudgetDraftService::class)->create($cycle, (int) auth()->id(), [
+            'lineName' => $this->lineName, 'lineCategory' => $this->lineCategory,
+            'lineUnitId' => $this->lineUnitId, 'lineAccountCode' => $this->lineAccountCode,
+            'lineGroup' => $this->lineGroup, 'lineSubgroup' => $this->lineSubgroup, 'lineMeasure' => $this->lineMeasure,
+            'lineCalculationMode' => $this->lineCalculationMode, 'lineAmount' => $this->lineAmount,
+            'lineQuantity' => $this->lineQuantity, 'lineUnitPrice' => $this->lineUnitPrice, 'linePeriods' => $this->linePeriods,
         ]);
-        $this->audit()->record($this->orgId(), (int)auth()->id(), 'budget.created', 'budget_line', $line->id);
-        $this->lineName = $this->lineAmount = '';
-        $this->reset('linePeriods');
-        $this->prepareFinancialDraft();
+        $this->reset('lineName', 'lineAmount', 'linePeriods', 'lineAccountCode', 'lineQuantity', 'lineUnitPrice');
+        // Finance refreshes the draft reconciliation; unit submissions stay draft until finance approval.
+        if ($finance) $this->prepareFinancialDraft();
         \Filament\Notifications\Notification::make()->success()->title('Baris anggaran draft dibuat.')->send();
+    }
+
+    public function calculatedLineAmount(): ?string
+    {
+        if ($this->lineCalculationMode !== 'quantity_price') return null;
+        try {
+            return \App\Services\RkaPlatform\BudgetDetail::amount('quantity_price', '', $this->lineQuantity, $this->lineUnitPrice);
+        } catch (ValidationException) {
+            return null;
+        }
     }
 
     public function beginPoolRevision(int $id): void
@@ -1310,6 +1323,18 @@ class RkaPlatformWorkspace extends Page
             }
             $membership = $this->access()->membership($orgId, (int)auth()->id());
             $data['myUnitId'] = $membership->unit_id;
+            $data['canPrepareUnitBudget'] = !$data['isFinance'] && in_array('unit_manager', $membership->roles ?? [], true)
+                && $membership->unit_id !== null && $data['units']->where('active', true)->contains('id', $membership->unit_id);
+            $data['budgetCategories'] = [];
+            $profile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycle);
+            if (is_array($profile)) {
+                $data['budgetCategories'] = array_merge($profile['income_categories'] ?? [], $profile['expense_categories'] ?? []);
+            }
+            if ($data['canPrepareUnitBudget']) {
+                $data['unitBudgets'] = BudgetLine::where('organization_id', $orgId)->where('cycle_id', $cycle->id)
+                    ->where('unit_id', $membership->unit_id)->latest('id')->limit(30)->get();
+            }
+
             if ($data['isFinance'] || ($data['requiresUnitConsent'] && in_array('unit_manager', $membership->roles ?? [], true))) {
                 $data['pendingPoolRevisions'] = SharedPoolRevision::forCycle($cycle)->where('status', 'pending')->get()->keyBy('pool_id');
             }

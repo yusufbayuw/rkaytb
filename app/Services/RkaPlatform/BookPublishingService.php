@@ -102,7 +102,7 @@ class BookPublishingService
                 throw ValidationException::withMessages(['book' => 'Jurnal posted belum terpetakan.']);
             }
             $snapshot = [
-                'reporting_schema_version' => 3,
+                'reporting_schema_version' => 4,
                 'organization_name' => $book->organization->name,
                 'brand_name' => $book->organization->brand_name ?: $book->organization->name,
                 'cycle_name' => $cycle->name,
@@ -126,7 +126,12 @@ class BookPublishingService
                 'financial_report' => $financial['report'],
                 'budgets' => BudgetLine::query()->where('organization_id', $book->organization_id)
                     ->where('cycle_id', $book->cycle_id)->where('status', 'approved')
-                    ->orderBy('id')->get(['unit_id','account_code','category','name','amount','period_amounts'])->toArray(),
+                    ->orderBy('id')->get(['unit_id','account_code','category','name','amount','period_amounts','metadata'])
+                    ->map(function ($line) {
+                        $row = $line->only(['unit_id','account_code','category','name','amount','period_amounts']);
+                        $row['detail'] = BudgetDetail::effective($line->metadata, $line->amount);
+                        return $row;
+                    })->all(),
                 'shared_pools' => SharedPool::query()->where('organization_id', $book->organization_id)
                     ->where('cycle_id', $book->cycle_id)->where('status', 'approved')
                     ->orderBy('id')->get(['code','name','amount','allocations','method','version'])->toArray(),
