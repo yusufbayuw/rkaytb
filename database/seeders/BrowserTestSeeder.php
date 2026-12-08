@@ -83,7 +83,9 @@ class BrowserTestSeeder extends Seeder
         Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Inbox Lama', 'year' => 2025,
             'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31']);
         $reviewCycle = Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Inbox Aktif', 'year' => 2026,
-            'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31']);
+            'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31',
+            'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],
+                'expense_categories' => ['operasional', 'tunjangan', 'fixture-expense'], 'sharing_already_in_expense' => false]]]);
         $reviewBudget = ['organization_id' => $reviewOrg->id, 'cycle_id' => $reviewCycle->id,
             'unit_id' => $reviewUnit->id, 'account_code' => 'TEST-EXP',
             'category' => 'fixture-expense', 'amount' => '1234.56', 'created_by' => $reviewMaker->id];
@@ -96,6 +98,12 @@ class BrowserTestSeeder extends Seeder
             BudgetLine::create(array_replace($reviewBudget, ['name' => 'Uji anggaran sama '.$viewport]));
             BudgetLine::create(array_replace($reviewBudget, ['name' => 'Pagu revisi fiktif '.$viewport,
                 'category' => 'operasional', 'status' => 'approved', 'amount' => '250000.00']));
+        }
+        foreach (['desktop', 'mobile'] as $viewport) {
+            BudgetLine::create(array_replace($reviewBudget, [
+                'unit_id' => $otherUnit->id, 'name' => 'Tujuan transfer fiktif '.$viewport,
+                'category' => 'operasional', 'status' => 'approved', 'amount' => '100000.00',
+            ]));
         }
         foreach (['desktop', 'mobile'] as $viewport) {
             BudgetLine::create(array_replace($reviewBudget, [

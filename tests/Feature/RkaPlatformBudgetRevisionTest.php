@@ -134,4 +134,59 @@ class RkaPlatformBudgetRevisionTest extends TestCase
         $this->assertSame(2, BudgetRevision::count());
         $this->assertSame(0, DB::table('rka_reconciliation_runs')->count());
     }
+
+    public function test_transfer_uses_one_amount_keeps_total_and_reserves_both_units_until_review(): void
+    {
+        extract($this->fixture());
+        $service = app(BudgetRevisionService::class);
+        $preview = app(BudgetChangePreview::class);
+        $destination = (int) $other->unit_id;
+        $inputs = [['id' => (string) $line->id, 'amount' => '20.01'], ['id' => (string) $other->id, 'amount' => '']];
+        $calculate = fn ($changes, $target = null) => $preview->preview($cycle, $maker->id, $unit->id, $changes, $target ?? $destination);
+        $this->denied(fn () => $calculate([['id' => (string) $line->id, 'amount' => '100.01'], $inputs[1]]));
+        $this->denied(fn () => $calculate([['id' => (string) $line->id, 'amount' => '0'], $inputs[1]]));
+        $this->denied(fn () => $calculate([$inputs[0], ['id' => (string) $second->id, 'amount' => '']]));
+        $this->denied(fn () => $calculate([$inputs[0], ['id' => (string) $other->id, 'amount' => '50']]));
+        $this->denied(fn () => $calculate($inputs, $unit->id));
+        $other->update(['category' => 'REV']);
+        $this->denied(fn () => $calculate($inputs));
+        $other->update(['category' => 'COST']);
+
+        $page = Livewire::actingAs($maker)->test(RkaPlatformWorkspace::class)
+            ->set('budgetSimulationUnit', (string) $unit->id)
+            ->set('budgetSimulationDestination', (string) $destination)
+            ->set('budgetSimulationLines', $inputs)
+            ->call('simulateBudgetChanges')->assertHasNoErrors()
+            ->assertSet('budgetSimulationResult.rows.0.proposed', '79.99')
+            ->assertSet('budgetSimulationResult.rows.1.proposed', '70.01')
+            ->assertSet('budgetSimulationResult.difference', '0.00')
+            ->set('budgetRevisionReason', 'Transfer kebutuhan antarunit')
+            ->call('submitBudgetRevision')->assertHasNoErrors();
+        $revision = BudgetRevision::sole();
+        $this->assertSame($destination, (int) $revision->destination_unit_id);
+        $this->assertSame('100.00', $line->fresh()->amount);
+        $this->assertSame('50.00', $other->fresh()->amount);
+        $page->call('decideBudgetRevision', $revision->id, 'approved')->assertForbidden();
+
+        foreach ([$line, $other] as $reserved) {
+            $normal = [['id' => (string) $reserved->id, 'amount' => '40.00']];
+            $baseline = $preview->preview($cycle, $maker->id, $reserved->unit_id, $normal);
+            $this->denied(fn () => $service->submit($cycle, $maker->id, $reserved->unit_id, $normal, $baseline, 'Tidak boleh tumpang tindih'));
+        }
+        $other->update(['amount' => '51.00']);
+        $this->denied(fn () => $service->decide($cycle, $revision->id, $checker->id, 'approved'));
+        $this->assertSame('100.00', $line->fresh()->amount);
+        $this->assertSame('51.00', $other->fresh()->amount);
+        $this->assertSame('pending', $revision->fresh()->status);
+        $service->decide($cycle, $revision->id, $maker->id, 'cancelled');
+        $updated = $service->submit($cycle, $maker->id, $unit->id, $inputs, $calculate($inputs), 'Transfer terbaru', $destination);
+        $service->decide($cycle, $updated->id, $checker->id, 'approved');
+        $this->assertSame('79.99', $line->fresh()->amount);
+        $this->assertSame('71.01', $other->fresh()->amount);
+        $this->assertSame('151.00', bcadd($line->fresh()->amount, $other->fresh()->amount, 2));
+        $this->assertSame('approved', $updated->fresh()->status);
+        $this->assertSame('51.00', $updated->fresh()->rows[1]['baseline']);
+        $this->assertSame('draft', DB::table('rka_reconciliation_runs')->where('cycle_id', $cycle->id)->latest('version')->value('status'));
+    }
+
 }

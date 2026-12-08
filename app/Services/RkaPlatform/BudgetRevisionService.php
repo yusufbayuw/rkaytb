@@ -43,16 +43,22 @@ class BudgetRevisionService
         }
     }
 
-    private function lockedLines(Cycle $cycle, int $unit, array $ids)
+    private function lockedLines(Cycle $cycle, int $unit, array $rows, ?int $destination = null)
     {
-        if (!Unit::where('organization_id', $cycle->organization_id)->whereKey($unit)->where('active', true)->exists()) {
+        $units = $destination === null ? [$unit] : [$unit, $destination];
+        $ids = array_column($rows, 'id');
+        if (Unit::where('organization_id', $cycle->organization_id)->whereKey($units)->where('active', true)->count() !== count($units)) {
             $this->fail('Unit tidak aktif atau tidak tersedia.');
         }
         $lines = BudgetLine::where('organization_id', $cycle->organization_id)
-            ->where('cycle_id', $cycle->id)->where('unit_id', $unit)->where('status', 'approved')
+            ->where('cycle_id', $cycle->id)->whereIn('unit_id', $units)->where('status', 'approved')
             ->whereKey($ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
         if ($lines->count() !== count($ids)) $this->fail('Baris anggaran berubah atau tidak lagi tersedia.');
-        foreach ($lines as $line) {
+        foreach ($rows as $row) {
+            $line = $lines[$row['id']];
+            if ((int) $line->unit_id !== (int) ($row['unit_id'] ?? $unit)) {
+                $this->fail('Unit baris anggaran telah berubah.');
+            }
             if (!empty($line->period_amounts)) {
                 $this->fail('Baris dengan rincian periode belum dapat direvisi melalui alur ini.');
             }
@@ -72,21 +78,24 @@ class BudgetRevisionService
         return hash('sha256', json_encode($attributes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
-    public function submit(Cycle $cycle, int $actor, int $unit, array $inputs, array $expected, string $reason): BudgetRevision
+    public function submit(Cycle $cycle, int $actor, int $unit, array $inputs, array $expected, string $reason, ?int $destination = null): BudgetRevision
     {
         $reason = trim($reason);
         if (mb_strlen($reason) < 5 || mb_strlen($reason) > 1000) $this->fail('Isi alasan revisi (5-1000 karakter).');
 
-        return DB::transaction(function () use ($cycle, $actor, $unit, $inputs, $expected, $reason) {
+        return DB::transaction(function () use ($cycle, $actor, $unit, $inputs, $expected, $reason, $destination) {
             $cycle = $this->lockedCycle($cycle, $actor);
             $this->assertOpen($cycle);
-            $actual = $this->preview->preview($cycle, $actor, $unit, $inputs);
+            $actual = $this->preview->preview($cycle, $actor, $unit, $inputs, $destination);
             if (!$expected || $actual !== $expected) $this->fail('Simulasi berubah. Jalankan simulasi kembali.');
             $rows = array_values(array_filter($actual['rows'], fn ($row) => bccomp($row['difference'], '0', 2) !== 0));
             if (!$rows) $this->fail('Tidak ada perubahan nominal.');
-            $lines = $this->lockedLines($cycle, $unit, array_column($rows, 'id'));
-            if (BudgetRevision::forCycle($cycle)->where('unit_id', $unit)->where('status', 'pending')->exists()) {
-                $this->fail('Masih ada revisi unit ini yang menunggu keputusan.');
+            $lines = $this->lockedLines($cycle, $unit, $rows, $destination);
+            $units = $destination === null ? [$unit] : [$unit, $destination];
+            if (BudgetRevision::forCycle($cycle)->where('status', 'pending')
+                ->where(fn ($query) => $query->whereIn('unit_id', $units)
+                    ->orWhereIn('destination_unit_id', $units))->exists()) {
+                $this->fail('Masih ada revisi pada unit terkait yang menunggu keputusan.');
             }
             foreach ($rows as &$row) {
                 $line = $lines[$row['id']];
@@ -100,7 +109,7 @@ class BudgetRevisionService
             unset($row);
             $revision = BudgetRevision::create([
                 'organization_id' => $cycle->organization_id, 'cycle_id' => $cycle->id, 'unit_id' => $unit,
-                'requested_by' => $actor, 'reason' => $reason, 'rows' => $rows,
+                'destination_unit_id' => $destination, 'requested_by' => $actor, 'reason' => $reason, 'rows' => $rows,
             ]);
             $this->audit->record($cycle->organization_id, $actor, 'budget_revision.submitted', 'budget_revision', $revision->id);
             return $revision;
@@ -121,7 +130,21 @@ class BudgetRevisionService
             }
             if ($decision === 'approved') {
                 $this->assertOpen($cycle);
-                $lines = $this->lockedLines($cycle, (int) $revision->unit_id, array_column($revision->rows, 'id'));
+                $destination = $revision->destination_unit_id === null ? null : (int) $revision->destination_unit_id;
+                $lines = $this->lockedLines($cycle, (int) $revision->unit_id, $revision->rows, $destination);
+                if ($destination !== null) {
+                    $rows = $revision->rows;
+                    $amount = bcsub($rows[0]['baseline'], $rows[0]['proposed'], 2);
+                    $preview = $this->preview->preview($cycle, $actor, (int) $revision->unit_id, [
+                        ['id' => (string) $rows[0]['id'], 'amount' => $amount],
+                        ['id' => (string) $rows[1]['id'], 'amount' => ''],
+                    ], $destination);
+                    foreach ($preview['rows'] as $i => $row) {
+                        if ($row['baseline'] !== $rows[$i]['baseline'] || $row['proposed'] !== $rows[$i]['proposed']) {
+                            $this->fail('Pagu transfer berubah. Ajukan ulang.');
+                        }
+                    }
+                }
                 foreach ($revision->rows as $row) {
                     $line = $lines[$row['id']];
                     if (!hash_equals($row['baseline_hash'], $this->fingerprint($line))) {
