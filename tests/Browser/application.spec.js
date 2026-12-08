@@ -602,22 +602,44 @@ test('budget simulation compares signed IDR amounts without creating or changing
 
 test('budget revision uses existing simulation and independent task review', async ({ page }, info) => {
     test.setTimeout(120000);
+    const selectFixtureCycle = async () => {
+        if (!info.retry) return;
+        const year = info.project.name === 'desktop' ? 2023 : 2024;
+        const cycle = page.getByRole('combobox', { name: 'Siklus RKA' });
+        const value = await cycle.locator('option').filter({ hasText: 'Siklus Ulang ' + info.project.name + ' — ' + year }).getAttribute('value');
+        await cycle.selectOption(value);
+        await expect(cycle).toHaveValue(value);
+        await expect(page.locator('#rka-cycle-context')).toHaveAttribute('data-cycle-id', value);
+    };
     await login(page, 'inbox-maker@example.test');
     await page.goto('/admin/rka-platform-workspace');
+    await selectFixtureCycle();
     const budget = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
     const opener = page.locator('summary').filter({ hasText: /^Simulasi perubahan anggaran$/ });
     await budget.click();
     await opener.click();
     const panel = opener.locator('..');
-    await panel.getByLabel('Unit simulasi', { exact: true }).selectOption({ label: 'Unit Inbox A' });
+    const simulation = panel.locator('form[data-search]');
+    const unit = panel.getByLabel('Unit simulasi', { exact: true });
+    const source = await unit.locator('option').filter({ hasText: /^Unit Inbox A$/ }).getAttribute('value');
+    const selectUnit = async () => {
+        await unit.selectOption(source);
+        await expect(simulation).toHaveAttribute('data-unit', source);
+        await expect(simulation).toHaveAttribute('data-destination', '');
+        await expect(simulation).toHaveAttribute('data-search', '');
+    };
+    const searchFor = async (term) => {
+        const search = panel.getByLabel('Cari baris disetujui', { exact: true });
+        await expect(search).toBeEnabled();
+        await search.fill(term);
+        await expect(simulation).toHaveAttribute('data-search', term);
+    };
+    await selectUnit();
     const name = 'Pagu revisi fiktif ' + info.project.name;
     const reason = 'Revisi kebutuhan ' + info.project.name;
-    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
+    await searchFor(name);
     const line = panel.getByLabel('Anggaran disetujui 1', { exact: true });
     const option = line.locator('option').filter({ hasText: name });
-    // A matching option may already be visible before the debounced search finishes.
-    // Wait for the server-filtered list, then for the selected baseline to render.
-    await expect(line.locator('option')).toHaveCount(2);
     await expect(option).toHaveCount(1);
     await expect(line).toBeEnabled();
     await line.selectOption(await option.getAttribute('value'));
@@ -637,6 +659,7 @@ test('budget revision uses existing simulation and independent task review', asy
     await page.context().clearCookies();
     await login(page, 'inbox-reviewer@example.test');
     await page.goto('/admin/rka-platform-workspace');
+    await selectFixtureCycle();
     const task = page.locator('#rka-my-tasks').getByText(reason, { exact: true }).locator('../..');
     await task.getByRole('button', { name: 'Tinjau revisi', exact: true }).click();
     await expect(row).toBeVisible();
@@ -647,11 +670,8 @@ test('budget revision uses existing simulation and independent task review', asy
     await expect(row).toContainText('Diterapkan');
     await expect(page.locator('#rka-my-tasks').getByText(reason, { exact: true })).toHaveCount(0);
     await opener.click();
-    await panel.getByLabel('Unit simulasi', { exact: true }).selectOption({ label: 'Unit Inbox A' });
-    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
-    // A matching option may already be visible before the debounced search finishes.
-    // Wait for the server-filtered list, then for the selected baseline to render.
-    await expect(line.locator('option')).toHaveCount(2);
+    await selectUnit();
+    await searchFor(name);
     await expect(option).toHaveCount(1);
     await expect(line).toBeEnabled();
     await line.selectOption(await option.getAttribute('value'));
@@ -659,20 +679,21 @@ test('budget revision uses existing simulation and independent task review', asy
     await history.screenshot({ path: info.outputPath('budget-revision-applied.png') });
 
     // Reuse the same simulation and reviewer flow for an inter-unit transfer.
-    await panel.getByLabel('Transfer ke unit lain (opsional)').selectOption({ label: 'Unit Inbox B' });
-    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
-    // A matching option may already be visible before the debounced search finishes.
-    // Wait for the server-filtered list, then for the selected baseline to render.
-    await expect(line.locator('option')).toHaveCount(2);
+    const destination = panel.getByLabel('Transfer ke unit lain (opsional)');
+    const destinationId = await destination.locator('option').filter({ hasText: /^Unit Inbox B$/ }).getAttribute('value');
+    await destination.selectOption(destinationId);
+    await expect(simulation).toHaveAttribute('data-destination', destinationId);
+    await expect(simulation).toHaveAttribute('data-search', '');
+    await expect(panel.getByRole('group', { name: 'Anggaran asal', exact: true })).toBeVisible();
+    await searchFor(name);
     await expect(option).toHaveCount(1);
     await expect(line).toBeEnabled();
     await line.selectOption(await option.getAttribute('value'));
     const destinationName = 'Tujuan transfer fiktif ' + info.project.name;
     await expect(panel.getByRole('group', { name: 'Anggaran asal', exact: true })).toContainText('Nilai disetujui saat ini: Rp 275.000,50');
-    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(destinationName);
+    await searchFor(destinationName);
     const destinationLine = panel.getByLabel('Anggaran disetujui 2', { exact: true });
     const destinationOption = destinationLine.locator('option').filter({ hasText: destinationName });
-    await expect(destinationLine.locator('option')).toHaveCount(2);
     await expect(destinationOption).toHaveCount(1);
     await expect(destinationLine).toBeEnabled();
     await destinationLine.selectOption(await destinationOption.getAttribute('value'));
@@ -695,6 +716,7 @@ test('budget revision uses existing simulation and independent task review', asy
     await page.context().clearCookies();
     await login(page, 'inbox-maker@example.test');
     await page.goto('/admin/rka-platform-workspace');
+    await selectFixtureCycle();
     const transferTask = page.locator('#rka-my-tasks').getByText(transferReason, { exact: true }).locator('../..');
     await transferTask.getByRole('button', { name: 'Tinjau revisi', exact: true }).click();
     await expect(transfer).toBeFocused();

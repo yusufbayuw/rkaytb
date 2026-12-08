@@ -30,7 +30,7 @@
                         <h2 class="text-lg font-semibold">{{ $org->brand_name ?: $org->name }}</h2>
                         <p class="text-sm text-gray-500">RKA white-label · {{ $org->currency }} · {{ $org->timezone }}</p>
                     </div>
-                    <div class="text-sm">Siklus aktif:
+                    <div id="rka-cycle-context" data-cycle-id="{{ $cycleId }}" class="text-sm">Siklus aktif:
                         @if($cycles->count())
                             <select aria-label="Siklus RKA" class="border rounded-lg p-2 dark:bg-gray-900" wire:change="selectCycle($event.target.value)">
                                 @foreach($cycles as $cycle)
@@ -483,6 +483,7 @@
                                     <div class="space-y-3">
                                         <p class="text-sm text-gray-700 dark:text-gray-200">Simulasi saja. Tidak mengubah anggaran. Jika diperlukan, ajukan hasilnya untuk diperiksa secara independen.</p>
                                         <form wire:submit.prevent="simulateBudgetChanges"
+                                            data-search="{{ $budgetSimulationSearch }}" data-unit="{{ $budgetSimulationUnit }}" data-destination="{{ $budgetSimulationDestination }}"
                                             x-on:input="if ($event.target.id !== 'budget-simulation-search') simulationFresh = false"
                                             x-on:change="if ($event.target.id !== 'budget-simulation-search') simulationFresh = false"
                                             class="space-y-3">
@@ -500,7 +501,9 @@
                                                 @if($units->where('active', true)->contains(fn ($unit) => (string) $unit->id !== $budgetSimulationUnit) || $budgetSimulationDestination !== '')
                                                 <div>
                                                     <label class="block text-sm font-medium" for="budget-simulation-destination">Transfer ke unit lain (opsional)</label>
-                                                    <select id="budget-simulation-destination" wire:model.live="budgetSimulationDestination" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                    <select id="budget-simulation-destination" wire:model.live="budgetSimulationDestination"
+                                                        wire:loading.attr="disabled" wire:target="budgetSimulationUnit,budgetSimulationSearch,budgetSimulationLines.0.id,budgetSimulationLines.1.id"
+                                                        class="w-full rounded-lg border p-2 dark:bg-gray-900">
                                                         <option value="">Tidak, revisi dalam unit ini</option>
                                                         @foreach($units->where('active', true) as $unit)
                                                             @if((string) $unit->id !== $budgetSimulationUnit)
@@ -516,7 +519,8 @@
                                                 @endif
                                                 <div>
                                                     <label class="block text-sm font-medium" for="budget-simulation-search">Cari baris disetujui</label>
-                                                    <input id="budget-simulation-search" type="search" wire:model.live.debounce.350ms="budgetSimulationSearch" maxlength="80"
+                                                    <input id="budget-simulation-search" wire:key="simulation-search-{{ $budgetSimulationUnit }}-{{ $budgetSimulationDestination }}" type="search" wire:model.live.debounce.350ms="budgetSimulationSearch" maxlength="80"
+                                                        wire:loading.attr="disabled" wire:target="budgetSimulationUnit,budgetSimulationDestination,budgetSimulationLines.0.id,budgetSimulationLines.1.id"
                                                         placeholder="Nama, kategori, atau #ID" class="w-full rounded-lg border p-2 dark:bg-gray-900" />
                                                     <p class="text-xs text-gray-600 dark:text-gray-300">Menampilkan hingga 30 hasil dan pilihan Anda. Gunakan titik untuk desimal, misalnya 1234.56.</p>
                                                 </div>
