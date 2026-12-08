@@ -137,4 +137,13 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 - Persetujuan memeriksa ulang baseline di dalam transaksi, menerapkan nominal pada baris approved, dan menyiapkan rekonsiliasi draft baru. Rekonsiliasi/closing lama tidak ditimpa. Closing dan revisi pending saling memblokir agar persetujuan tidak berkonflik.
 - Revisi atas baris dengan rincian periode atau pengecualian materialitas aktif ditolak. Tidak mengubah jurnal, Sharing Budget, aturan approval closing, atau buku yang telah diterbitkan.
 - Transfer lintas unit: pilih unit tujuan opsional pada simulasi yang sama, dua baris belanja approved dengan kategori biaya yang telah dipetakan, dan satu nominal. Pagu asal dikurangi dan pagu tujuan ditambah otomatis dengan selisih total nol; kedua unit dicadangkan sampai keputusan. Proses persetujuan dan riwayat tetap sama.
-- Revisi alokasi Sharing Budget dan approval tambahan khusus kebijakan organisasi tetap di luar tahap ini; jangan menambah role atau konfigurasi sebelum kebutuhan operasional jelas.
+- Revisi alokasi Sharing Budget menggunakan workflow existing sebagaimana dijelaskan di bawah. Jangan menambah role atau konfigurasi sebelum kebutuhan operasional jelas.
+
+
+## Revisi Sharing Budget (tahap C4)
+
+- Pilih **Revisi alokasi** pada cost pool yang disetujui di Workspace RKA. Formulir existing memuat nominal, metode, dan bobot. Isi alasan lalu ajukan; tidak ada menu, role, atau aturan approval tambahan.
+- Tahap ini hanya mengubah nominal/metode/bobot dengan daftar penerima positif dan aktif yang sama serta baseline yang dapat dihitung ulang. Pool tanpa driver historis, perubahan penerima, sengketa terbuka, dan periode terkunci ditolak.
+- Versi lama dan hasil usulan tercatat dalam riwayat revisi. Selama pending, perhitungan manajerial menggunakan baseline disetujui, rekonsiliasi diberi blocker, dan closing/publikasi tidak dapat dilakukan.
+- Kebijakan existing tetap berlaku. Untuk impact-based, penilaian formal otomatis dibuat untuk disahkan oleh owner/admin independen. Unit terdampak menyetujui versi baru melalui panel yang sama. Pemeriksa pusat menyetujui setelah persetujuan unit lengkap; untuk kebijakan legacy, review pusat tetap berlaku. Tombol menyertakan versi yang dilihat agar klik lama tidak mengesahkan versi lain.
+- Penolakan/pembatalan mengembalikan versi disetujui beserta jejak persetujuannya; nomor versi usulan yang dibatalkan tidak digunakan kembali. Rekonsiliasi draft disiapkan ulang tanpa mengesahkan jurnal, closing atau buku secara otomatis.

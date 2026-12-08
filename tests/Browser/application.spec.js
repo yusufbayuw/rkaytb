@@ -705,6 +705,47 @@ test('budget revision uses existing simulation and independent task review', asy
     await history.screenshot({ path: info.outputPath('budget-transfer-applied.png') });
 });
 
+test('sharing revision keeps approved baseline and uses existing review inbox', async ({ page }, info) => {
+    test.setTimeout(120000);
+    await login(page, 'inbox-maker@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const budget = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    const sharing = page.locator('summary').filter({ hasText: /^Pengaturan Sharing Budget$/ });
+    const panel = sharing.locator('..');
+    await budget.click();
+    await sharing.click();
+    const name = 'Biaya bersama fiktif ' + info.project.name;
+    const reason = 'Penyesuaian biaya ' + info.project.name;
+    const row = panel.getByRole('article').filter({ has: page.getByText(name, { exact: true }) });
+    await expect(row).toContainText('Nominal: 120.000,00');
+    await row.getByRole('button', { name: 'Revisi alokasi', exact: true }).click();
+    await expect(panel.getByRole('heading', { name: 'Revisi Sharing Budget: ' + name })).toBeVisible();
+    await panel.getByLabel('Nominal usulan', { exact: true }).fill('150000.00');
+    await panel.getByLabel('Alasan revisi Sharing Budget', { exact: true }).fill(reason);
+    await panel.getByRole('button', { name: 'Ajukan revisi alokasi', exact: true }).click();
+    await expect(row).toContainText('Revisi menunggu keputusan');
+    await expect(row).toContainText('Pagu berlaku: 120.000,00');
+    await expect(row).toContainText('50.000,00');
+    await expect(row).toContainText('100.000,00');
+    await expect(row.getByRole('button', { name: 'Setujui Alokasi', exact: true })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Batalkan revisi', exact: true })).toBeVisible();
+    await page.context().clearCookies();
+    await login(page, 'inbox-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const task = page.locator('#rka-my-tasks').getByText(name, { exact: true }).locator('../..');
+    await task.getByRole('button', { name: 'Tinjau alokasi', exact: true }).click();
+    await expect(row).toBeVisible();
+    await expect(row).toBeFocused();
+    await row.getByRole('button', { name: 'Setujui Alokasi', exact: true }).click();
+    await expect(row).toContainText('Disetujui');
+    await expect(row).toContainText('Nominal: 150.000,00');
+    await expect(row.getByText('Pagu berlaku:', { exact: false })).toHaveCount(0);
+    await expect(task).toHaveCount(0);
+    await row.getByText('Riwayat revisi', { exact: true }).click();
+    await expect(row).toContainText('Diterapkan');
+    await row.screenshot({ path: info.outputPath('sharing-revision-applied.png') });
+});
+
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {
     await login(page, 'finance@example.test');
     await rkaCategory(page, 'Gaji');

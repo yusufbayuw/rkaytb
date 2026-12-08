@@ -32,10 +32,10 @@ class FinancialApprovalService
         });
     }
 
-    public function approvePool(SharedPool $pool, int $reviewerId): SharedPool
+    public function approvePool(SharedPool $pool, int $reviewerId, ?int $expectedVersion = null): SharedPool
     {
         $this->access->requireRole($pool->organization_id, $reviewerId, ['owner','admin','finance']);
-        return DB::transaction(function () use ($pool, $reviewerId) {
+        return DB::transaction(function () use ($pool, $reviewerId, $expectedVersion) {
             $locked = SharedPool::query()->lockForUpdate()->findOrFail($pool->id);
             if (Cycle::where('organization_id', $locked->organization_id)->whereKey($locked->cycle_id)
                 ->where('status', 'draft')->doesntExist()) {
@@ -48,7 +48,16 @@ class FinancialApprovalService
                 throw new AuthorizationException('Penyusun alokasi tidak boleh menyetujui hasilnya sendiri.');
             }
             $cycle = Cycle::where('organization_id', $locked->organization_id)
-                ->whereKey($locked->cycle_id)->firstOrFail();
+                ->whereKey($locked->cycle_id)->lockForUpdate()->firstOrFail();
+            if ($cycle->status !== 'draft') {
+                throw ValidationException::withMessages(['pool' => 'Periode sudah ditutup.']);
+            }
+            $revisions = app(SharedPoolRevisionService::class);
+            $revision = $revisions->pending($locked);
+            if (($revision || $expectedVersion !== null) && $expectedVersion !== (int) $locked->version) {
+                throw ValidationException::withMessages(['pool' => 'Versi alokasi berubah. Buka kembali sebelum menyetujui.']);
+            }
+            if ($revision) $revisions->assertCurrent($revision, $locked, $cycle);
             // Re-check amount, all recipients, versioned signatures and disputes under lock.
             app(SharedPoolUnitConsentService::class)->requireAll($locked, $cycle);
             $consentingReviewer = DB::table('rka_shared_pool_unit_consents')
@@ -59,6 +68,7 @@ class FinancialApprovalService
             }
             $locked->update(['status' => 'approved', 'approved_by' => $reviewerId, 'approved_at' => now()]);
             $this->audit->record($locked->organization_id, $reviewerId, 'shared_pool.approved', 'shared_pool', $locked->id);
+            if ($revision) $revisions->approved($revision, $locked, $cycle, $reviewerId);
             return $locked;
         });
     }

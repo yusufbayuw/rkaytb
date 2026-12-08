@@ -71,6 +71,8 @@
                                 <button type="button" wire:click="focusBudgetReview({{ $task['id'] }})" class="min-h-11 rounded-lg border px-3 py-2 font-medium">Tinjau anggaran</button>
                             @elseif($task['action'] === 'review_budget_revision')
                                 <x-filament::button type="button" color="gray" wire:click="focusBudgetRevision({{ $task['id'] }})">Tinjau revisi</x-filament::button>
+                            @elseif($task['action'] === 'review_sharing_pool')
+                                <x-filament::button type="button" color="gray" wire:click="focusSharingPool({{ $task['id'] }})">Tinjau alokasi</x-filament::button>
                             @elseif($task['action'] === 'accept_invite')
                                 <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
                             @else
@@ -422,6 +424,7 @@
                         @endif
                     </details>
                     <details wire:ignore.self x-data x-on:rka-budget-revision-focused.window="$el.open = true"
+                        x-on:rka-sharing-pool-focused.window="$el.open = true"
                         x-on:rka-budget-review-focused.window="
                             const id = $event.detail.id;
                             $el.open = true;
@@ -671,37 +674,119 @@
                                     <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan draf anggaran</button>
                                 </form>
                             </details>
-                            <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+                            <details wire:ignore.self x-data
+                                x-on:rka-sharing-revision-editing.window="$el.open = true; $nextTick(() => document.getElementById('pool-amount')?.focus())"
+                                x-on:rka-sharing-pool-focused.window="$el.open = true; $nextTick(() => document.getElementById('sharing-pool-' + $event.detail.id)?.focus())"
+                                class="rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="min-h-11 cursor-pointer py-2 font-medium">Pengaturan Sharing Budget</summary>
+                                @if($cycleCurrent?->status === 'draft')
                                 <form wire:submit.prevent="createPool" class="space-y-2">
-                                    <h3 class="font-medium">Cost Pool dan Alokasi</h3>
-                                    <input wire:model="poolCode" placeholder="Kode cost pool" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <input wire:model="poolName" placeholder="Nama kelompok biaya" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <input wire:model="poolAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <select wire:model="poolMethod" class="w-full border rounded-lg p-2 dark:bg-gray-900">
+                                    <h3 class="font-medium">{{ $poolRevisionId ? 'Revisi Sharing Budget: '.$poolName : 'Cost Pool dan Alokasi' }}</h3>
+                                    @if($poolRevisionId)
+                                        <p class="text-xs text-gray-600 dark:text-gray-300">Ubah nominal atau bobot pada penerima yang sama. Alokasi sebelumnya tetap berlaku sampai revisi disetujui.</p>
+                                    @else
+                                        <input wire:model="poolCode" placeholder="Kode cost pool" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                        <input wire:model="poolName" placeholder="Nama kelompok biaya" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                    @endif
+                                    <label for="pool-amount" class="block text-sm font-medium">{{ $poolRevisionId ? 'Nominal usulan' : 'Nominal pool' }}</label>
+                                    <input id="pool-amount" wire:model="poolAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                    <select aria-label="Metode alokasi" wire:model.live="poolMethod" class="w-full border rounded-lg p-2 dark:bg-gray-900">
                                         <option value="equal">Bobot sama</option>
                                         <option value="weighted">Bobot sesuai nilai yang diisi</option>
                                     </select>
-                                    <p class="text-xs text-gray-500">Masukkan bobot positif untuk unit penerima. Nilai 0/tidak diisi berarti bukan penerima.</p>
+                                    @if(!$poolRevisionId)
+                                        <p class="text-xs text-gray-500">Masukkan bobot positif untuk unit penerima. Nilai 0/tidak diisi berarti bukan penerima.</p>
+                                    @endif
                                     @foreach($units as $unit)
-                                        <div class="flex gap-2 items-center text-sm">
-                                            <label class="flex-1">{{ $unit->name }}</label>
-                                            <input wire:model="poolDrivers.{{ $unit->id }}" type="number" min="0" step="0.001"
-                                                placeholder="Bobot" class="w-24 border rounded-lg p-2 dark:bg-gray-900" />
-                                        </div>
+                                        @if(!$poolRevisionId || array_key_exists($unit->id, $poolDrivers))
+                                            <div class="flex gap-2 items-center text-sm">
+                                                <label for="pool-driver-{{ $unit->id }}" class="flex-1">{{ $unit->name }}</label>
+                                                @if(!$poolRevisionId || $poolMethod === 'weighted')
+                                                    <input id="pool-driver-{{ $unit->id }}" wire:model="poolDrivers.{{ $unit->id }}" type="number" min="0" step="0.001"
+                                                        placeholder="Bobot" class="w-24 border rounded-lg p-2 dark:bg-gray-900" />
+                                                @else
+                                                    <span class="text-gray-500">Bobot sama</span>
+                                                @endif
+                                            </div>
+                                        @endif
                                     @endforeach
-                                    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Alokasi Draft</button>
+                                    @if($poolRevisionId)
+                                        <label for="pool-revision-reason" class="block text-sm font-medium">Alasan revisi Sharing Budget</label>
+                                        <textarea id="pool-revision-reason" wire:model="poolRevisionReason" rows="2" maxlength="1000" class="w-full rounded-lg border p-2 dark:bg-gray-900"></textarea>
+                                        <div class="flex flex-wrap gap-2">
+                                            <x-filament::button type="submit" wire:loading.attr="disabled" wire:target="createPool">Ajukan revisi alokasi</x-filament::button>
+                                            <x-filament::button type="button" color="gray" wire:click="resetPoolForm">Batal</x-filament::button>
+                                        </div>
+                                    @else
+                                        <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Alokasi Draft</button>
+                                    @endif
+                                    @foreach($errors->getMessages() as $field => $messages)
+                                        @if(str_starts_with($field, 'pool') || in_array($field, ['amount','drivers','method','impact']))
+                                            @foreach($messages as $message)<p class="text-sm text-danger-600" role="alert">{{ $message }}</p>@endforeach
+                                        @endif
+                                    @endforeach
                                 </form>
+                                @endif
                                 <div class="mt-4 space-y-2">
                                     <h4 class="font-medium text-sm">Cost Pool</h4>
                                     @foreach($pools as $pool)
-                                        <div class="border-b dark:border-gray-600 py-2 text-sm">
-                                            <strong>{{ $pool->name }}</strong> · {{ $pool->amount }} ({{ $pool->status }})
-                                            <p class="text-xs text-gray-500 break-all">{{ json_encode($pool->allocations) }}</p>
-                                            @if($pool->status === 'draft' && $pool->created_by !== auth()->id())
-                                                <button wire:click="approvePool({{ $pool->id }})" class="border rounded px-2 py-1">Setujui Alokasi</button>
+                                        @php
+                                            $revision = $pendingPoolRevisions->get($pool->id);
+                                            $review = $poolRevisionReview[$pool->id] ?? null;
+                                            $classification = $review['assessment'] ?? null;
+                                        @endphp
+                                        <article id="sharing-pool-{{ $pool->id }}" tabindex="-1" wire:key="sharing-pool-{{ $pool->id }}" class="space-y-2 rounded-lg border p-3 text-sm dark:border-gray-600">
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                                <strong>{{ $pool->name }}</strong>
+                                                <x-filament::badge :color="$pool->status === 'approved' ? 'success' : 'warning'">{{ $revision ? 'Revisi menunggu keputusan' : ($pool->status === 'approved' ? 'Disetujui' : 'Draf') }}</x-filament::badge>
+                                            </div>
+                                            <p>Nominal: {{ \App\Support\RkaDecimal::display($pool->amount) }} · v{{ $pool->version }}</p>
+                                            @if($revision)
+                                                <p class="text-xs font-medium">Pagu berlaku: {{ \App\Support\RkaDecimal::display($revision->baselinePool()->amount) }} · v{{ $revision->baselinePool()->version }}</p>
+                                                <p class="break-words">{{ $revision->reason }}</p>
+                                                <p class="text-xs text-gray-600 dark:text-gray-300">{{ $review['message'] ?? 'Menunggu keputusan.' }}</p>
                                             @endif
-                                        </div>
+                                            <div class="space-y-1 text-xs">
+                                                @foreach($pool->allocations ?? [] as $unitId => $allocated)
+                                                    <div class="flex justify-between gap-2">
+                                                        <span>{{ $units->firstWhere('id', $unitId)?->name ?? 'Unit #'.$unitId }}</span>
+                                                        <span>
+                                                            @if($revision){{ \App\Support\RkaDecimal::display($revision->baselinePool()->allocations[$unitId] ?? '0.00') }} → @endif
+                                                            {{ \App\Support\RkaDecimal::display($allocated) }}
+                                                        </span>
+                                                    </div>
+                                                @endforeach
+                                            </div>
+                                            @if($cycleCurrent?->status === 'draft')
+                                                <div class="flex flex-wrap gap-2">
+                                                    @if($pool->status === 'approved' && !empty($pool->drivers))
+                                                        <x-filament::button type="button" color="gray" wire:click="beginPoolRevision({{ $pool->id }})">Revisi alokasi</x-filament::button>
+                                                    @elseif($pool->status === 'draft' && (int) $pool->created_by !== (int) auth()->id())
+                                                        @if($revision && $isManager && $classification?->status === 'draft' && (int) $classification->prepared_by !== (int) auth()->id())
+                                                            <x-filament::button type="button" wire:click="approveSharingImpact({{ $classification->id }})">Sahkan klasifikasi</x-filament::button>
+                                                        @elseif(!$revision || ($review['ready'] ?? false))
+                                                            <button type="button" wire:click="approvePool({{ $pool->id }}, {{ $pool->version }})" class="border rounded px-2 py-1">Setujui Alokasi</button>
+                                                        @endif
+                                                    @endif
+                                                    @if($revision)
+                                                        <x-filament::button type="button" color="gray" wire:click="withdrawPoolRevision({{ $pool->id }}, {{ $revision->id }})" wire:confirm="Hentikan revisi ini dan kembalikan alokasi sebelumnya?">{{ (int) $revision->requested_by === (int) auth()->id() ? 'Batalkan revisi' : 'Tolak revisi' }}</x-filament::button>
+                                                    @endif
+                                                </div>
+                                            @endif
+                                            @if($poolRevisionHistory->has($pool->id))
+                                                <details class="text-xs">
+                                                    <summary class="cursor-pointer py-1 font-medium">Riwayat revisi</summary>
+                                                    @foreach($poolRevisionHistory->get($pool->id) as $past)
+                                                        <div class="border-t py-2 dark:border-gray-600">
+                                                            <p>v{{ $past->version }} · {{ match($past->status) {'approved' => 'Diterapkan', 'pending' => 'Menunggu', 'cancelled' => 'Dibatalkan', 'rejected' => 'Ditolak', default => $past->status} }} · {{ \App\Support\RkaDecimal::display($past->baseline['amount']) }} → {{ \App\Support\RkaDecimal::display($past->proposed['amount']) }}</p>
+                                                            <p class="break-words">{{ $past->reason }}</p>
+                                                            <p>Pengusul: {{ $users->firstWhere('id', $past->requested_by)?->name ?? '#'.$past->requested_by }} · {{ $past->created_at->format('d M Y H:i') }}</p>
+                                                            @if($past->decided_by)<p>Keputusan: {{ $users->firstWhere('id', $past->decided_by)?->name ?? '#'.$past->decided_by }} · {{ $past->decided_at?->format('d M Y H:i') }}</p>@endif
+                                                        </div>
+                                                    @endforeach
+                                                </details>
+                                            @endif
+                                        </article>
                                     @endforeach
                                 </div>
                                 <p class="mt-3 text-xs text-gray-500">Alokasi ini adalah rencana manajerial, bukan posting jurnal ke sistem keuangan.</p>
@@ -893,7 +978,7 @@
                                 <div><label class="block text-xs">Alokasi</label>
                                     <select wire:model="impactPoolId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
                                         <option value="">Pilih pool draft</option>
-                                        @foreach($pools->where('status','draft') as $pool)<option value="{{ $pool->id }}">{{ $pool->name }} · v{{ $pool->version }}</option>@endforeach
+                                        @foreach($pools->where('status','draft')->reject(fn ($pool) => $pendingPoolRevisions->has($pool->id)) as $pool)<option value="{{ $pool->id }}">{{ $pool->name }} · v{{ $pool->version }}</option>@endforeach
                                     </select>
                                 </div>
                                 <div><label class="block text-xs">Jenis perubahan</label>
@@ -924,7 +1009,7 @@
                             <div class="mt-3 border-b dark:border-gray-700 py-2 text-sm">
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span>Pool #{{ $assessment->pool_id }} · versi {{ $assessment->pool_version }} · {{ $assessment->change_type }} / {{ $assessment->review_tier }} · {{ $assessment->status }}</span>
-                                    @if($isManager && $assessment->status === 'draft' && $assessment->prepared_by !== auth()->id() && $cycleCurrent->status === 'draft')
+                                    @if($isManager && $assessment->status === 'draft' && (int) $assessment->prepared_by !== (int) auth()->id() && $cycleCurrent->status === 'draft' && !$pendingPoolRevisions->has($assessment->pool_id) && $pools->contains(fn ($pool) => (int) $pool->id === (int) $assessment->pool_id && $pool->status === 'draft' && (int) $pool->version === (int) $assessment->pool_version))
                                         <button type="button" wire:click="approveSharingImpact({{ $assessment->id }})" class="border rounded px-2 py-1">Sahkan Klasifikasi</button>
                                     @endif
                                 </div>
@@ -967,11 +1052,14 @@
                 @if($requiresUnitConsent && $unitConsentPools->count())
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Persetujuan Sharing Budget untuk Unit Saya</summary>
+                        @error('pool') <p class="mt-2 text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                        @error('impact') <p class="mt-2 text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                         <p class="text-xs text-gray-500 mt-2">Penanggung jawab unit menyetujui hanya biaya yang dibebankan ke unitnya. Persetujuan berlaku untuk satu versi hasil alokasi; perubahan bobot, nominal atau penerima mengharuskan persetujuan ulang. Jika tidak sesuai, ajukan sengketa.</p>
                         <div class="mt-3 space-y-2">
                             @foreach($unitConsentPools as $pool)
                                 <div class="border-b dark:border-gray-700 py-2 flex flex-wrap gap-2 items-center justify-between text-sm">
-                                    <span>{{ $pool->name }} · Versi {{ $pool->version }} · Dibebankan {{ ($pool->allocations ?? [])[(string)$myUnitId] ?? '-' }} · {{ $pool->status }}</span>
+                                    @php $revision = $pendingPoolRevisions->get($pool->id); @endphp
+                                    <span>{{ $pool->name }} · Versi {{ $pool->version }} · @if($revision) Berlaku {{ $revision->baselinePool()->allocations[$myUnitId] ?? '-' }} → Usulan {{ $pool->allocations[$myUnitId] ?? '-' }} @else Dibebankan {{ $pool->allocations[$myUnitId] ?? '-' }} @endif · {{ $revision ? 'Menunggu keputusan' : $pool->status }}</span>
                                     @php $assessment = $myImpactAssessmentByPool[$pool->id] ?? null; @endphp
                                     @if(($cycleCurrent->settings['sharing_unit_approval_policy'] ?? '') === 'impact_based' && (!$assessment || $assessment->status !== 'approved'))
                                         <span class="text-gray-500">Menunggu penilaian dampak independen</span>
@@ -980,7 +1068,7 @@
                                     @elseif(in_array($pool->id, $signedPoolIds))
                                         <span class="font-medium text-green-700">{{ $assessment && $assessment->review_tier === 'review' ? 'Review diakui unit' : 'Disetujui unit' }}</span>
                                     @elseif($pool->status === 'draft' && $cycleCurrent?->status === 'draft' && $pool->created_by !== auth()->id())
-                                        <button type="button" wire:click="consentSharedPool({{ $pool->id }})" class="border rounded px-3 py-1">{{ $assessment && $assessment->review_tier === 'review' ? 'Konfirmasi Review' : 'Setujui untuk Unit Saya' }}</button>
+                                        <button type="button" wire:click="consentSharedPool({{ $pool->id }}, {{ $pool->version }})" class="border rounded px-3 py-1">{{ $assessment && $assessment->review_tier === 'review' ? 'Konfirmasi Review' : 'Setujui untuk Unit Saya' }}</button>
                                     @endif
                                 </div>
                             @endforeach

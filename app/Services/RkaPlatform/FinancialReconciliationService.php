@@ -312,7 +312,15 @@ class FinancialReconciliationService
             if ($usedExceptionMinor > $limit) $block('EXCEPTION_AGGREGATE_EXCEEDS_POLICY');
         }
         if (!$budgetCount) $block('NO_APPROVED_BUDGET');
+        $poolRevisions = \App\Models\RkaPlatform\SharedPoolRevision::forCycle($cycle)
+            ->where('status', 'pending')->get()->keyBy('pool_id');
         foreach ($pools as $pool) {
+            // Until reapproval, show the last approved amount, not the proposed allocation.
+            // Pending proposals still block closing/publication and change the source hash.
+            if ($revision = $poolRevisions->get($pool->id)) {
+                $block('PENDING_SHARING_REVISION', (string)$pool->id);
+                $pool = $revision->baselinePool();
+            }
             if ($pool->status !== 'approved' || !is_array($pool->allocations) || !$pool->allocations) {
                 $block('UNAPPROVED_OR_EMPTY_POOL', (string)$pool->id); continue;
             }

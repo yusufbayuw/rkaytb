@@ -6,13 +6,13 @@ use App\Models\User;
 use App\Models\RkaPlatform\{
     Organization, Membership, Unit, Cycle, BudgetLine, SharedPool, Question,
     QuestionInstance, Invitation, Answer, Synthesis, BookTemplate, Book, BookSection,
-    JournalBatch, NarrativeConflict, ApprovalPolicy, ApprovalRequest, BudgetRevision
+    JournalBatch, NarrativeConflict, ApprovalPolicy, ApprovalRequest, BudgetRevision, SharedPoolRevision
 };
 use App\Services\RkaPlatform\{
     TenantAccess, AuditTrail, ContributionService, QuestionRules,
     SharedCostAllocator, JournalSpreadsheetImporter, BookPublishingService, FinancialApprovalService,
     EvidenceService, FinancialReconciliationService, FinancialClosingService,
-    MaterialityExceptionService, OrganizationRoleCatalog, SharingImpactGovernance, BudgetRevisionService
+    MaterialityExceptionService, OrganizationRoleCatalog, SharingImpactGovernance, BudgetRevisionService, SharedPoolRevisionService
 };
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\DB;
@@ -96,6 +96,11 @@ class RkaPlatformWorkspace extends Page
     public string $poolAmount = '';
     public string $poolMethod = 'equal';
     public array $poolDrivers = [];
+    #[Locked]
+    public ?int $poolRevisionId = null;
+    #[Locked]
+    public string $poolRevisionHash = '';
+    public string $poolRevisionReason = '';
     public ?int $impactPoolId = null;
     public string $impactChangeType = 'baseline';
     public string $impactTier = 'approve';
@@ -643,11 +648,66 @@ class RkaPlatformWorkspace extends Page
         \Filament\Notifications\Notification::make()->success()->title('Baris anggaran draft dibuat.')->send();
     }
 
+    public function beginPoolRevision(int $id): void
+    {
+        $cycle = $this->cycle();
+        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance']);
+        app(SharedPoolRevisionService::class)->assertOpen($cycle);
+        $pool = SharedPool::where('organization_id', $cycle->organization_id)->where('cycle_id', $cycle->id)
+            ->where('status', 'approved')->findOrFail($id);
+        $consent = app(\App\Services\RkaPlatform\SharedPoolUnitConsentService::class);
+        $consent->requireAll($pool, $cycle);
+        $affected = $consent->affectedUnitIds($pool);
+        $this->poolRevisionId = $pool->id;
+        $this->poolRevisionHash = $consent->allocationHash($pool);
+        $this->poolCode = $pool->code;
+        $this->poolName = $pool->name;
+        $this->poolAmount = (string) $pool->amount;
+        $this->poolMethod = $pool->method;
+        $this->poolDrivers = array_intersect_key($pool->drivers, array_flip($affected));
+        $this->poolRevisionReason = '';
+        $this->resetValidation();
+        $this->dispatch('rka-sharing-revision-editing');
+    }
+
+    public function resetPoolForm(): void
+    {
+        $this->reset('poolRevisionId', 'poolRevisionHash', 'poolRevisionReason',
+            'poolCode', 'poolName', 'poolAmount', 'poolMethod', 'poolDrivers');
+        $this->resetValidation();
+    }
+
+    public function withdrawPoolRevision(int $poolId, int $revisionId): void
+    {
+        $this->resetValidation('poolRevision');
+        app(SharedPoolRevisionService::class)->withdraw($this->cycle(), $poolId, $revisionId, (int) auth()->id());
+        \Filament\Notifications\Notification::make()->success()->title('Revisi dihentikan. Alokasi disetujui dipulihkan.')->send();
+    }
+
+    public function focusSharingPool(int $id): void
+    {
+        $cycle = $this->cycle();
+        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance']);
+        SharedPool::where('organization_id', $cycle->organization_id)->where('cycle_id', $cycle->id)
+            ->where('status', 'draft')->where('created_by', '!=', auth()->id())->findOrFail($id);
+        $this->dispatch('rka-sharing-pool-focused', id: $id);
+    }
+
     public function createPool(): void
     {
         $this->access()->requireRole($this->orgId(), (int)auth()->id(), ['owner','admin','finance']);
         $cycle = $this->cycle();
         if ($cycle->status !== 'draft') throw ValidationException::withMessages(['cycle' => 'Siklus sudah ditutup.']);
+        if ($this->poolRevisionId !== null) {
+            $this->validate(['poolAmount' => 'required|string|max:18', 'poolMethod' => 'required|in:equal,weighted',
+                'poolDrivers' => 'required|array', 'poolDrivers.*' => 'nullable|numeric|min:0',
+                'poolRevisionReason' => 'required|string|min:5|max:1000']);
+            app(SharedPoolRevisionService::class)->submit($cycle, $this->poolRevisionId, (int) auth()->id(),
+                $this->poolAmount, $this->poolMethod, $this->poolDrivers, $this->poolRevisionReason, $this->poolRevisionHash);
+            $this->resetPoolForm();
+            \Filament\Notifications\Notification::make()->success()->title('Revisi diajukan. Alokasi lama tetap menjadi acuan.')->send();
+            return;
+        }
         $this->validate(['poolName' => 'required|max:160', 'poolCode' => 'required|max:70',
             'poolAmount' => 'required|numeric|min:0', 'poolMethod' => 'required|in:equal,weighted']);
         $drivers = array_filter($this->poolDrivers, fn ($value) => is_numeric($value) && (float)$value > 0);
@@ -776,11 +836,11 @@ class RkaPlatformWorkspace extends Page
         \Filament\Notifications\Notification::make()->success()->title('Anggaran disetujui.')->send();
     }
 
-    public function approvePool(int $id): void
+    public function approvePool(int $id, ?int $version = null): void
     {
         $pool = SharedPool::query()->where('organization_id', $this->orgId())
             ->where('cycle_id', $this->cycle()->id)->findOrFail($id);
-        app(FinancialApprovalService::class)->approvePool($pool, (int)auth()->id());
+        app(FinancialApprovalService::class)->approvePool($pool, (int)auth()->id(), $version);
         $this->prepareFinancialDraft();
         \Filament\Notifications\Notification::make()->success()->title('Alokasi disetujui.')->send();
     }
@@ -842,12 +902,12 @@ class RkaPlatformWorkspace extends Page
         \Filament\Notifications\Notification::make()->success()->title('Eskalasi disahkan dengan dua pengambil keputusan.')->send();
     }
 
-    public function consentSharedPool(int $id): void
+    public function consentSharedPool(int $id, ?int $version = null): void
     {
         $pool = SharedPool::query()->where('organization_id', $this->orgId())
             ->where('cycle_id', $this->cycle()->id)->findOrFail($id);
         app(\App\Services\RkaPlatform\SharedPoolUnitConsentService::class)
-            ->sign($pool, (int)auth()->id());
+            ->sign($pool, (int)auth()->id(), $version);
         \Filament\Notifications\Notification::make()->success()->title('Persetujuan unit untuk versi alokasi ini tercatat.')->send();
     }
 
@@ -1169,7 +1229,8 @@ class RkaPlatformWorkspace extends Page
             'instances' => collect(), 'invitations' => collect(), 'answers' => collect(), 'syntheses' => collect(),
             'books' => collect(), 'bookSections' => collect(), 'templates' => collect(),
             'budgets' => collect(), 'budgetSimulationChoices' => collect(), 'budgetDestinationChoices' => collect(),
-            'budgetRevisions' => collect(), 'moreBudgetRevisions' => false, 'pools' => collect(), 'batches' => collect(), 'conflicts' => collect(),
+            'budgetRevisions' => collect(), 'moreBudgetRevisions' => false, 'pools' => collect(),
+            'poolRevisionHistory' => collect(), 'pendingPoolRevisions' => collect(), 'poolRevisionReview' => [], 'batches' => collect(), 'conflicts' => collect(),
             'myTasks' => [],
         ];
         if (!$this->organizationId) return $data;
@@ -1212,6 +1273,12 @@ class RkaPlatformWorkspace extends Page
             }
             $membership = $this->access()->membership($orgId, (int)auth()->id());
             $data['myUnitId'] = $membership->unit_id;
+            if ($data['isFinance'] || ($data['requiresUnitConsent'] && in_array('unit_manager', $membership->roles ?? [], true))) {
+                $data['pendingPoolRevisions'] = SharedPoolRevision::forCycle($cycle)->where('status', 'pending')->get()->keyBy('pool_id');
+            }
+            if ($data['isFinance']) {
+                $data['poolRevisionHistory'] = SharedPoolRevision::forCycle($cycle)->latest('version')->get()->groupBy('pool_id');
+            }
             if ($data['requiresUnitConsent'] && in_array('unit_manager', $membership->roles ?? [], true)
                 && $membership->unit_id !== null) {
                 $unitId = (int)$membership->unit_id;
@@ -1344,6 +1411,23 @@ class RkaPlatformWorkspace extends Page
             }
             $data['pools'] = $data['isFinance'] ? SharedPool::where('organization_id', $orgId)
                 ->where('cycle_id', $cycle->id)->orderByDesc('id')->get() : collect();
+            foreach ($data['pools'] as $pool) {
+                if (!$data['pendingPoolRevisions']->has($pool->id)) continue;
+                $assessment = app(SharingImpactGovernance::class)->forPool($pool);
+                $message = 'Siap ditinjau oleh pemeriksa independen.';
+                $ready = false;
+                try {
+                    $consentSvc->requireAll($pool, $cycle);
+                    $ready = !DB::table('rka_shared_pool_unit_consents')->where('pool_id', $pool->id)
+                        ->where('pool_version', $pool->version)->where('approved_by', auth()->id())->exists();
+                    if (!$ready) $message = 'Menunggu pemeriksa pusat yang bukan penanda tangan unit.';
+                } catch (ValidationException $e) {
+                    $message = collect($e->errors())->flatten()->first() ?? 'Persetujuan belum lengkap.';
+                }
+                $data['poolRevisionReview'][$pool->id] = [
+                    'ready' => $ready, 'assessment' => $assessment, 'message' => $message,
+                ];
+            }
             $budgetProfile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycle) ?? null;
             if ($data['isFinance'] && is_array($budgetProfile)) {
                 $data['budgetPreview'] = app(\App\Services\RkaPlatform\BudgetSummaryService::class)->preview($cycle, $budgetProfile);

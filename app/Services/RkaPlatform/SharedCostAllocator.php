@@ -84,6 +84,9 @@ class SharedCostAllocator
             if ($locked->status !== 'draft' || $cycle->status !== 'draft') {
                 throw ValidationException::withMessages(['pool' => 'Alokasi atau siklus sudah disahkan; tidak dapat ditimpa.']);
             }
+            if (app(SharedPoolRevisionService::class)->pending($locked)) {
+                throw ValidationException::withMessages(['pool' => 'Draf revisi sudah diajukan; batalkan sebelum menghitung ulang.']);
+            }
             $results = $this->preview($locked);
             $locked->update(['allocations' => $results, 'version' => $locked->version + 1]);
             $audit->record($locked->organization_id, $userId, 'shared_pool.calculated',
