@@ -703,7 +703,12 @@ class RkaPlatformPlanningBookTest extends TestCase
         $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
         $published=$svc->publish($book,$users['publisher']->id,$expected)->fresh();
         $saved=$published->snapshot;
-        $this->assertSame($cash,$saved['financial_report']['cash_projection']);
+        // MySQL normalizes object key order; preserve strict types and ordered table rows.
+        $canonical = fn (array $value) => BookPublishingService::snapshotHash([
+            'document_kind'=>'planning','reporting_schema_version'=>10,'cash_projection'=>$value,
+        ]);
+        $this->assertSame($canonical($cash),$canonical($saved['financial_report']['cash_projection']));
+        $this->assertSame($cash['tables'][0]['rows'],$saved['financial_report']['cash_projection']['tables'][0]['rows']);
         $pdf=$this->bytes($published,'pdf');
         $this->assertStringStartsWith('%PDF-',$pdf);
         if (getenv('RKA_EXPORT_QA')==='1') {
