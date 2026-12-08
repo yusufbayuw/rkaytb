@@ -70,6 +70,72 @@ class BookAutoContentService
         return null;
     }
 
+    /** Print the wide financial report in readable groups; the workbook keeps all columns. */
+    public function printTables(string $type, array $snapshot): array
+    {
+        $table = $this->table($type, $snapshot);
+        if (!$table) return [];
+        if (($snapshot['reporting_schema_version'] ?? 1) < 3) return [$table];
+        if (in_array($type, ['unit_budget', 'unit_kpi'], true)) {
+            $tables = [];
+            foreach ([
+                ['Anggaran dan Sharing Budget', [0, 1, 2, 3]],
+                ['Surplus dan deviasi', [0, 4, 5, 6]],
+                ['Surplus tanpa kategori pendapatan pengecualian', [0, 7, 8]],
+            ] as [$title, $columns]) {
+                $tables[] = [
+                    'title' => $title,
+                    'headers' => array_map(fn ($i) => $table['headers'][$i], $columns),
+                    'rows' => array_map(fn ($row) => array_map(fn ($i) => $row[$i], $columns), $table['rows']),
+                    'money_columns' => range(1, count($columns) - 1),
+                ];
+            }
+            return $tables;
+        }
+        $table['money_columns'] = match ($type) { 'consolidated' => [1], 'shared_cost' => [4], default => [] };
+        return [$table];
+    }
+
+    /** Only frozen, approved budget schedules; never read live budgets or infer a monthly target. */
+    public function timeline(array $snapshot): ?array
+    {
+        if (($snapshot['reporting_schema_version'] ?? 1) < 3) return null;
+        $period = $snapshot['financial_report']['period'] ?? [];
+        if (count($period) !== 2) return null;
+        $cycle = new \App\Models\RkaPlatform\Cycle(['starts_on' => $period[0], 'ends_on' => $period[1]]);
+        $names = [];
+        foreach ($snapshot['units'] ?? [] as $unit) $names[(string) $unit['id']] = $unit['name'];
+        $rows = [];
+        $planned = $missing = $invalid = 0;
+        foreach ($snapshot['budgets'] ?? [] as $budget) {
+            $unit = $names[(string) ($budget['unit_id'] ?? '')] ?? 'Tanpa unit';
+            $name = implode(' · ', array_filter([$budget['account_code'] ?? '', $budget['name'] ?? ''], fn ($value) => $value !== ''));
+            $raw = $budget['period_amounts'] ?? null;
+            $plan = BudgetPeriodPlan::read($cycle, $raw, (string) ($budget['amount'] ?? '0.00'));
+            if ($plan === null) {
+                $hasSchedule = BudgetPeriodPlan::hasSchedule($raw);
+                $hasSchedule ? $invalid++ : $missing++;
+                $rows[] = [$unit, $name, $hasSchedule ? 'Rincian tidak valid' : 'Belum tersedia', ''];
+                continue;
+            }
+            $planned++;
+            $hasAllocation = false;
+            foreach ($plan as $month => $value) {
+                if (bccomp($value, '0', 2) === 0) continue;
+                $rows[] = [$unit, $name, $month, $value];
+                $hasAllocation = true;
+            }
+            if (!$hasAllocation) $rows[] = [$unit, $name, 'Tanpa alokasi', '0.00'];
+        }
+        return [
+            'headers' => ['Unit', 'Uraian anggaran', 'Bulan / status', 'Alokasi'],
+            'rows' => $rows, 'money_columns' => [3],
+            'planned' => $planned,
+            'notice' => "Rencana bulanan valid: {$planned} baris; belum tersedia: {$missing}; rincian tidak valid: {$invalid}. ".
+                'Hanya alokasi eksplisit dari anggaran disetujui. Bukan bukti kegiatan terlaksana; Sharing Budget terpisah tidak diprorata.',
+        ];
+    }
+
     // A true rendered bitmap chart shared by PDF and DOCX, based solely on frozen report data.
     public function chartPng(array $snapshot): ?string
     {
