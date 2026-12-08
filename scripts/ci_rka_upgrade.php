@@ -28,7 +28,7 @@ $stage = $argv[1] ?? '';
 $legacyTables = ['rkas','rka_gajis','rka_maintenances','rka_consumables',
     'rka_operasionals','rka_pendapatans','users','units'];
 $newTables = ['rka_organizations','rka_cycles','rka_reconciliation_runs',
-    'rka_cycle_closings','rka_shared_pool_impact_assessments','rka_close_exceptions'];
+    'rka_cycle_closings','rka_shared_pool_impact_assessments','rka_close_exceptions','rka_budget_revisions'];
 $marker = 'CI_LEGACY_SENTINEL_DO_NOT_USE';
 
 foreach ($legacyTables as $table) {

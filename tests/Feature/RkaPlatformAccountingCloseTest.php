@@ -195,7 +195,26 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $recon->verify($f['cycle'], $run, $f['checker']->id);
         $this->policies($f);
         $close = app(FinancialClosingService::class);
+        $line = BudgetLine::where('cycle_id', $f['cycle']->id)->where('category', 'COST')->firstOrFail();
+        $changes = [['id' => (string) $line->id, 'amount' => '210.00']];
+        $preview = app(\App\Services\RkaPlatform\BudgetChangePreview::class)->preview(
+            $f['cycle'], $f['author']->id, $f['a']->id, $changes);
+        $revisions = app(\App\Services\RkaPlatform\BudgetRevisionService::class);
+        $pending = $revisions->submit($f['cycle'], $f['author']->id, $f['a']->id, $changes, $preview, 'Revisi sebelum closing');
+        try {
+            $close->request($f['cycle'], $f['submitter']->id, 'cycle.close', 'Monthly and yearly closing approved for review');
+            $this->fail('A pending budget revision must block closing.');
+        } catch (ValidationException $expected) {
+            $this->assertStringContainsString('Selesaikan revisi anggaran', $expected->getMessage());
+        }
+        $revisions->decide($f['cycle'], $pending->id, $f['author']->id, 'cancelled');
         $req = $close->request($f['cycle'], $f['submitter']->id, 'cycle.close', 'Monthly and yearly closing approved for review');
+        try {
+            $revisions->submit($f['cycle'], $f['author']->id, $f['a']->id, $changes, $preview, 'Revisi ketika closing pending');
+            $this->fail('A pending closing must block a new revision.');
+        } catch (ValidationException $expected) {
+            $this->assertStringContainsString('Selesaikan pengajuan closing', $expected->getMessage());
+        }
         $close->decide($req, $f['approverOne']->id, true);
         $this->assertSame('pending', $req->fresh()->status);
         $this->assertSame('draft', $f['cycle']->fresh()->status);

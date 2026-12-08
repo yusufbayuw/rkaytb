@@ -16,7 +16,7 @@ Tidak ada modul atau penilaian KPI aktif. Ringkasan Anggaran memakai kalkulasi k
 | Modul | Kemampuan | Batasan penting |
 |---|---|---|
 | Organisasi | Identitas, warna, mata uang, locale, zona waktu, unit, keanggotaan, role standar dan role approval khusus organisasi | Logo dan identitas dokumen lanjutan belum lengkap |
-| Budget | Draft budget → pemeriksa independen; penambahan/persetujuan ditolak setelah periode closed | Revisi dan pembandingan versi budget belum berupa modul lengkap |
+| Budget | Draft budget → pemeriksa independen; penambahan/persetujuan ditolak setelah periode closed | Revisi pagu sederhana tersedia untuk satu unit dan maksimal dua baris disetujui; transfer antarunit, rincian periode, dan perubahan Sharing Budget belum dicakup |
 | Sharing Budget | Cost pool equal/weighted dan penilaian dampak per versi/hash: informasi rutin dari baseline terdahulu yang closed, review parameter dengan respons unit, baseline/perpindahan tanggung jawab dengan persetujuan formal; eskalasi review lewat dua pejabat setelah tenggat, tanpa auto-approve | Siklus existing tetap memakai approval sebelumnya; revisi alokasi approved, notifikasi otomatis, dan driver tambahan belum lengkap |
 | Jurnal XLSX | Mapping header, staging, idempotensi hash file dan source line ID, pemeriksaan format dan peringatan balance | Tidak mem-post jurnal asli; konektor API belum ada |
 | COA Mapping | Aturan per sumber, akun, tanggal efektif, unit default, klasifikasi P&L/internal/clearing dan kategori pendapatan, maker-checker | Multi-entity dan jurnal koreksi/reversal kompleks belum seluruhnya dicakup |
@@ -129,3 +129,11 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 - Input klasifikasi anggaran/pertanyaan menggunakan formulir biasa dengan opsi JSON lanjutan.
 - Email pengingat bersifat opt-in: RKA_TASK_REMINDER_MAIL_ENABLED=false secara default; RKA_TASK_REMINDER_DAYS_AHEAD=3. Pastikan konfigurasi MAIL_* serta cron Laravel schedule:run sudah aktif. Jalankan php artisan rka:remind-tasks --dry-run untuk simulasi. Jadwal 07.30 zona waktu konfigurasi RKA_TIMEZONE. Gunakan cache persisten/shared pada multi-server untuk deduplikasi sekali per user/siklus/hari. Isi email hanya judul tugas dan tenggat.
 - QA browser, UAT real-data dan release approval tetap wajib sebelum production.
+
+## Revisi pagu sederhana (tahap C1)
+
+- Keuangan, administrator atau owner menggunakan simulasi yang sama, lalu mengisi alasan dan memilih **Ajukan revisi**. Tidak ada role atau menu baru.
+- Maksimal dua baris disetujui dalam satu unit (IDR). Satu pengajuan pending per unit; pengusul dapat membatalkan, pemeriksa independen dapat menyetujui atau menolak melalui Tugas Saya. Riwayat menyimpan nominal awal, usulan, identitas pengusul/pemeriksa, dan snapshot baseline.
+- Persetujuan memeriksa ulang baseline di dalam transaksi, menerapkan nominal pada baris approved, dan menyiapkan rekonsiliasi draft baru. Rekonsiliasi/closing lama tidak ditimpa. Closing dan revisi pending saling memblokir agar persetujuan tidak berkonflik.
+- Revisi atas baris dengan rincian periode atau pengecualian materialitas aktif ditolak. Tidak mengubah jurnal, Sharing Budget, aturan approval closing, atau buku yang telah diterbitkan.
+- Transfer lintas unit, revisi alokasi Sharing Budget, dan approval tambahan khusus kebijakan organisasi tetap di luar tahap ini; jangan menambah role atau konfigurasi sebelum kebutuhan operasional jelas.

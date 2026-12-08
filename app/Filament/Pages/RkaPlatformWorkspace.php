@@ -6,13 +6,13 @@ use App\Models\User;
 use App\Models\RkaPlatform\{
     Organization, Membership, Unit, Cycle, BudgetLine, SharedPool, Question,
     QuestionInstance, Invitation, Answer, Synthesis, BookTemplate, Book, BookSection,
-    JournalBatch, NarrativeConflict, ApprovalPolicy, ApprovalRequest
+    JournalBatch, NarrativeConflict, ApprovalPolicy, ApprovalRequest, BudgetRevision
 };
 use App\Services\RkaPlatform\{
     TenantAccess, AuditTrail, ContributionService, QuestionRules,
     SharedCostAllocator, JournalSpreadsheetImporter, BookPublishingService, FinancialApprovalService,
     EvidenceService, FinancialReconciliationService, FinancialClosingService,
-    MaterialityExceptionService, OrganizationRoleCatalog, SharingImpactGovernance
+    MaterialityExceptionService, OrganizationRoleCatalog, SharingImpactGovernance, BudgetRevisionService
 };
 use Filament\Pages\Page;
 use Illuminate\Support\Facades\DB;
@@ -47,6 +47,9 @@ class RkaPlatformWorkspace extends Page
     ];
     #[Locked]
     public array $budgetSimulationResult = [];
+    public string $budgetRevisionReason = '';
+    #[Locked]
+    public int $budgetRevisionHistoryLimit = 20;
 
     public string $orgName = '';
     public string $orgBrand = '';
@@ -678,7 +681,7 @@ class RkaPlatformWorkspace extends Page
 
     public function updatedBudgetSimulationUnit(): void
     {
-        $this->reset('budgetSimulationLines', 'budgetSimulationSearch', 'budgetSimulationResult');
+        $this->reset('budgetSimulationLines', 'budgetSimulationSearch', 'budgetSimulationResult', 'budgetRevisionReason');
         $this->resetValidation(['budgetSimulation', 'budgetSimulationUnit', 'budgetSimulationLines.*']);
     }
 
@@ -703,6 +706,51 @@ class RkaPlatformWorkspace extends Page
             $this->cycle(), (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationLines,
         );
         $this->dispatch('rka-budget-simulated');
+    }
+
+    public function submitBudgetRevision(): void
+    {
+        $this->access()->requireRole($this->orgId(), (int) auth()->id(), ['owner', 'admin', 'finance']);
+        $this->validate([
+            'budgetSimulationUnit' => 'required|integer|min:1',
+            'budgetSimulationLines' => 'required|array|max:2',
+            'budgetSimulationLines.*' => 'required|array:id,amount',
+            'budgetSimulationLines.*.id' => 'nullable|string|max:18',
+            'budgetSimulationLines.*.amount' => 'nullable|string|max:32',
+            'budgetRevisionReason' => 'required|string|min:5|max:1000',
+        ]);
+        app(BudgetRevisionService::class)->submit($this->cycle(), (int) auth()->id(),
+            (int) $this->budgetSimulationUnit, $this->budgetSimulationLines, $this->budgetSimulationResult,
+            $this->budgetRevisionReason);
+        $this->reset('budgetSimulationResult', 'budgetRevisionReason', 'budgetSimulationLines');
+        $this->dispatch('rka-budget-revision-submitted');
+        \Filament\Notifications\Notification::make()->success()->title('Revisi diajukan. Anggaran belum berubah.')->send();
+    }
+
+    public function decideBudgetRevision(int $id, string $decision): void
+    {
+        $this->resetValidation('budgetRevision');
+        app(BudgetRevisionService::class)->decide($this->cycle(), $id, (int) auth()->id(), $decision);
+        $this->reset('budgetSimulationResult');
+        \Filament\Notifications\Notification::make()->success()->title(match ($decision) {
+            'approved' => 'Revisi diterapkan. Rekonsiliasi baru perlu diverifikasi.',
+            'rejected' => 'Revisi ditolak.',
+            'cancelled' => 'Pengajuan dibatalkan.',
+        })->send();
+    }
+
+    public function focusBudgetRevision(int $id): void
+    {
+        $cycle = $this->cycle();
+        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner', 'admin', 'finance']);
+        BudgetRevision::forCycle($cycle)->where('status', 'pending')->where('requested_by', '!=', auth()->id())->findOrFail($id);
+        $this->dispatch('rka-budget-revision-focused', id: $id);
+    }
+
+    public function loadMoreBudgetRevisions(): void
+    {
+        $this->access()->requireRole($this->orgId(), (int) auth()->id(), ['owner', 'admin', 'finance']);
+        $this->budgetRevisionHistoryLimit += 20;
     }
 
     public function approveBudget(int $id): void
@@ -1106,7 +1154,8 @@ class RkaPlatformWorkspace extends Page
             'units' => collect(), 'users' => collect(), 'cycles' => collect(), 'questions' => collect(),
             'instances' => collect(), 'invitations' => collect(), 'answers' => collect(), 'syntheses' => collect(),
             'books' => collect(), 'bookSections' => collect(), 'templates' => collect(),
-            'budgets' => collect(), 'budgetSimulationChoices' => collect(), 'pools' => collect(), 'batches' => collect(), 'conflicts' => collect(),
+            'budgets' => collect(), 'budgetSimulationChoices' => collect(),
+            'budgetRevisions' => collect(), 'moreBudgetRevisions' => false, 'pools' => collect(), 'batches' => collect(), 'conflicts' => collect(),
             'myTasks' => [],
         ];
         if (!$this->organizationId) return $data;
@@ -1254,6 +1303,12 @@ class RkaPlatformWorkspace extends Page
                         $cycle, (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationSearch, $selected,
                     );
                 }
+                $revisions = BudgetRevision::forCycle($cycle);
+                $history = (clone $revisions)->where('status', '!=', 'pending')->latest('id')
+                    ->limit($this->budgetRevisionHistoryLimit + 1)->get();
+                $data['moreBudgetRevisions'] = $history->count() > $this->budgetRevisionHistoryLimit;
+                $data['budgetRevisions'] = (clone $revisions)->where('status', 'pending')->latest('id')->get()
+                    ->concat($history->take($this->budgetRevisionHistoryLimit));
                 $scope = BudgetLine::where('organization_id', $orgId)->where('cycle_id', $cycle->id);
                 $data['budgets'] = (clone $scope)->orderByDesc('id')->limit(30)->get();
                 $focusedBudget = $this->reviewBudgetId ? $scope->find($this->reviewBudgetId) : null;

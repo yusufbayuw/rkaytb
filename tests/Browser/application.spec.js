@@ -600,6 +600,57 @@ test('budget simulation compares signed IDR amounts without creating or changing
     await expect(result).toContainText(/Rp 12\.000\.000,00\s*→\s*Rp 12\.000\.000,00 · Selisih Rp 0,00/);
 });
 
+test('budget revision uses existing simulation and independent task review', async ({ page }, info) => {
+    test.setTimeout(120000);
+    await login(page, 'inbox-maker@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const budget = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    const opener = page.locator('summary').filter({ hasText: /^Simulasi perubahan anggaran$/ });
+    await budget.click();
+    await opener.click();
+    const panel = opener.locator('..');
+    await panel.getByLabel('Unit simulasi', { exact: true }).selectOption({ label: 'Unit Inbox A' });
+    const name = 'Pagu revisi fiktif ' + info.project.name;
+    const reason = 'Revisi kebutuhan ' + info.project.name;
+    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
+    const line = panel.getByLabel('Anggaran disetujui 1', { exact: true });
+    const option = line.locator('option').filter({ hasText: name });
+    await expect(option).toHaveCount(1);
+    await line.selectOption(await option.getAttribute('value'));
+    await expect(panel.getByText('Nilai disetujui saat ini: Rp 250.000,00')).toBeVisible();
+    await panel.getByRole('group', { name: 'Baris 1', exact: true }).getByLabel('Nilai baru setelah perubahan (IDR)').fill('275000.50');
+    await panel.getByRole('button', { name: 'Lihat simulasi', exact: true }).click();
+    await panel.getByLabel('Alasan revisi (opsional bila hanya simulasi)').fill(reason);
+    await panel.getByRole('button', { name: 'Ajukan revisi', exact: true }).click();
+    const history = page.locator('#rka-budget-revisions');
+    const row = history.getByRole('article').filter({ hasText: reason });
+    await expect(row).toContainText('Menunggu keputusan');
+    await expect(row).toContainText('Rp 250.000,00');
+    await expect(row).toContainText('Rp 275.000,50');
+    await expect(row.getByRole('button', { name: 'Setujui dan terapkan' })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Batalkan pengajuan' })).toBeVisible();
+
+    await page.context().clearCookies();
+    await login(page, 'inbox-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const task = page.locator('#rka-my-tasks').getByText(reason, { exact: true }).locator('../..');
+    await task.getByRole('button', { name: 'Tinjau revisi', exact: true }).click();
+    await expect(row).toBeVisible();
+    await expect(row).toBeFocused();
+    await expect(row.getByRole('button', { name: 'Batalkan pengajuan' })).toHaveCount(0);
+    page.once('dialog', dialog => dialog.accept());
+    await row.getByRole('button', { name: 'Setujui dan terapkan', exact: true }).click();
+    await expect(row).toContainText('Diterapkan');
+    await expect(page.locator('#rka-my-tasks').getByText(reason, { exact: true })).toHaveCount(0);
+    await opener.click();
+    await panel.getByLabel('Unit simulasi', { exact: true }).selectOption({ label: 'Unit Inbox A' });
+    await panel.getByLabel('Cari baris disetujui', { exact: true }).fill(name);
+    await expect(option).toHaveCount(1);
+    await line.selectOption(await option.getAttribute('value'));
+    await expect(panel.getByText('Nilai disetujui saat ini: Rp 275.000,50')).toBeVisible();
+    await history.screenshot({ path: info.outputPath('budget-revision-applied.png') });
+});
+
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {
     await login(page, 'finance@example.test');
     await rkaCategory(page, 'Gaji');
