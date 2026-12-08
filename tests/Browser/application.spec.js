@@ -823,7 +823,7 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     const disclosure = page.locator('summary').filter({ hasText: /^Impor anggaran dari Excel$/ });
     await disclosure.click();
     const panel = disclosure.locator('..');
-    await panel.getByLabel('Unit tujuan impor', { exact: true }).selectOption({ label: 'Unit Inbox A' });
+    await panel.getByRole('combobox', { name: 'Unit tujuan impor', exact: true }).selectOption({ label: 'Unit Inbox A' });
     const downloadPromise = page.waitForEvent('download');
     await panel.getByRole('button', { name: 'Unduh template', exact: true }).click();
     const download = await downloadPromise;

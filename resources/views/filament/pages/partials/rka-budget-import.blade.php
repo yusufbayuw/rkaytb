@@ -4,7 +4,7 @@
         <p class="text-sm text-gray-600 dark:text-gray-300">Gunakan satu file untuk satu unit. Hanya rincian anggaran, tanpa subtotal. Sistem menghitung nominal, memeriksa bulan, dan menambahkan draf tanpa menimpa anggaran existing.</p>
         @if($isFinance)
             <label class="block text-sm">Unit tujuan impor
-                <select wire:model.live="budgetImportUnitId" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                <select aria-label="Unit tujuan impor" wire:model.live="budgetImportUnitId" class="w-full rounded-lg border p-2 dark:bg-gray-900">
                     <option value="">Pilih unit</option>
                     @foreach($units->where('active', true) as $unit)
                         <option value="{{ $unit->id }}">{{ $unit->name }}</option>
@@ -16,7 +16,7 @@
             <x-filament::button type="button" color="gray" wire:click="downloadBudgetTemplate" wire:loading.attr="disabled" wire:target="downloadBudgetTemplate">Unduh template</x-filament::button>
         </div>
         <label class="block text-sm">File anggaran (XLSX, maksimal 5 MB)
-            <input type="file" accept=".xlsx" wire:model="budgetFile" class="block w-full rounded-lg border p-2 dark:bg-gray-900" />
+            <input aria-label="File anggaran (XLSX, maksimal 5 MB)" type="file" accept=".xlsx" wire:model="budgetFile" class="block w-full rounded-lg border p-2 dark:bg-gray-900" />
         </label>
         <p wire:loading wire:target="budgetFile" class="text-sm text-gray-500">Mengunggah berkas...</p>
         <x-filament::button type="button" wire:click="previewBudgetImport" wire:loading.attr="disabled" wire:target="budgetFile,budgetImportUnitId,previewBudgetImport,commitBudgetImport">Periksa pratinjau</x-filament::button>
