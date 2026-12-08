@@ -277,12 +277,15 @@ class BookExportService
                 $html .= '<p>'.$this->esc(!empty($snapshot['is_draft']) && !trim((string)($section['content'] ?? '')) ? 'Narasi belum tersedia.' : ($section['content'] ?? '')).'</p>';
             } else {
                 foreach ($this->blocks()->printTables($type, $snapshot) as $group => $table) {
+                    $keep = isset($table['sheet']) && count($table['rows']) <= 8;
+                    if ($keep) $html .= '<div style="page-break-inside:avoid">';
                     if (isset($table['title'])) {
                         // Long report groups start on a fresh page rather than leaving an orphan header.
                         $pageBreak = $group > 0 && count($table['rows']) > 20 ? ' style="page-break-before:always"' : '';
                         $html .= '<h3'.$pageBreak.'>'.$this->esc($table['title']).'</h3>';
                     }
                     $html .= $this->htmlTable($table);
+                    if ($keep) $html .= '</div>';
                 }
                 if (in_array($type, ['unit_budget', 'unit_kpi'], true) && !$hasChart) {
                     $chart = $this->blocks()->chartPng($snapshot);
