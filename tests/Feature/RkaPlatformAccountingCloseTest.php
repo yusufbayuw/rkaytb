@@ -453,4 +453,96 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame(0,DB::table('rka_cycle_closings')->where('cycle_id',$f['cycle']->id)->count());
     }
 
+
+    public function test_monev_reuses_financial_source_excludes_unverified_batches_and_keeps_closing_snapshot(): void
+    {
+        $f = $this->fixture();
+        $cycle = $f['cycle'];
+        $recon = app(FinancialReconciliationService::class);
+        $monitor = app(\App\Services\RkaPlatform\BudgetMonitoringService::class);
+        $actor = $f['author']->id;
+        $checker = $f['checker']->id;
+        $plain = $recon->calculate($cycle);
+        $projected = $recon->calculate($cycle, true);
+        $this->assertSame($plain['source_hash'], $projected['source_hash']);
+        $this->assertSame($plain['report'], $projected['report']);
+
+        $staged = JournalBatch::create([
+            'organization_id' => $f['org']->id, 'source' => 'ledger',
+            'fingerprint' => str_repeat('b', 64), 'row_count' => 2,
+            'status' => 'staged', 'imported_by' => $actor,
+        ]);
+        foreach ([[$f['batch'], '2035-05-03', 'J4', '25.00'], [$staged, '2035-06-01', 'J5', '40.00']] as [$batch, $date, $number, $amount]) {
+            foreach ([['EXP_CODE', $amount, '0.00'], ['CASH', '0.00', $amount]] as [$account, $debit, $credit]) {
+                JournalLine::create([
+                    'organization_id' => $f['org']->id, 'batch_id' => $batch->id,
+                    'source' => 'ledger', 'external_line_id' => $number.'-'.$account, 'journal_no' => $number,
+                    'posted_on' => $date, 'account_code' => $account, 'unit_id' => $f['a']->id,
+                    'debit' => $debit, 'credit' => $credit, 'entry_kind' => 'source_expense', 'posting_status' => 'posted',
+                ]);
+            }
+        }
+        $auditCount = DB::table('rka_audit_events')->count();
+        $data = $monitor->view($cycle, $actor);
+        $a = collect($data['rows'])->firstWhere('unit', $f['a']->name);
+        $b = collect($data['rows'])->firstWhere('unit', $f['b']->name);
+        $this->assertSame('preview', $data['status']);
+        $this->assertGreaterThan(0, $data['blocker_count']);
+        $this->assertSame('500.00', $a['plan_income']);
+        $this->assertSame('600.00', $a['actual_income']);
+        $this->assertSame('200.00', $a['plan_expense']);
+        $this->assertSame('225.00', $a['actual_expense']);
+        $this->assertSame('-25.00', $a['remaining']);
+        $this->assertSame(['2035-04', '2035-05'], array_column($a['months'], 'month'));
+        $this->assertSame('400.00', $a['months'][0]['balance']);
+        $this->assertSame('25.00', $a['months'][1]['expense']);
+        $this->assertSame('100.00', $b['plan_expense']);
+        $this->assertSame('100.00', $b['actual_expense']);
+        $this->assertSame('0.00', $b['remaining']);
+        $this->assertNull(collect($data['rows'])->firstWhere('unit', 'Tanpa unit')['actual_expense']);
+        $this->assertSame(0, DB::table('rka_reconciliation_runs')->count());
+        $this->assertSame($auditCount, DB::table('rka_audit_events')->count());
+
+        Livewire::actingAs($f['author'])->test(RkaPlatformWorkspace::class)
+            ->assertSee('Lihat Monev anggaran')->assertSet('monevOpen', false)
+            ->call('toggleMonev')->assertHasNoErrors()->assertSet('monevOpen', true)
+            ->assertSee('Monitoring dan evaluasi anggaran')->assertSee('2035-05')
+            ->assertSee('-25,00')->assertDontSee('2035-06')
+            ->call('toggleMonev')->assertSet('monevOpen', false);
+        $manager = $this->actor($f['org']->id, ['unit_manager'], $f['a']->id);
+        Livewire::actingAs($manager)->test(RkaPlatformWorkspace::class)
+            ->assertDontSee('Lihat Monev anggaran')->call('toggleMonev')->assertForbidden();
+        try {
+            $monitor->view($cycle, $manager->id);
+            $this->fail('Monitoring cannot grant a new financial permission.');
+        } catch (AuthorizationException $expected) {
+            $this->assertNotEmpty($expected->getMessage());
+        }
+
+        $recon->verifyBatch($staged, $checker);
+        $run = $recon->prepare($cycle, $actor);
+        $recon->verify($cycle, $run, $checker);
+        $verified = $monitor->view($cycle, $actor);
+        $this->assertSame('verified', $verified['status']);
+        $this->assertSame('265.00', collect($verified['rows'])->firstWhere('unit', $f['a']->name)['actual_expense']);
+        $this->policies($f);
+        $close = app(FinancialClosingService::class);
+        $req = $close->request($cycle, $f['submitter']->id, 'cycle.close', 'Close after validated monitoring data');
+        $close->decide($req, $f['approverOne']->id, true);
+        $close->decide($req, $f['approverTwo']->id, true);
+        $snapshot = (array) DB::table('rka_cycle_closings')->first();
+        $closed = $monitor->view($cycle, $actor);
+        $this->assertSame('closed', $closed['status']);
+        $this->assertSame(['2035-04', '2035-05', '2035-06'], array_column($closed['rows'][0]['months'], 'month'));
+        // Simulate an out-of-band edit to source data after closing.
+        BudgetLine::where('cycle_id', $cycle->id)->where('category', 'COST')->update(['amount' => '999.00']);
+        $stale = $monitor->view($cycle, $actor);
+        $this->assertSame('closed', $stale['status']);
+        $this->assertSame('200.00', $stale['rows'][0]['plan_expense']);
+        $this->assertSame('265.00', $stale['rows'][0]['actual_expense']);
+        $this->assertSame([], $stale['rows'][0]['months']);
+        $this->assertStringContainsString('Sumber saat ini berubah', $stale['notice']);
+        $this->assertSame($snapshot, (array) DB::table('rka_cycle_closings')->first());
+    }
+
 }

@@ -149,6 +149,18 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     await expect(row.getByRole('button', { name: 'Setujui anggaran', exact: true })).toHaveCount(0);
     await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
     await panel.screenshot({ path: info.outputPath('budget-without-kpi.png') });
+    const reconciliation = page.locator('summary').filter({ hasText: /^Rekonsiliasi, Eliminasi Internal dan Realisasi Anggaran$/ });
+    await reconciliation.click();
+    const monev = page.getByRole('region', { name: 'Monitoring dan evaluasi anggaran', exact: true });
+    await reconciliation.locator('..').getByRole('button', { name: 'Lihat Monev anggaran', exact: true }).click();
+    await expect(monev).toBeVisible();
+    await expect(monev).toContainText('Pratinjau');
+    await expect(monev).toContainText('Sisa pagu');
+    await expect(monev).toContainText('— = belum tersedia');
+    await expect(monev.locator('input, select, textarea')).toHaveCount(0);
+    await monev.screenshot({ path: info.outputPath('monev-preview.png') });
+    await reconciliation.locator('..').getByRole('button', { name: 'Tutup Monev', exact: true }).click();
+    await expect(monev).toHaveCount(0);
 });
 
 test('permission upload supports column mapping and duplicate reporting', async ({ page }, info) => {
