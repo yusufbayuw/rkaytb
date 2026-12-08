@@ -832,7 +832,7 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     const name = 'Impor browser ' + info.project.name + '-' + info.retry;
     // Fill the actual downloaded template, not a parallel fixture format.
     execFileSync(process.env.PHP_BINARY || 'php', ['-r',
-        'require "vendor/autoload.php"; $w=(new PhpOffice\\\\PhpSpreadsheet\\\\Reader\\\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("A2","operasional")->setCellValue("B2",$argv[2])->setCellValue("G2",2)->setCellValue("H2",617.28)->setCellValue("J2",1234.56); (new PhpOffice\\\\PhpSpreadsheet\\\\Writer\\\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        'require "vendor/autoload.php"; $w=(new PhpOffice\\PhpSpreadsheet\\Reader\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("A2","operasional")->setCellValue("B2",$argv[2])->setCellValue("G2",2)->setCellValue("H2",617.28)->setCellValue("J2",1234.56); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
         file, name]);
     await panel.getByLabel('File anggaran (XLSX, maksimal 5 MB)', { exact: true }).setInputFiles(file);
     await panel.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
