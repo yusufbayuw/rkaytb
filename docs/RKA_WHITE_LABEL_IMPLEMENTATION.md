@@ -147,3 +147,11 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 - Versi lama dan hasil usulan tercatat dalam riwayat revisi. Selama pending, perhitungan manajerial menggunakan baseline disetujui, rekonsiliasi diberi blocker, dan closing/publikasi tidak dapat dilakukan.
 - Kebijakan existing tetap berlaku. Untuk impact-based, penilaian formal otomatis dibuat untuk disahkan oleh owner/admin independen. Unit terdampak menyetujui versi baru melalui panel yang sama. Pemeriksa pusat menyetujui setelah persetujuan unit lengkap; untuk kebijakan legacy, review pusat tetap berlaku. Tombol menyertakan versi yang dilihat agar klik lama tidak mengesahkan versi lain.
 - Penolakan/pembatalan mengembalikan versi disetujui beserta jejak persetujuannya; nomor versi usulan yang dibatalkan tidak digunakan kembali. Rekonsiliasi draft disiapkan ulang tanpa mengesahkan jurnal, closing atau buku secara otomatis.
+
+
+## Monev anggaran baca-saja (tahap D1)
+
+- Owner/admin/finance dapat membuka Monev di panel Rekonsiliasi dan Realisasi Anggaran. Tidak menambah menu, role, input realisasi, approval atau tabel baru. Perhitungan hanya dimuat saat panel Monev dibuka, dan ditutup/reset saat siklus berganti.
+- Ringkasan manajerial per unit menggunakan klasifikasi dan debit/kredit existing: pendapatan rencana/aktual, pagu beban (Sharing Budget ditambahkan hanya bila belum tercakup), beban aktual, dan sisa pagu siklus. Rincian bulanan berisi jurnal posted terpetakan dari batch terverifikasi; data kosong ditandai tidak tersedia, bukan diasumsikan nol. Tidak menjumlahkan unit sebagai konsolidasi atau membagi pagu tahunan menjadi target bulanan tanpa data.
+- Data yang memiliki blocker tetap diberi label pratinjau dan tidak mengesahkan laporan. Jika sumber cocok dengan rekonsiliasi terakhir yang terverifikasi, ditandai terverifikasi tetapi belum closing. Siklus closed memakai snapshot tervalidasi; detail bulanan hanya muncul jika hash sumber tetap sama.
+- Proyeksi Monev tidak mengubah hasil/hash rekonsiliasi existing, snapshot, jurnal, atau approval. Penilaian capaian program/nonkeuangan dan target bulanan eksplisit masih di luar cakupan D1. Hak akses laporan keuangan tidak diperluas ke role lain.

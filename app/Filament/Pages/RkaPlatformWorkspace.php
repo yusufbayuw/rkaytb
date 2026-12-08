@@ -51,6 +51,8 @@ class RkaPlatformWorkspace extends Page
     public string $budgetRevisionReason = '';
     #[Locked]
     public int $budgetRevisionHistoryLimit = 20;
+    #[Locked]
+    public bool $monevOpen = false;
 
     public string $orgName = '';
     public string $orgBrand = '';
@@ -964,6 +966,13 @@ class RkaPlatformWorkspace extends Page
         \Filament\Notifications\Notification::make()->success()->title('Integritas sumber batch diverifikasi; draf rekonsiliasi disiapkan otomatis.')->send();
     }
 
+    public function toggleMonev(): void
+    {
+        $cycle = $this->cycle();
+        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner', 'admin', 'finance']);
+        $this->monevOpen = !$this->monevOpen;
+    }
+
     public function prepareReconciliation(): void
     {
         $id = app(FinancialReconciliationService::class)->prepare($this->cycle(), (int)auth()->id());
@@ -1216,7 +1225,7 @@ class RkaPlatformWorkspace extends Page
             'canPreviewLegacy' => false, 'legacyUnits' => collect(),
             'assignableRoles' => [],
             'budgetPreview' => null,
-            'accountMappings' => collect(), 'reconRuns' => collect(),
+            'accountMappings' => collect(), 'reconRuns' => collect(), 'monev' => null,
             'closingPolicies' => collect(), 'cycleApprovals' => collect(),
             'cycleClosings' => collect(), 'sharingDisputes' => collect(), 'disputePools' => collect(),
             'unitConsentPools' => collect(), 'signedPoolIds' => [], 'requiresUnitConsent' => false, 'myUnitId' => null,
@@ -1299,6 +1308,10 @@ class RkaPlatformWorkspace extends Page
                     })->pluck('pool_id')->all();
             }
             if ($data['isFinance']) {
+                if ($this->monevOpen) {
+                    $data['monev'] = app(\App\Services\RkaPlatform\BudgetMonitoringService::class)
+                        ->view($cycle, (int) auth()->id());
+                }
                 $data['accountMappings'] = DB::table('rka_journal_account_mappings')
                     ->where('organization_id', $orgId)->where('cycle_id',$cycle->id)
                     ->orderByDesc('id')->limit(30)->get();

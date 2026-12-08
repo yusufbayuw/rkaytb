@@ -126,7 +126,7 @@ class FinancialReconciliationService
         });
     }
 
-    public function calculate(Cycle $cycle): array
+    public function calculate(Cycle $cycle, bool $withMonitoring = false): array
     {
         $org = (int)$cycle->organization_id;
         $from = $cycle->starts_on->format('Y-m-d'); $until = $cycle->ends_on->format('Y-m-d');
@@ -181,6 +181,7 @@ class FinancialReconciliationService
         $groupBalances = []; $internal = []; $clearing = [];
         $grossIncome = 0; $grossExpense = 0; $internalIncome = 0; $internalExpense = 0;
         $excludedActualIncome = 0; $postedCount = 0;
+        $monthly = [];
 
         foreach ($journal as $line) {
             if ($line->posting_status !== 'posted') continue;
@@ -188,7 +189,8 @@ class FinancialReconciliationService
             $groupKey = $line->source.'|'.$line->journal_no.'|'.$line->posted_on->format('Y-m-d');
             $debit = $money($line->debit); $credit = $money($line->credit);
             $groupBalances[$groupKey] = ($groupBalances[$groupKey] ?? 0) + $debit - $credit;
-            if (($batches->firstWhere('id', $line->batch_id)?->status) !== 'verified') {
+            $batchVerified = $batches->firstWhere('id', $line->batch_id)?->status === 'verified';
+            if (!$batchVerified) {
                 $block('UNVERIFIED_SOURCE_BATCH', (string)$line->batch_id);
             }
             $date = $line->posted_on->format('Y-m-d');
@@ -223,6 +225,17 @@ class FinancialReconciliationService
             if ($type === 'non_pnl') continue;
             $value = in_array($type, ['income','internal_income'], true) ? $credit - $debit : $debit - $credit;
             $perUnit[$key][$type] += $value;
+            // Monitoring is a read-only projection, not a change to the stored report or its hash.
+            // Use the same mapping and debit/credit calculation, but exclude unverified batches.
+            if ($withMonitoring && $batchVerified &&
+                in_array($type, ['income','expense','internal_income','internal_expense'], true) &&
+                $line->entry_kind !== 'clearing' &&
+                ($line->entry_kind !== 'internal_charge' || str_starts_with($type, 'internal_')) &&
+                (($line->entry_kind !== 'reversal' && !str_starts_with($type, 'internal_')) || $line->related_reference)) {
+                $month = substr($date, 0, 7);
+                $monthly[$key][$month] ??= ['income' => 0, 'expense' => 0];
+                $monthly[$key][$month][str_contains($type, 'income') ? 'income' : 'expense'] += $value;
+            }
             if ($type === 'income' && is_array($profile) &&
                 is_array($profile['excluded_income_categories'] ?? null) &&
                 in_array($map->category, $profile['excluded_income_categories'], true)) {
@@ -361,7 +374,7 @@ class FinancialReconciliationService
         unset($row);
         $consolidatedIncome = $grossIncome - $eliminatedIncome;
         $consolidatedExpense = $grossExpense - $eliminatedExpense;
-        return [
+        $result = [
             'source_hash' => $sourceHash,
             'report' => [
                 'cycle_id' => $cycle->id, 'currency' => Organization::whereKey($org)->value('currency'),
@@ -391,6 +404,19 @@ class FinancialReconciliationService
                 'reconciliation_view_note' => 'Managerial unit includes internal charging. Consolidation eliminates only matching internal transfers; never add plan sharing again to actual expense.',
             ],
         ];
+        if ($withMonitoring) {
+            $result['monitoring'] = ['budget_available' => $profileValid && $budgetCount > 0, 'months' => []];
+            // The order matches unit_managerial, without changing historic report structure.
+            foreach ($perUnit as $key => $row) {
+                $months = $monthly[$key] ?? [];
+                ksort($months);
+                $result['monitoring']['months'][] = array_map(
+                    fn ($month) => ['income' => $fmt($month['income']), 'expense' => $fmt($month['expense'])],
+                    $months,
+                );
+            }
+        }
+        return $result;
     }
 
     private function emptyUnit(string $name): array

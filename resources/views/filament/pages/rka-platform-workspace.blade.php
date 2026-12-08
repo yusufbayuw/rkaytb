@@ -876,6 +876,17 @@
                                 <button type="button" wire:click="prepareReconciliation" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Ulang Manual (opsional)</button>
                             @endif
                         </div>
+                        @if($cycleCurrent)
+                            <div class="mt-4">
+                                <x-filament::button type="button" color="gray" wire:click="toggleMonev" wire:loading.attr="disabled" wire:target="toggleMonev">
+                                    {{ $monevOpen ? 'Tutup Monev' : 'Lihat Monev anggaran' }}
+                                </x-filament::button>
+                                <span wire:loading wire:target="toggleMonev" class="text-xs text-gray-500">Memuat realisasi...</span>
+                                @if($monev)
+                                    @include('filament.pages.partials.rka-monev', ['monitoring' => $monev])
+                                @endif
+                            </div>
+                        @endif
                         <div class="space-y-3 mt-4">
                             @forelse($reconRuns as $run)
                                 <div class="border dark:border-gray-700 rounded-lg p-4">
