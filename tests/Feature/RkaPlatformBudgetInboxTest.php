@@ -53,7 +53,7 @@ class RkaPlatformBudgetInboxTest extends TestCase
         Livewire::actingAs($reviewer)->test(RkaPlatformWorkspace::class)
             ->call('focusBudgetReview', $target->id)->assertSet('reviewBudgetId', $target->id)
             ->assertDispatched('rka-budget-review-focused', id: $target->id)
-            ->call('approveBudget', $target->id, \App\Services\RkaPlatform\BudgetDraftService::fingerprint($target->fresh()))
+            ->call('approveBudget', $target->id, \App\Services\RkaPlatform\FinancialApprovalService::reviewFingerprint($target->fresh(),$current->fresh()))
             ->call('selectCycle', $older->id)->assertSet('reviewBudgetId', null);
 
         $this->assertDatabaseHas('rka_budget_lines', ['id' => $target->id, 'status' => 'approved', 'approved_by' => $reviewer->id]);
@@ -95,7 +95,7 @@ class RkaPlatformBudgetInboxTest extends TestCase
         Livewire::actingAs($guest)->test(RkaPlatformWorkspace::class)
             ->assertDontSee('Anggaran unit saya')->call('addBudget')->assertForbidden();
         Livewire::actingAs($finance)->test(RkaPlatformWorkspace::class)
-            ->call('focusBudgetReview', $line->id)->call('approveBudget', $line->id, \App\Services\RkaPlatform\BudgetDraftService::fingerprint($line->fresh()))->assertHasNoErrors();
+            ->call('focusBudgetReview', $line->id)->call('approveBudget', $line->id, \App\Services\RkaPlatform\FinancialApprovalService::reviewFingerprint($line->fresh(),$cycle->fresh()))->assertHasNoErrors();
         $this->assertSame('approved', $line->fresh()->status);
         $this->assertSame('draft', $private->fresh()->status);
         $this->assertSame(2, BudgetLine::count());

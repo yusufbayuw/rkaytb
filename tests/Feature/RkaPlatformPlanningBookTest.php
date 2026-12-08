@@ -18,7 +18,7 @@ class RkaPlatformPlanningBookTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function fixture(bool $included = false): array
+    private function fixture(bool $included = false, bool $investment = false): array
     {
         $org = Organization::create(['name'=>'Planning fixture','slug'=>'planning-fixture']);
         $users = [];
@@ -29,8 +29,9 @@ class RkaPlatformPlanningBookTest extends TestCase
         $unit = Unit::create(['organization_id'=>$org->id,'code'=>'A','name'=>'Unit A']);
         $cycle = Cycle::create(['organization_id'=>$org->id,'name'=>'RKA 2037','year'=>2037,
             'starts_on'=>'2037-01-01','ends_on'=>'2037-12-31',
-            'settings'=>['budget_profile'=>['income_categories'=>['REV','GRANT'],'expense_categories'=>['COST'],
-                'excluded_income_categories'=>['GRANT'],'sharing_already_in_expense'=>$included]]]);
+            'settings'=>['budget_profile'=>['income_categories'=>['REV','GRANT'],'expense_categories'=>['COST',...($investment ? ['CAPEX'] : [])],
+                'excluded_income_categories'=>['GRANT'],'sharing_already_in_expense'=>$included,
+                ...($investment ? ['investment_categories'=>['CAPEX']] : [])]]]);
         $lines = [];
         foreach ([['REV','Pendapatan','1000.00',null],['GRANT','Hibah','100.00',null],
             ['COST','Market Day','250.50',['2037-01'=>'250.50']]] as [$category,$name,$amount,$plan]) {
@@ -109,7 +110,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$cycle->fresh()->status);
         $this->assertSame(0,DB::table('rka_journal_lines')->count());
         $this->assertSame(0,DB::table('rka_cycle_closings')->count());
-        $this->assertSame(6,$s['reporting_schema_version']);
+        $this->assertSame(7,$s['reporting_schema_version']);
         $this->assertSame(1,$s['planning_version']);
         $this->assertNull($s['supersedes_book_id']);
         $this->assertArrayNotHasKey('closing',$s);
@@ -361,6 +362,84 @@ class RkaPlatformPlanningBookTest extends TestCase
         unset($historical['financial_report']['catalog']);
         $this->assertCount(2,$blocks->printTables('unit_budget',$historical));
         $this->assertSame([],$blocks->catalogTables('consolidated',$historical));
+    }
+
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('investmentSharingPolicies')]
+    public function test_investment_is_separate_from_expense_and_surplus_in_all_planning_outputs(bool $included, string $cost, string $surplus, string $spending, string $balance, string $ratio): void
+    {
+        $f=$this->fixture($included,true);
+        extract($f);
+        $line=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
+            'category'=>'CAPEX','name'=>'Aset investasi baru','amount'=>'900.00','created_by'=>$users['owner']->id,
+            'period_amounts'=>['2037-05'=>'900.00']]);
+        app(FinancialApprovalService::class)->approveBudget($line,$users['finance']->id);
+        $plan=app(PlanningBookReport::class)->capture($cycle);
+        $total=$plan['financial_report']['consolidated'];
+        $this->assertSame('250.50',$total['direct_expense']);
+        $this->assertSame($cost,$total['expense']);
+        $this->assertSame($surplus,$total['surplus']);
+        $this->assertSame('900.00',$total['investment']);
+        $this->assertSame($spending,$total['total_spending']);
+        $this->assertSame($balance,$total['balance_after_investment']);
+        $this->assertSame(bcsub($surplus,'100.00',2),$total['surplus_without_excluded_income']);
+        $catalog=$plan['financial_report']['catalog'];
+        $this->assertCount(10,$catalog);
+        $this->assertSame(['Total','250.50','100.00'],end($catalog['expense_categories']['rows']));
+        $this->assertSame(['Total','900.00','100.00'],end($catalog['investment_categories']['rows']));
+        $this->assertSame(['A · Unit A','CAPEX','900.00'],$catalog['investment_units']['rows'][0]);
+        $this->assertSame(['Total',$surplus,'900.00',$balance],end($catalog['investment_balance']['rows']));
+        $this->assertSame($ratio,$catalog['ratios']['rows'][0][1]);
+        $this->assertSame('900.00',$plan['financial_report']['unit_managerial'][0]['plan_investment']);
+        $summary=app(\App\Services\RkaPlatform\BudgetSummaryService::class)->preview($cycle,$plan['financial_report']['profile']);
+        $this->assertSame('250.50',$summary['cost']);
+        $this->assertSame('900.00',$summary['investment']);
+        $this->assertSame('-50.50',$summary['balance_after_investment']);
+        $book=$this->createBook($f,'RKA dengan investasi');
+        $svc=app(BookPublishingService::class);
+        $svc->saveSection($book->sections()->where('code','intro')->sole(),$users['editor']->id,'Rencana investasi.');
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        config()->set('rka_platform.enable_official_publication',true);
+        $svc->publish($book,$users['publisher']->id,$expected);
+        $book->refresh();
+        $this->assertEquals($catalog,$book->snapshot['financial_report']['catalog']);
+        $pdf=$this->bytes($book,'pdf');
+        $this->assertStringStartsWith('%PDF-',$pdf);
+        if (!$included && getenv('RKA_EXPORT_QA')==='1') {
+            $directory=base_path('.tools/export-qa');
+            if (!is_dir($directory)) mkdir($directory,0775,true);
+            file_put_contents($directory.'/investment-planning.pdf',$pdf);
+        }
+        $path=tempnam(sys_get_temp_dir(),'investment-book-');
+        try {
+            file_put_contents($path,$this->bytes($book,'docx'));
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($path)===true);
+            $xml=$zip->getFromName('word/document.xml');
+            foreach (['Anggaran investasi per komponen','Anggaran investasi per unit dan komponen','Selisih anggaran setelah investasi','Aset investasi baru','900,00','bukan saldo kas',\App\Support\RkaDecimal::display($balance)] as $needle) $this->assertStringContainsString($needle,$xml);
+            $this->assertTrue((new \DOMDocument())->loadXML($xml));
+            $zip->close();
+            file_put_contents($path,$this->bytes($book,'xlsx'));
+            $xlsx=(new Xlsx())->load($path);
+            $this->assertSame(900.0,(float)$xlsx->getSheetByName('Investasi per Unit')->getCell('C2')->getValue());
+            $this->assertSame((float)$balance,(float)$xlsx->getSheetByName('Setelah Investasi')->getCell('D2')->getValue());
+            $this->assertSame((float)$ratio,(float)$xlsx->getSheetByName('Rasio Rencana')->getCell('B2')->getValue());
+            $this->assertSame('Beban Tanpa Investasi',$xlsx->getSheetByName('Anggaran per Unit')->getCell('C1')->getValue());
+            $this->assertSame('Aset investasi baru',$xlsx->getSheetByName('RKA')->getCell('D5')->getValue());
+            $xlsx->disconnectWorksheets();
+        } finally { unlink($path); }
+        // The new projection must never change the annual amount, schedule, or published snapshot.
+        $this->assertSame('900.00',$line->fresh()->amount);
+        $this->assertSame('900.00',$line->fresh()->period_amounts['2037-05']);
+        $this->assertSame($balance,$book->fresh()->snapshot['financial_report']['consolidated']['balance_after_investment']);
+    }
+
+    public static function investmentSharingPolicies(): array
+    {
+        return [
+            'sharing separate'=>[false,'300.75','799.25','1200.75','-100.75','27.34'],
+            'sharing included'=>[true,'250.50','849.50','1150.50','-50.50','22.77'],
+        ];
     }
 
 }

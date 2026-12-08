@@ -199,4 +199,52 @@ class RkaPlatformLegacyTransferTest extends TestCase
         $this->invalid(fn () => $drafts->editable($cycle,$finance->id,$line->id));
         $this->assertSame(1,DB::table('rka_audit_events')->where('action','budget.draft_updated')->count());
     }
+
+    public function test_explicit_investment_mapping_is_required_and_cutover_classification_cannot_be_reversed(): void
+    {
+        extract($this->fixture());
+        $manual=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$other->id,
+            'category'=>'COST','name'=>'Review stale','amount'=>'2.00','created_by'=>$admin->id]);
+        $imported=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$other->id,
+            'category'=>'COST','name'=>'Review impor stale','amount'=>'3.00','created_by'=>$admin->id,
+            'metadata'=>['budget_import_key'=>'test-review-stale']]);
+        $approval=app(\App\Services\RkaPlatform\FinancialApprovalService::class);
+        $review=app(BudgetImportReview::class);
+        $oldSingle=$approval->reviewFingerprint($manual->fresh(),$cycle->fresh());
+        $oldBulk=$review->preview($cycle,$finance->id,$other->id)['fingerprint'];
+        $page=Livewire::actingAs($admin)->test(RkaPlatformWorkspace::class)
+            ->set('budgetIncomeCategories','REV')->set('budgetExpenseCategories','COST, CAPEX')
+            ->set('budgetInvestmentMode','split')->set('budgetInvestmentCategories','REV')
+            ->call('saveBudgetProfile')->assertHasErrors('budgetProfileJson')
+            ->set('budgetInvestmentCategories','CAPEX')->call('saveBudgetProfile')->assertHasNoErrors();
+        $cycle->refresh();
+        $this->assertSame(['CAPEX'],BudgetSummaryService::profileFor($cycle)['investment_categories']);
+        $this->invalid(fn () => $approval->approveBudget($manual,$finance->id,$oldSingle));
+        $this->invalid(fn () => $review->approve($cycle,$finance->id,$other->id,$oldBulk));
+        $this->assertSame('draft',$manual->fresh()->status);
+        $this->assertSame('draft',$imported->fresh()->status);
+        $service=app(LegacyBudgetTransfer::class);
+        // A custom legacy spending category has no hardcoded investment meaning.
+        $custom=RkaCategory::create(['name'=>'Pengadaan khusus','code'=>'custom_equipment','direction'=>'expense',
+            'calculation_mode'=>'quantity_price','document_prefix'=>'CUS','sort_order'=>100]);
+        RkaEntry::create(['category_id'=>$custom->id,'unit_nama'=>(string)$source->id,
+            'uraian'=>'Peralatan khusus','nomor_akun'=>(string)$account->id,'volume'=>'1','harga_satuan'=>'5']);
+        $customPreview=$service->preview($cycle,$admin->id,$source->id,$custom->id,$target->id,'CAPEX');
+        $this->assertSame('5.00',$customPreview['total']);
+        $this->invalid(fn () => $service->preview($cycle,$admin->id,$source->id,$category->id,$target->id,'COST'));
+        $preview=$service->preview($cycle,$admin->id,$source->id,$category->id,$target->id,'CAPEX');
+        $this->assertSame(2,$service->transfer($cycle,$admin->id,$source->id,$category->id,$target->id,'CAPEX',$preview['fingerprint'],true));
+        $page->set('budgetInvestmentMode','none')->call('saveBudgetProfile')->assertHasErrors('budgetProfileJson');
+        $this->assertSame(['CAPEX'],BudgetSummaryService::profileFor($cycle->fresh())['investment_categories']);
+        $page->set('budgetInvestmentMode','unclassified')->call('saveBudgetProfile')->assertHasErrors('budgetProfileJson');
+        $review=app(BudgetImportReview::class);
+        $work=$review->preview($cycle,$finance->id,$target->id);
+        $review->approve($cycle,$finance->id,$target->id,$work['fingerprint']);
+        $summary=app(BudgetSummaryService::class)->preview($cycle,BudgetSummaryService::profileFor($cycle));
+        $this->assertSame('0.00',$summary['cost']);
+        $this->assertSame('18.75',$summary['investment']);
+        $page->set('budgetInvestmentMode','unclassified')->call('saveBudgetProfile')->assertHasErrors('budgetProfileJson');
+        $this->assertSame(['CAPEX'],BudgetSummaryService::profileFor($cycle->fresh())['investment_categories']);
+    }
+
 }

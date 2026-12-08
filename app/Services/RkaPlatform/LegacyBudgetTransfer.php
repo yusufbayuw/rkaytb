@@ -91,6 +91,11 @@ class LegacyBudgetTransfer
         if ($direction === null || !in_array($targetCategory, $profile[$direction], true)) {
             $this->fail('Kategori tujuan harus memiliki arah pendapatan/biaya yang sama dengan sumber.');
         }
+        if (BudgetSummaryService::separatesInvestment($profile) && $category->direction === 'expense' &&
+            isset(\App\Services\RkaConsolidation::CATEGORIES[$category->code]) &&
+            ($category->code === 'investment') !== BudgetSummaryService::isInvestment($profile,$targetCategory)) {
+            $this->fail('Pemetaan investasi dan biaya biasa harus sesuai klasifikasi kategori tujuan.');
+        }
         $sourceKey = $sourceUnit.':'.$sourceCategory;
         // The legacy schema has no year; never infer that a previously copied source belongs to another year.
         if (LegacyBudgetCutover::locked($sourceCategory, $sourceUnit, $lock)) {

@@ -46,6 +46,7 @@ class BudgetImportReview
             'available' => $cycle->status === 'draft' && !$pending,
             'fingerprint' => hash('sha256', json_encode([
                 $cycle->organization_id, $cycle->id, $reviewer, $unitId, $unit->name, $more,
+                BudgetSummaryService::profileFor($cycle),
                 $lines->map(fn ($line) => $line->getAttributes())->all(),
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)),
         ];

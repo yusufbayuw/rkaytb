@@ -40,6 +40,7 @@ class PlanningBookReport
         $conflictOpen = NarrativeConflict::where('organization_id', $cycle->organization_id)->where('status', 'open')
             ->whereHas('instance', fn ($q) => $q->where('cycle_id', $cycle->id))->exists();
         if (!$draft && $conflictOpen) $this->fail('Selesaikan konflik narasi sebelum review buku.');
+        $split = BudgetSummaryService::separatesInvestment($profile);
         $get = fn ($query) => ($lock ? $query->lockForUpdate() : $query)->get();
         $orgQuery = Organization::whereKey($cycle->organization_id);
         $org = ($lock ? $orgQuery->lockForUpdate() : $orgQuery)->firstOrFail();
@@ -53,7 +54,7 @@ class PlanningBookReport
         if ($draft) $pools = $pools->map(fn ($pool) => $poolRevisions->get($pool->id)?->baselinePool() ?? $pool);
         $unapproved = $unapprovedPools = $invalidSchedules = 0;
         $empty = fn ($name) => ['unit' => $name, 'plan_income'=>'0.00', 'plan_expense'=>'0.00',
-            'plan_sharing'=>'0.00', 'plan_excluded_income'=>'0.00'];
+            'plan_sharing'=>'0.00', 'plan_excluded_income'=>'0.00'] + ($split ? ['plan_investment'=>'0.00'] : []);
         $rows = [];
         foreach ($units as $unit) if ($unit->active) $rows[$unit->id] = $empty($unit->name) + ['unit_id'=>$unit->id];
         $rows['none'] = $empty('Tanpa unit') + ['unit_id'=>null];
@@ -72,7 +73,8 @@ class PlanningBookReport
                     $rows[$key]['plan_excluded_income'] = bcadd($rows[$key]['plan_excluded_income'], $amount, 2);
                 }
             } elseif (in_array($line->category, $profile['expense_categories'], true)) {
-                $rows[$key]['plan_expense'] = bcadd($rows[$key]['plan_expense'], $amount, 2);
+                $field = BudgetSummaryService::isInvestment($profile,$line->category) ? 'plan_investment' : 'plan_expense';
+                $rows[$key][$field] = bcadd($rows[$key][$field], $amount, 2);
             } else $this->fail('Kategori rincian #'.$line->id.' belum diklasifikasikan.');
             if (BudgetPeriodPlan::hasSchedule($line->period_amounts)) {
                 if (BudgetPeriodPlan::read($cycle, $line->period_amounts, $amount) === null) {
@@ -105,7 +107,12 @@ class PlanningBookReport
             $row['plan_surplus'] = bcsub(bcsub($row['plan_income'], $row['plan_expense'], 2),
                 $profile['sharing_already_in_expense'] ? '0.00' : $row['plan_sharing'], 2);
             $row['plan_surplus_without_excluded_income'] = bcsub($row['plan_surplus'], $row['plan_excluded_income'], 2);
-            foreach (['plan_income','plan_expense','plan_sharing','plan_excluded_income'] as $field) {
+            if ($split) {
+                $row['plan_total_spending'] = bcadd(bcadd($row['plan_expense'],$row['plan_investment'],2),
+                    $profile['sharing_already_in_expense'] ? '0.00' : $row['plan_sharing'],2);
+                $row['plan_balance_after_investment'] = bcsub($row['plan_surplus'],$row['plan_investment'],2);
+            }
+            foreach (['plan_income','plan_expense','plan_sharing','plan_excluded_income', ...($split ? ['plan_investment'] : [])] as $field) {
                 $totals[$field] = bcadd($totals[$field], $row[$field], 2);
             }
         }
@@ -121,7 +128,9 @@ class PlanningBookReport
                 'sharing' => $totals['plan_sharing'], 'expense' => $expense, 'surplus' => $surplus,
                 'excluded_income' => $totals['plan_excluded_income'],
                 'surplus_without_excluded_income' => bcsub($surplus, $totals['plan_excluded_income'], 2),
-            ],
+            ] + ($split ? ['investment'=>$totals['plan_investment'],
+                'total_spending'=>bcadd($expense,$totals['plan_investment'],2),
+                'balance_after_investment'=>bcsub($surplus,$totals['plan_investment'],2)] : []),
             'note' => 'Rekap anggaran manajerial. Sharing Budget mengikuti kebijakan penyertaan biaya. Bukan realisasi jurnal, eliminasi transaksi internal atau proyeksi kas.',
         ];
         if ($draft) {
@@ -136,7 +145,7 @@ class PlanningBookReport
             $report['note'] .= ' '.$report['draft_notice'];
         }
         $data = [
-            'document_kind'=>'planning', 'reporting_schema_version'=>6,
+            'document_kind'=>'planning', 'reporting_schema_version'=>7,
             'organization_name'=>$org->name, 'brand_name'=>$org->brand_name ?: $org->name,
             'cycle_name'=>$cycle->name, 'organization_id'=>$org->id, 'cycle_id'=>$cycle->id,
             'currency'=>$org->currency, 'brand_color'=>$org->primary_color,
@@ -161,8 +170,11 @@ class PlanningBookReport
         ];
         $data['financial_report']['catalog'] = app(PlanningFinancialCatalog::class)->build($data);
         $data['financial_report']['note'] .= ' Rekap komponen mengikuti kategori yang dikonfigurasi; beban langsung tidak ditambah alokasi sharing dua kali. '.
-            'Rasio menggunakan total beban rencana dan pendapatan; pembagi nol ditampilkan kosong. '.
-            'Unit tanpa rincian dan alokasi tidak muncul dalam katalog komponen. Tidak mengasumsikan klasifikasi investasi, CIR operasional, atau data tahun lain.';
+            'Rasio menggunakan beban rencana dan pendapatan anggaran; pembagi nol ditampilkan kosong. '.
+            'Unit tanpa rincian dan alokasi tidak muncul dalam katalog komponen. '.
+            ($split ? 'Investasi dipisahkan sesuai kategori yang dikonfirmasi. Sharing Budget diasumsikan biaya, bukan investasi. Surplus rencana sebelum investasi bukan laba akuntansi terverifikasi; selisih setelah investasi bukan saldo kas. ' :
+                'Investasi belum dipisahkan dari biaya; rasio ini bukan CIR operasional. ').
+            'Tidak mencakup penyusutan yang belum dianggarkan atau data tahun lain.';
         // Include approval identities and revision-sensitive source attributes even when totals are unchanged.
         $data['planning_source_hash'] = hash('sha256', json_encode([
             $data, $cycle->getAttributes(), $budgets->map->getAttributes()->all(),

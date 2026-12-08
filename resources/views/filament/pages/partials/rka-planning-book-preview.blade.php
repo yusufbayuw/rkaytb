@@ -7,10 +7,18 @@
     <p class="text-sm">{{ $report['budget_count'] }} rincian disetujui · {{ $report['missing_schedule_count'] }} rincian tanpa jadwal bulanan.</p>
     <p class="text-xs text-gray-600 dark:text-gray-300">{{ $report['note'] }}</p>
     <dl class="grid gap-2 sm:grid-cols-3 text-sm">
-        @foreach(['Pendapatan'=>'income','Beban rencana'=>'expense','Surplus rencana'=>'surplus'] as $label => $key)
+        @foreach(['Pendapatan'=>'income',(isset($total['investment']) ? 'Beban tanpa investasi' : 'Beban rencana')=>'expense',
+            (isset($total['investment']) ? 'Surplus sebelum investasi' : 'Surplus rencana')=>'surplus'] as $label => $key)
             <div><dt>{{ $label }}</dt><dd class="font-semibold">{{ \App\Support\RkaDecimal::display($total[$key]) }}</dd></div>
         @endforeach
     </dl>
+    @if(isset($total['investment']))
+        <dl class="grid gap-2 sm:grid-cols-3 text-sm">
+            @foreach(['Investasi'=>'investment','Total belanja dan investasi'=>'total_spending','Selisih setelah investasi'=>'balance_after_investment'] as $label => $key)
+                <div><dt>{{ $label }}</dt><dd class="font-semibold">{{ \App\Support\RkaDecimal::display($total[$key]) }}</dd></div>
+            @endforeach
+        </dl>
+    @endif
     <div class="overflow-x-auto">
         <table class="w-full text-sm">
             <thead><tr><th class="p-1 text-left">Unit</th><th class="p-1 text-right">Pendapatan</th><th class="p-1 text-right">Belanja</th><th class="p-1 text-right">Sharing</th><th class="p-1 text-right">Surplus</th></tr></thead>

@@ -349,21 +349,23 @@ class BookExportService
                 $recon = $book->createSheet(); $recon->setTitle($planning ? 'Validasi Anggaran' : 'Rekonsiliasi');
                 $this->fill($recon, $this->blocks()->table('reconciliation', $snapshot), []);
                 $this->addBudgetChart($unitBudget, count($financial['unit_managerial'] ?? []), $planning);
-                if ($planning) {
-                    foreach (['consolidated','unit_budget','shared_cost'] as $type) {
-                        foreach ($this->blocks()->catalogTables($type,$snapshot) as $table) {
-                            $catalogSheet = $book->createSheet();
-                            $catalogSheet->setTitle($table['sheet']);
-                            $this->fill($catalogSheet,$table,$table['money_columns'],$table['decimal_columns']);
-                            $last = count($table['rows']) + 1;
-                            $end = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($table['headers']));
-                            $catalogSheet->getStyle('A'.$last.':'.$end.$last)->getFont()->setBold(true);
-                            $catalogSheet->getStyle('A1:'.$end.'1')->getAlignment()->setWrapText(true);
-                            $catalogSheet->getRowDimension(1)->setRowHeight(42);
-                            $catalogSheet->getColumnDimension('A')->setWidth(40);
-                            $catalogSheet->getComment('A1')->getText()->createTextRun($table['title'].'. '.$financial['note']);
+                foreach (['consolidated','unit_budget','shared_cost'] as $type) {
+                    foreach ($this->blocks()->catalogTables($type,$snapshot) as $table) {
+                        $catalogSheet = $book->createSheet();
+                        $catalogSheet->setTitle($table['sheet']);
+                        $this->fill($catalogSheet,$table,$table['money_columns'],$table['decimal_columns']);
+                        $end = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($table['headers']));
+                        foreach ($table['subtotal_rows'] as $rowIndex) {
+                            $rowNumber = $rowIndex + 2;
+                            $catalogSheet->getStyle('A'.$rowNumber.':'.$end.$rowNumber)->getFont()->setBold(true);
                         }
+                        $catalogSheet->getStyle('A1:'.$end.'1')->getAlignment()->setWrapText(true);
+                        $catalogSheet->getRowDimension(1)->setRowHeight(42);
+                        $catalogSheet->getColumnDimension('A')->setWidth(40);
+                        $catalogSheet->getComment('A1')->getText()->createTextRun($table['title'].'. '.($financial['note'] ?? $financial['reconciliation_view_note'] ?? ''));
                     }
+                }
+                if ($planning) {
                     $identity = $book->createSheet(0);
                     $identity->setTitle('Identitas RKA');
                     $this->fill($identity, ['headers'=>['Informasi','Nilai'], 'rows'=>[

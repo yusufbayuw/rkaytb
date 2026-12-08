@@ -122,7 +122,9 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     await expect(summary).toBeVisible();
     const summaryPanel = summary.locator('..');
     await summaryPanel.getByPlaceholder('Contoh: TUITION, GRANT').fill('INCOME');
-    await summaryPanel.getByPlaceholder('Contoh: SALARY, OPERATIONS').fill('EXPENSE');
+    await summaryPanel.getByPlaceholder('Contoh: SALARY, OPERATIONS').fill('EXPENSE, CAPITAL');
+    await summaryPanel.getByRole('combobox', { name: 'Klasifikasi investasi', exact: true }).selectOption('split');
+    await summaryPanel.getByRole('textbox', { name: 'Kode kategori investasi', exact: true }).fill('CAPITAL');
     await summaryPanel.getByRole('button', { name: 'Simpan Klasifikasi Anggaran', exact: true }).click();
     await expect(summaryPanel.getByRole('table')).toBeVisible();
     await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
@@ -173,7 +175,9 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
 
     await page.reload();
     await page.getByRole('button', { name: 'Organisasi Uji ' + organization, exact: true }).click();
-    await expect(summaryPanel.getByPlaceholder('Contoh: SALARY, OPERATIONS')).toHaveValue('EXPENSE');
+    await expect(summaryPanel.getByPlaceholder('Contoh: SALARY, OPERATIONS')).toHaveValue('EXPENSE, CAPITAL');
+    await expect(summaryPanel.getByRole('combobox', { name: 'Klasifikasi investasi', exact: true })).toHaveValue('split');
+    await expect(summaryPanel.getByRole('textbox', { name: 'Kode kategori investasi', exact: true })).toHaveValue('CAPITAL');
     if (info.project.name === 'mobile') await budget.tap();
     else { await budget.focus(); await budget.press('Enter'); }
     await expect(row).toBeVisible();

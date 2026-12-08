@@ -420,13 +420,26 @@
                     <details wire:ignore.self id="rka-finance-workflow" open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Ringkasan Anggaran — Pratinjau Sebelum Sharing Budget</summary>
                         <form wire:submit.prevent="saveBudgetProfile" class="space-y-2 mt-3">
-                            <label class="text-sm font-medium block">Kategori pendapatan dan biaya untuk siklus ini</label>
+                            <label class="text-sm font-medium block">Kategori pendapatan dan belanja untuk siklus ini</label>
                             <p class="text-xs text-gray-500">Gunakan kode kategori yang berlaku di organisasi Anda, pisahkan dengan koma. Profil baru dapat disimpan sebelum anggaran disetujui.</p>
                             <div class="grid md:grid-cols-2 gap-3">
                                 <div><label class="block text-xs mb-1">Kategori pendapatan</label><input wire:model="budgetIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: TUITION, GRANT" /></div>
-                                <div><label class="block text-xs mb-1">Kategori biaya</label><input wire:model="budgetExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
+                                <div><label class="block text-xs mb-1">Kategori belanja (biaya dan investasi)</label><input wire:model="budgetExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
                                 <div><label class="block text-xs mb-1">Pendapatan yang dikecualikan (opsional)</label><input wire:model="budgetExcludedIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Harus termasuk kategori pendapatan" /></div>
                                 <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="budgetSharingAlreadyInExpense" /> Biaya bersama sudah tercakup dalam kategori biaya</label>
+                                <div>
+                                    <label class="block text-xs mb-1">Klasifikasi investasi</label>
+                                    <select aria-label="Klasifikasi investasi" wire:model.live="budgetInvestmentMode" class="w-full border rounded-lg p-2 dark:bg-gray-900">
+                                        <option value="unclassified">Belum dipisahkan (kompatibilitas)</option>
+                                        <option value="none">Tidak ada kategori investasi</option>
+                                        <option value="split">Pisahkan investasi dari biaya</option>
+                                    </select>
+                                    @if($budgetInvestmentMode === 'split')
+                                        <label class="block text-xs mt-2 mb-1">Kode kategori investasi</label>
+                                        <input aria-label="Kode kategori investasi" wire:model="budgetInvestmentCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: INVESTMENT" />
+                                        <p class="text-xs text-gray-500">Harus termasuk kategori belanja. Hanya ditetapkan sekali sebelum anggaran disetujui.</p>
+                                    @endif
+                                </div>
                             </div>
                             <details wire:ignore.self class="border dark:border-gray-600 rounded-lg p-3">
                                 <summary class="cursor-pointer text-xs">Pengaturan lanjutan (JSON, opsional)</summary>
@@ -435,6 +448,7 @@
                                     <textarea wire:model="budgetProfileJson" rows="4" class="w-full border rounded-lg p-2 mt-3 font-mono text-xs dark:bg-gray-900"></textarea>
                                 @endif
                             </details>
+                            @error('budgetProfileJson')<p class="text-sm text-danger-600" role="alert">{{ $message }}</p>@enderror
                             <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Klasifikasi Anggaran</button>
                         </form>
                         @if($budgetPreview)
@@ -442,7 +456,7 @@
                                 <p class="text-xs text-amber-700 font-medium">{{ $budgetPreview['warning'] }}</p>
                                 <p class="text-xs text-gray-500">Draft: {{ $budgetPreview['pending_lines'] }} baris; kategori tidak dipetakan: {{ $budgetPreview['unmapped_lines'] }} baris; Cost Pool belum direkonsiliasi: {{ $budgetPreview['shared_pools'] }}.</p>
                                 <div class="overflow-x-auto"><table class="w-full text-sm">
-                                    <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan</th><th class="p-2">Biaya langsung</th><th class="p-2">Surplus sebelum sharing</th></tr></thead>
+                                    <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan</th><th class="p-2">Biaya langsung</th><th class="p-2">Surplus sebelum sharing</th>@if(isset($budgetPreview['investment']))<th class="p-2">Investasi</th><th class="p-2">Selisih setelah investasi</th>@endif</tr></thead>
                                     <tbody>
                                         @foreach($budgetPreview['rows'] as $budgetRow)
                                             <tr class="border-t dark:border-gray-700"><td class="p-2">{{ $budgetRow['unit'] }}</td>
@@ -453,6 +467,9 @@
                                     </tbody>
                                 </table></div>
                                 <p class="text-sm font-semibold">Total organisasi: {{ $budgetPreview['surplus_before_sharing'] }} (sebelum biaya bersama)</p>
+                                @if(isset($budgetPreview['investment']))
+                                    <p class="text-sm">Investasi: {{ $budgetPreview['investment'] }} · Selisih setelah investasi (sebelum sharing): {{ $budgetPreview['balance_after_investment'] }}</p>
+                                @endif
                             </div>
                         @endif
                     </details>
@@ -533,7 +550,7 @@
                                         <a href="#budget-draft-name" wire:click.prevent="beginBudgetDraftEdit({{ $budget->id }})" class="text-sm font-medium text-primary-600 underline">Koreksi draf</a>
                                     @endif
                                     @if($canApproveLine)
-                                        <button type="button" wire:click="approveBudget({{ $budget->id }}, '{{ \App\Services\RkaPlatform\BudgetDraftService::fingerprint($budget) }}')" aria-describedby="budget-next-{{ $budget->id }}"
+                                        <button type="button" wire:click="approveBudget({{ $budget->id }}, '{{ \App\Services\RkaPlatform\FinancialApprovalService::reviewFingerprint($budget,$cycleCurrent) }}')" aria-describedby="budget-next-{{ $budget->id }}"
                                             class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Setujui anggaran</button>
                                     @endif
                                 </article>
@@ -1012,14 +1029,16 @@
                                         </details>
                                     @endif
                                     <details wire:ignore.self class="mt-3"><summary class="cursor-pointer text-sm">Anggaran dan Realisasi per Unit (manajerial)</summary>
+                                        @php $investmentSeparated = isset($run->report_data['unit_managerial'][0]['plan_investment']); @endphp
+                                        @if($investmentSeparated)<p class="mt-2 text-xs text-gray-600">Beban dan surplus rencana tidak mencakup investasi. Realisasi investasi belum tersedia.</p>@endif
                                         <div class="overflow-x-auto mt-2"><table class="w-full text-xs">
-                                            <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan anggaran</th><th class="p-2">Beban anggaran</th><th class="p-2">Sharing rencana</th><th class="p-2">Surplus rencana</th><th class="p-2">Surplus aktual</th></tr></thead>
+                                            <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan anggaran</th><th class="p-2">Beban anggaran</th><th class="p-2">Sharing rencana</th><th class="p-2">Surplus rencana</th><th class="p-2">Surplus aktual</th>@if($investmentSeparated)<th class="p-2">Pagu investasi</th>@endif</tr></thead>
                                             <tbody>
                                                 @foreach(($run->report_data['unit_managerial'] ?? []) as $entry)
                                                     <tr class="border-t"><td class="p-2">{{ $entry['unit'] }}</td>
                                                         <td class="p-2">{{ $entry['plan_income'] }}</td><td class="p-2">{{ $entry['plan_expense'] }}</td>
                                                         <td class="p-2">{{ $entry['plan_sharing'] }}</td><td class="p-2">{{ $entry['plan_surplus'] }}</td>
-                                                        <td class="p-2">{{ $entry['actual_surplus'] }}</td></tr>
+                                                        <td class="p-2">{{ $entry['actual_surplus'] }}</td>@if($investmentSeparated)<td class="p-2">{{ $entry['plan_investment'] }}</td>@endif</tr>
                                                 @endforeach
                                             </tbody>
                                         </table></div>
