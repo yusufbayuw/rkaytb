@@ -116,6 +116,10 @@ class BookAutoContentService
                 ['Surplus dan deviasi', [0, 4, 5, 6]],
                 ['Surplus tanpa kategori pendapatan pengecualian', [0, 7, 8]],
             ];
+            // The expanded surplus table already includes both variants and the excluded amount.
+            if (($snapshot['document_kind'] ?? '') === 'planning' && isset($snapshot['financial_report']['catalog']['surplus_units'])) {
+                $groups = [$groups[0]];
+            }
             foreach ($groups as [$title, $columns]) {
                 $tables[] = [
                     'title' => $title,
@@ -124,10 +128,23 @@ class BookAutoContentService
                     'money_columns' => range(1, count($columns) - 1),
                 ];
             }
-            return $tables;
+            return [...$tables, ...$this->catalogTables($type, $snapshot)];
         }
         $table['money_columns'] = match ($type) { 'consolidated' => [1], 'shared_cost' => [4], default => [] };
-        return [$table];
+        return [$table, ...$this->catalogTables($type, $snapshot)];
+    }
+
+    public function catalogTables(string $type, array $snapshot): array
+    {
+        if (($snapshot['document_kind'] ?? '') !== 'planning' || ($snapshot['reporting_schema_version'] ?? 1) < 6) return [];
+        $catalog = $snapshot['financial_report']['catalog'] ?? [];
+        $keys = match ($type) {
+            'consolidated'=>['income_categories','expense_categories'],
+            'unit_budget','unit_kpi'=>['income_units','expense_units','surplus_units','ratios'],
+            'shared_cost'=>['sharing_units'],
+            default=>[],
+        };
+        return array_values(array_filter(array_map(fn ($key) => $catalog[$key] ?? null, $keys)));
     }
 
     /** Only frozen, approved budget schedules; never read live budgets or infer a monthly target. */

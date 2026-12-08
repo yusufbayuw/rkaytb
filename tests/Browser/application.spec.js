@@ -917,6 +917,13 @@ test('planning book reviews approved budget without closing or journal data', as
     await workspace.getByRole('button', { name: title + ' · Perencanaan · Draf', exact: true }).click();
     await workspace.getByRole('button', { name: 'Rekap Anggaran Organisasi', exact: true }).click();
     await expect(workspace.getByText('Surplus/(Defisit) rencana', { exact: true })).toBeVisible();
+    await expect(workspace.getByRole('heading', { name: 'Pendapatan per komponen', exact: true })).toBeVisible();
+    await workspace.getByRole('button', { name: 'Ringkasan Anggaran per Unit', exact: true }).click();
+    const ratios = workspace.locator('[aria-label="Isi bagian otomatis"]').locator('table').filter({ has: page.getByText('Beban rencana / pendapatan (%)', { exact: true }) });
+    await expect(ratios).toContainText('25,05');
+    await expect(ratios).toContainText('74,95');
+    await ratios.screenshot({ path: info.outputPath('planning-catalog-ratios.png') });
+    await workspace.getByRole('button', { name: 'Rekap Anggaran Organisasi', exact: true }).click();
     await workspace.screenshot({ path: info.outputPath('planning-book-review.png') });
     for (const heading of ['Pengantar','Ringkasan Anggaran per Unit','Rekap Anggaran Organisasi','Sharing Budget']) {
         const section = workspace.getByRole('button', { name: heading, exact: true }).locator('..');

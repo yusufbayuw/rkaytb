@@ -55,8 +55,8 @@ class PlanningBookReport
         $empty = fn ($name) => ['unit' => $name, 'plan_income'=>'0.00', 'plan_expense'=>'0.00',
             'plan_sharing'=>'0.00', 'plan_excluded_income'=>'0.00'];
         $rows = [];
-        foreach ($units as $unit) if ($unit->active) $rows[$unit->id] = $empty($unit->name);
-        $rows['none'] = $empty('Tanpa unit');
+        foreach ($units as $unit) if ($unit->active) $rows[$unit->id] = $empty($unit->name) + ['unit_id'=>$unit->id];
+        $rows['none'] = $empty('Tanpa unit') + ['unit_id'=>null];
         $missing = 0;
         foreach ($budgets as $line) {
             if ($line->status !== 'approved' || !$line->approved_by || !$line->created_by || $line->isMaker((int) $line->approved_by)) {
@@ -136,11 +136,11 @@ class PlanningBookReport
             $report['note'] .= ' '.$report['draft_notice'];
         }
         $data = [
-            'document_kind'=>'planning', 'reporting_schema_version'=>5,
+            'document_kind'=>'planning', 'reporting_schema_version'=>6,
             'organization_name'=>$org->name, 'brand_name'=>$org->brand_name ?: $org->name,
             'cycle_name'=>$cycle->name, 'organization_id'=>$org->id, 'cycle_id'=>$cycle->id,
             'currency'=>$org->currency, 'brand_color'=>$org->primary_color,
-            'units'=>$units->map->only(['id','code','name'])->values()->all(),
+            'units'=>$units->map->only(['id','code','name','active'])->values()->all(),
             'financial_report'=>$report,
             'budgets'=>$budgets->map(function ($line) use ($draft) {
                 $row = $line->only(['unit_id','account_code','category','name','amount','period_amounts']);
@@ -159,6 +159,10 @@ class PlanningBookReport
             })->values()->all(),
             'syntheses'=>$syntheses->map->only(['instance_id','content','version','verified_at'])->values()->all(),
         ];
+        $data['financial_report']['catalog'] = app(PlanningFinancialCatalog::class)->build($data);
+        $data['financial_report']['note'] .= ' Rekap komponen mengikuti kategori yang dikonfigurasi; beban langsung tidak ditambah alokasi sharing dua kali. '.
+            'Rasio menggunakan total beban rencana dan pendapatan; pembagi nol ditampilkan kosong. '.
+            'Unit tanpa rincian dan alokasi tidak muncul dalam katalog komponen. Tidak mengasumsikan klasifikasi investasi, CIR operasional, atau data tahun lain.';
         // Include approval identities and revision-sensitive source attributes even when totals are unchanged.
         $data['planning_source_hash'] = hash('sha256', json_encode([
             $data, $cycle->getAttributes(), $budgets->map->getAttributes()->all(),

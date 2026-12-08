@@ -1400,7 +1400,10 @@
                                                         <table class="w-full text-sm">
                                                             <thead><tr>@foreach($table['headers'] as $header)<th class="p-1 text-left">{{ $header }}</th>@endforeach</tr></thead>
                                                             <tbody>@foreach($table['rows'] as $row)<tr class="border-t dark:border-gray-600">
-                                                                @foreach($row as $i => $value)<td class="p-1 {{ in_array($i, $table['money_columns'] ?? [], true) ? 'text-right whitespace-nowrap' : 'break-words' }}">{{ in_array($i, $table['money_columns'] ?? [], true) ? \App\Support\RkaDecimal::display($value) : $value }}</td>@endforeach
+                                                                @foreach($row as $i => $value)
+                                                                    @php $scale = $table['decimal_columns'][$i] ?? (in_array($i, $table['money_columns'] ?? [], true) ? 2 : null); @endphp
+                                                                    <td class="p-1 {{ $scale !== null ? 'text-right whitespace-nowrap' : 'break-words' }}">{{ $scale !== null ? (\App\Support\RkaDecimal::display($value, $scale) ?: ($value === '' ? '—' : '0,00')) : $value }}</td>
+                                                                @endforeach
                                                             </tr>@endforeach</tbody>
                                                         </table>
                                                     </div>
