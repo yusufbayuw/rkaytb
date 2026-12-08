@@ -102,7 +102,8 @@ class BrowserTestSeeder extends Seeder
             'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31',
             'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],
                 'expense_categories' => ['operasional', 'tunjangan', 'fixture-expense'], 'sharing_already_in_expense' => false]]]);
-        foreach (['desktop', 'mobile'] as $viewport) {
+        // One independent pool per viewport and retry; no test changes another attempt's baseline.
+        foreach (['desktop', 'mobile', 'desktop-retry', 'mobile-retry'] as $viewport) {
             SharedPool::create([
                 'organization_id' => $reviewOrg->id, 'cycle_id' => $reviewCycle->id,
                 'code' => 'POOL-'.$viewport, 'name' => 'Biaya bersama fiktif '.$viewport,
