@@ -1,5 +1,9 @@
 # RKA White-Label Platform — Implementasi, Pengujian, dan Kebijakan Rilis
 
+## Pembaruan: pemisahan analisis anggaran dari KPI
+
+Tidak ada modul atau penilaian KPI aktif. Ringkasan Anggaran memakai kalkulasi keuangan yang sama, termasuk klasifikasi pendapatan/beban, Sharing Budget, realisasi, surplus/defisit, deviasi, dan rekonsiliasi. Siklus baru memakai `budget_profile`; siklus existing dengan `kpi_profile` tetap dibaca dan tidak ditulis ulang otomatis karena settings termasuk dalam hash sumber closing. Perubahan profil yang diizinkan pada draft lama tetap menggunakan key historisnya. Prefix template baru `ANGGARAN|` menghasilkan `unit_budget`; template dan blok lama `KPI|`/`unit_kpi` tetap dapat dibaca untuk kompatibilitas. Buku baru memiliki `reporting_schema_version=2` dan lembar Anggaran dan Realisasi; snapshot terbit lama dan nama lembar historis tidak dimigrasi. Gate publikasi resmi tetap berlaku.
+
 ## Prinsip mutlak
 
 - Dua dokumen RKA yang diunggah pengguna adalah **template referensi format**, bukan acuan organisasi, unit, jabatan, COA, ketentuan anggaran, maupun data master. Tidak ada seeder nama sekolah, unit, program, akun, persentase alokasi, judul bab atau pertanyaan dari contoh.
@@ -17,13 +21,13 @@
 | Jurnal XLSX | Mapping header, staging, idempotensi hash file dan source line ID, pemeriksaan format dan peringatan balance | Tidak mem-post jurnal asli; konektor API belum ada |
 | COA Mapping | Aturan per sumber, akun, tanggal efektif, unit default, klasifikasi P&L/internal/clearing dan kategori pendapatan, maker-checker | Multi-entity dan jurnal koreksi/reversal kompleks belum seluruhnya dicakup |
 | Rekonsiliasi | Sumber verified, saldo jurnal, klasifikasi akun, clearing, internal transfer dipasangkan berdasar source/reference; blocker, snapshot dan SHA | Kesalahan struktural tidak dapat diberi pengecualian |
-| KPI Budget | Per unit dan konsolidasi, budget vs actual, surplus dan deviasi, dengan/tanpa kategori pendapatan khusus sesuai profil organisasi, kebijakan sharing yang sudah/ belum termasuk biaya | Forecast, multi-year comparison dan skenario multi-entity belum lengkap |
+| Anggaran dan Realisasi | Per unit dan konsolidasi, budget vs actual, surplus dan deviasi, dengan/tanpa kategori pendapatan khusus sesuai profil organisasi, kebijakan sharing yang sudah/ belum termasuk biaya | Forecast, multi-year comparison dan skenario multi-entity belum lengkap |
 | Materialitas | Batas **nominal dan persentase secara bersamaan**; policy dan pengecualian maker-checker; total pengecualian tidak bisa melampaui limit; jumlah/nominal yang dikecualikan ditampilkan dalam rekonsiliasi dan Buku RKA | Hanya kategori budget approved yang belum termapping, bukan exception jurnal |
 | Approval | 2–5 tingkat berdasarkan role organisasi/risiko; kebijakan impact sharing approval/review/inform diaudit, independen dan terikat hash; eskalasi manual untuk tier review dengan tenggat dan dua pengambil keputusan | Pengingat otomatis, delegasi sementara, eskalasi persetujuan formal dan hierarki jabatan lanjut belum lengkap |
 | Closing | Rekonsiliasi verified versi terbaru dengan nol blocker, multi-step approval, snapshot immutable, hash sumber, reopen berjenjang | Pembukuan koreksi tetap dilakukan pada sistem sumber |
 | Narasi | Bank pertanyaan, penugasan reviewer per pertanyaan, undangan, kontribusi versi, sintesis, konflik, evidence privat/verified | Kontrol kualitas semantik dan virus scan belum lengkap |
-| Buku RKA | Template judul sendiri, blok NARASI/KONSOLIDASI/KPI/SHARING/REKONSILIASI, editor/reviewer, snapshot angka hanya dari closing sah | Drag-and-drop, daftar isi otomatis, styling profesional kompleks belum lengkap |
-| Ekspor | DOCX/PDF/XLSX dari snapshot identik, tabel konsolidasi, KPI per unit, Sharing Budget, rekonsiliasi dan grafik | QA visual dokumen panjang masih diperlukan |
+| Buku RKA | Template judul sendiri, blok NARASI/KONSOLIDASI/ANGGARAN/SHARING/REKONSILIASI, editor/reviewer, snapshot angka hanya dari closing sah | Drag-and-drop, daftar isi otomatis, styling profesional kompleks belum lengkap |
+| Ekspor | DOCX/PDF/XLSX dari snapshot identik, tabel konsolidasi, Anggaran dan Realisasi per unit, Sharing Budget, rekonsiliasi dan grafik | QA visual dokumen panjang masih diperlukan |
 | RKA existing | **Preview legacy baca-saja oleh superadmin**; investasi/maintenance/consumable/operasional/pendapatan memakai transaksi dan perhitungan ulang parent pada save/delete; **56 penyimpanan dari formatter tabel dihilangkan**; enam resource dibatasi aksesnya termasuk view/edit/delete per record | Gaji tetap memakai isian total manual. Data historis tidak ditulis ulang otomatis; setiap modul perlu UAT browser dengan data nyata |
 
 ## Aturan perhitungan dan kontrol data
@@ -43,9 +47,9 @@
 
 Buat organisasi dan siklus sendiri, lalu tetapkan unit, membership dan role/jabatan khusus. **Siklus baru di Workspace RKA menggunakan kebijakan impact-based**, sedangkan siklus existing tetap memakai pengaturan historisnya. Keuangan membuat penilaian dampak per pool: **baseline awal dan perpindahan tanggung jawab harus approval formal**; perubahan parameter membutuhkan review atau approval; hanya biaya rutin dengan metode, bobot, penerima yang sama pada baseline sebelumnya yang approved/closed dapat memakai tier informasi. Pengusul dan pengesah klasifikasi wajib berbeda, termasuk pembuat alokasi. Penanggung jawab unit (`unit_manager`) merespons biaya unitnya pada versi/hash yang tepat; perubahan versi memaksa penilaian dan persetujuan ulang. Untuk tier review, tenggat dan eskalasi dua pejabat merupakan tindakan eksplisit; diamnya unit tidak pernah dianggap menyetujui. Sengketa terbuka selalu memblokir. Role kustom dipakai sebagai approver tanpa mewarisi izin admin/finance. Masukkan anggaran dan cost pool, serta periksa hasil alokasinya. Impor jurnal sumber XLSX ke staging, minta reviewer berbeda memverifikasi batch, lalu atur mapping COA sesuai sumber akuntansi.
 
-Gunakan menu **Rekonsiliasi, Eliminasi Internal dan KPI Budget** untuk menyimpan run baru dan membaca blocker. Atur kebijakan materialitas dan pengecualian hanya untuk kategori anggaran belum terpetakan. Seluruh sengketa unit harus diselesaikan dan diaudit. Rekonsiliasi bersih disahkan oleh reviewer berbeda; closing diajukan dengan alasan, disetujui dalam 2–5 tahapan role, dan menyimpan snapshot terpisah.
+Gunakan menu **Rekonsiliasi, Eliminasi Internal dan Anggaran dan Realisasi** untuk menyimpan run baru dan membaca blocker. Atur kebijakan materialitas dan pengecualian hanya untuk kategori anggaran belum terpetakan. Seluruh sengketa unit harus diselesaikan dan diaudit. Rekonsiliasi bersih disahkan oleh reviewer berbeda; closing diajukan dengan alasan, disetujui dalam 2–5 tahapan role, dan menyimpan snapshot terpisah.
 
-Untuk Buku RKA, pengguna membuat daftar judul bagian bebas. Awalan **NARASI|, KONSOLIDASI|, KPI|, SHARING|, REKONSILIASI|** menentukan blok otomatis, misalnya **KPI|Ringkasan Anggaran dan Realisasi**; judul lainnya menjadi narasi. Seluruh publikasi resmi tetap dibatasi oleh konfigurasi **RKA_ENABLE_OFFICIAL_PUBLICATION=false** secara default. Jangan mengaktifkan flag di produksi tanpa validasi sumber, QA dan persetujuan release.
+Untuk Buku RKA, pengguna membuat daftar judul bagian bebas. Awalan **NARASI|, KONSOLIDASI|, KPI|, SHARING|, REKONSILIASI|** menentukan blok otomatis, misalnya **ANGGARAN|Ringkasan Anggaran dan Realisasi**; judul lainnya menjadi narasi. Seluruh publikasi resmi tetap dibatasi oleh konfigurasi **RKA_ENABLE_OFFICIAL_PUBLICATION=false** secara default. Jangan mengaktifkan flag di produksi tanpa validasi sumber, QA dan persetujuan release.
 
 ## Perlindungan tambahan pada RKA legacy
 
@@ -105,7 +109,7 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 
 - Konversi RKA existing dengan mapping unit/akun/tahun/parent-child dan koreksi nilai string yang diverifikasi, tanpa merusak histori.
 - Multi badan hukum, eliminasi antar-legal entity, koreksi jurnal lintas periode, transaksi pajak dan rekonsiliasi source ERP/API yang terautentikasi.
-- Pendorong biaya bersama tambahan, forecast, KPI multi-year, dan revisi anggaran/Sharing Budget approved yang memerlukan baseline dan versi formal baru. Eskalasi tier approval yang memindahkan tanggung jawab tetap diblokir tanpa mandat legal yang ditetapkan organisasi.
+- Pendorong biaya bersama tambahan, forecast, perbandingan anggaran multi-year, dan revisi anggaran/Sharing Budget approved yang memerlukan baseline dan versi formal baru. Eskalasi tier approval yang memindahkan tanggung jawab tetap diblokir tanpa mandat legal yang ditetapkan organisasi.
 - SLA/pengingat otomatis (meskipun tenggat manual dan eskalasi dua pejabat sudah ada), delegasi, role hierarchy dinamis, evidence antivirus, penetrasi keamanan.
 - Buku RKA dengan cover profesional, logo, layout style, tabel dan grafik builder, daftar isi otomatis dan pengujian di Word/Excel pembaca asli.
 - Lima model RKA legacy yang memiliki volume/harga dan hirarki kini menghitung total dan dua belas bulan saat save/delete dalam transaksi. Semua formatter tabelnya hanya membaca, dan setiap akses record Filament membatasi unit sesuai kebijakan lama. Model Gaji memiliki total manual dan tidak diubah formulanya. Tetap perlu **audit nonmutatif** atas nilai historis yang sudah stale, uji browser, serta uji bulk import/query-builder yang secara alami dapat melewati Eloquent model hooks; operasi koreksi histori harus disahkan dan dilakukan terpisah.
@@ -121,7 +125,7 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 - Siapkan Penugasan memproses pertanyaan berdasarkan role, unit dan rules. Pemilik ambigu/reviewer tak tersedia dilewati; penugasan existing tidak ditimpa.
 - Draf sintesis dibuat dari jawaban revisi terbaru, tetap perlu disunting dan diverifikasi independen.
 - Perubahan keuangan menyiapkan rekonsiliasi draft hanya bila source hash berubah; tidak ada approval otomatis.
-- Profil KPI valid dari periode terdahulu diwariskan sebagai konfigurasi editable; tidak ada auto-persist approval/jurnal yang telah disahkan.
-- Input KPI/pertanyaan menggunakan formulir biasa dengan opsi JSON lanjutan.
+- Profil anggaran valid dari periode terdahulu diwariskan sebagai konfigurasi editable; tidak ada auto-persist approval/jurnal yang telah disahkan.
+- Input klasifikasi anggaran/pertanyaan menggunakan formulir biasa dengan opsi JSON lanjutan.
 - Email pengingat bersifat opt-in: RKA_TASK_REMINDER_MAIL_ENABLED=false secara default; RKA_TASK_REMINDER_DAYS_AHEAD=3. Pastikan konfigurasi MAIL_* serta cron Laravel schedule:run sudah aktif. Jalankan php artisan rka:remind-tasks --dry-run untuk simulasi. Jadwal 07.30 zona waktu konfigurasi RKA_TIMEZONE. Gunakan cache persisten/shared pada multi-server untuk deduplikasi sekali per user/siklus/hari. Isi email hanya judul tugas dan tenggat.
 - QA browser, UAT real-data dan release approval tetap wajib sebelum production.

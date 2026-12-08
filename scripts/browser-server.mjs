@@ -9,6 +9,8 @@ process.chdir(root);
 fs.mkdirSync('.tools', { recursive: true });
 const php = process.env.PHP_BINARY || (process.platform === 'win32' && fs.existsSync('.tools/php84/php.exe')
     ? path.join(root, '.tools/php84/php.exe') : 'php');
+// Use the same Laravel environment variables in both CLI and cli-server.
+const phpOptions = ['-d', 'variables_order=EGPCS'];
 const env = {
     ...process.env,
     APP_ENV: 'browser-testing', APP_DEBUG: 'false', APP_URL: 'http://127.0.0.1:8771', ASSET_URL: 'http://127.0.0.1:8771',
@@ -27,13 +29,15 @@ for (const args of [
     ['artisan', 'migrate:fresh', '--force', '--no-interaction'],
     ['artisan', 'db:seed', '--class=Database\\Seeders\\BrowserTestSeeder', '--force', '--no-interaction'],
 ]) {
-    const result = spawnSync(php, args, { env, stdio: 'inherit', cwd: root });
+    const result = spawnSync(php, [...phpOptions, ...args], { env, stdio: 'inherit', cwd: root });
     if (result.error) throw result.error;
     if (result.status !== 0) process.exit(result.status ?? 1);
 }
-const server = spawn(php, ['-d', 'upload_max_filesize=12M', '-d', 'post_max_size=16M', '-d', 'max_execution_time=180',
+const logFixture = path.join(env.LARAVEL_STORAGE_PATH, 'logs', 'browser-plugin-fixture.log');
+if (!fs.existsSync(logFixture)) throw new Error('Browser log fixture is missing from isolated storage.');
+const server = spawn(php, [...phpOptions, '-d', 'upload_max_filesize=12M', '-d', 'post_max_size=16M', '-d', 'max_execution_time=180',
     '-d', `error_log=${path.join(root, '.tools/browser-php-errors.log')}`, '-S', '127.0.0.1:8771', '-t', path.join(root, 'public'),
-    path.join(root, 'vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php')],
+    path.join(root, 'scripts/browser-router.php')],
     { env, stdio: 'inherit', cwd: path.join(root, 'public') });
 const serverMetadata = path.join(root, '.tools/browser-server.json');
 const stopFile = path.join(root, '.tools/browser-server-stop.json');

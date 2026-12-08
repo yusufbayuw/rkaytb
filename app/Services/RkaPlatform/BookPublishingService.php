@@ -70,7 +70,7 @@ class BookPublishingService
     {
         $this->access->requireRole($book->organization_id, $actor, ['owner', 'publisher']);
         if (!config('rka_platform.enable_official_publication', false)) {
-            throw ValidationException::withMessages(['book' => 'Penerbitan resmi dinonaktifkan sampai rekonsiliasi, KPI, dan closing diverifikasi.']);
+            throw ValidationException::withMessages(['book' => 'Penerbitan resmi dinonaktifkan sampai rekonsiliasi, anggaran, dan closing diverifikasi.']);
         }
         return DB::transaction(function () use ($book, $actor) {
             $book = Book::query()->lockForUpdate()->findOrFail($book->id);
@@ -102,6 +102,7 @@ class BookPublishingService
                 throw ValidationException::withMessages(['book' => 'Jurnal posted belum terpetakan.']);
             }
             $snapshot = [
+                'reporting_schema_version' => 2,
                 'organization_id' => $book->organization_id,
                 'cycle_id' => $book->cycle_id,
                 'template_id' => $book->template_id,
@@ -112,7 +113,7 @@ class BookPublishingService
                     ->orderBy('id')->get(['id','code','name'])->toArray(),
                 'sections' => $sections->map(fn ($s) => ['code' => $s->code, 'title' => $s->title,
                     'content' => $s->content, 'required' => $s->required,
-                    'block_type' => $s->block_type ?? 'narrative'])->all(),
+                    'block_type' => $s->block_type === 'unit_kpi' ? 'unit_budget' : ($s->block_type ?? 'narrative')])->all(),
                 'closing' => ['id' => $financial['closing']->id,
                     'version' => $financial['closing']->version,
                     'reconciliation_id' => $financial['closing']->reconciliation_id,

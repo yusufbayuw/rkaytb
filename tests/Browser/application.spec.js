@@ -4,12 +4,18 @@ import fs from 'node:fs';
 const password = 'Browser-test-password-2026!';
 const routes = () => JSON.parse(fs.readFileSync('.tools/browser-fixtures.json', 'utf8')).resources;
 
-async function login(page, email = 'admin@example.test') {
+async function submitLogin(page, email, secret) {
     await page.goto('/admin/login');
     await expect(page.locator('input[type=email]')).toBeVisible();
+    // A rendered form can precede Livewire's input listeners.
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
     await page.locator('input[type=email]').fill(email);
-    await page.locator('input[type=password]').fill(password);
-    await page.locator('button[type=submit]').click();
+    await page.locator('input[type=password]').fill(secret);
+    await page.getByRole('button', { name: 'Masuk', exact: true }).click();
+}
+
+async function login(page, email = 'admin@example.test') {
+    await submitLogin(page, email, password);
     await expect(page).toHaveURL(/\/admin$/, { timeout: 45000 });
     await expect(page.locator('h1').first()).toBeVisible();
 }
@@ -29,7 +35,13 @@ async function categoryFilter(page, name) {
     }
 }
 
-test.beforeEach(async ({ page }) => {
+let browserClientOrdinal = 0;
+test.beforeEach(async ({ page }, info) => {
+    // Each independent browser fixture gets its own test-router loopback identity.
+    // Multiple logins inside one scenario still share its real limiter bucket.
+    const ordinal = ++browserClientOrdinal;
+    if (info.workerIndex > 255 || ordinal > 255) throw new Error('Browser fixture address space exhausted.');
+    await page.context().setExtraHTTPHeaders({ 'X-RKA-Browser-Client': `127.42.${info.workerIndex}.${ordinal}` });
     page._applicationErrors = [];
     page.on('pageerror', error => page._applicationErrors.push(error.message));
     page.on('response', response => {
@@ -86,6 +98,57 @@ test('workspace switches organizations and live advanced form options', async ({
     await questionForm.getByRole('button', { name: 'Simpan Pertanyaan', exact: true }).click();
     await expect(page.getByText('Pertanyaan ditambahkan.', { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('workspace.png'), fullPage: true });
+});
+
+test('retired KPI is replaced by budget preview and real draft entry', async ({ page }, info) => {
+    await login(page);
+    await page.goto('/admin/rka-platform-workspace');
+    const organization = info.project.name === 'mobile' ? 'B' : 'A';
+    await page.getByRole('button', { name: 'Organisasi Uji ' + organization, exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Siklus RKA' }).locator('option:checked')).toHaveText(`Siklus Uji ${organization} — 2026`);
+    await expect(page.locator('summary').filter({ hasText: /\bKPI\b/ })).toHaveCount(0);
+
+    const summary = page.locator('summary').filter({ hasText: /^Ringkasan Anggaran — Pratinjau Sebelum Sharing Budget$/ });
+    await expect(summary).toBeVisible();
+    const summaryPanel = summary.locator('..');
+    await summaryPanel.getByPlaceholder('Contoh: TUITION, GRANT').fill('INCOME');
+    await summaryPanel.getByPlaceholder('Contoh: SALARY, OPERATIONS').fill('EXPENSE');
+    await summaryPanel.getByRole('button', { name: 'Simpan Klasifikasi Anggaran', exact: true }).click();
+    await expect(summaryPanel.getByRole('table')).toBeVisible();
+    await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
+
+    const budget = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    if (info.project.name === 'mobile') await budget.tap();
+    else { await budget.focus(); await budget.press('Enter'); }
+    const panel = budget.locator('..');
+    const draftSummary = panel.locator('summary').filter({ hasText: /^Siapkan draf anggaran$/ });
+    if (info.project.name === 'mobile') await draftSummary.tap();
+    else { await draftSummary.focus(); await draftSummary.press('Enter'); }
+    const form = draftSummary.locator('..').locator('form');
+    const name = 'Draft anggaran tanpa KPI ' + info.project.name;
+    await form.getByPlaceholder('Nama anggaran').fill(name);
+    await form.getByPlaceholder('Kategori anggaran').fill('EXPENSE');
+    await form.getByPlaceholder('Nominal', { exact: true }).fill('1234.56');
+    await form.getByRole('combobox').selectOption({ label: 'Unit Organisasi ' + organization });
+    await form.getByRole('button', { name: 'Simpan draf anggaran', exact: true }).click();
+    const row = panel.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('1234.56');
+    await expect(row).toContainText('Draf, belum disetujui');
+    await expect(row).toContainText('Menunggu pemeriksa independen');
+    await expect(row.getByRole('button', { name: 'Setujui anggaran', exact: true })).toHaveCount(0);
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Organisasi Uji ' + organization, exact: true }).click();
+    await expect(summaryPanel.getByPlaceholder('Contoh: SALARY, OPERATIONS')).toHaveValue('EXPENSE');
+    if (info.project.name === 'mobile') await budget.tap();
+    else { await budget.focus(); await budget.press('Enter'); }
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('1234.56');
+    await expect(row).toContainText('Draf, belum disetujui');
+    await expect(row.getByRole('button', { name: 'Setujui anggaran', exact: true })).toHaveCount(0);
+    await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
+    await panel.screenshot({ path: info.outputPath('budget-without-kpi.png') });
 });
 
 test('permission upload supports column mapping and duplicate reporting', async ({ page }, info) => {
@@ -146,6 +209,16 @@ test('logout invalidates the browser session', async ({ page }) => {
     await page.locator('.fi-account-widget-logout-form button[type=submit]:visible').click();
     await expect(page).toHaveURL(/\/admin\/login$/);
     await page.goto('/admin/profile');
+    await expect(page).toHaveURL(/\/admin\/login$/);
+});
+
+test('Filament limits repeated sign-in attempts from the same synthetic browser', async ({ page }) => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+        await submitLogin(page, 'admin@example.test', 'invalid-synthetic-browser-password');
+        await expect(page.getByText('Kredensial yang diberikan tidak dapat ditemukan.', { exact: true })).toBeVisible();
+    }
+    await submitLogin(page, 'admin@example.test', password);
+    await expect(page.getByText('Terlalu banyak permintaan', { exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/admin\/login$/);
 });
 
@@ -260,37 +333,48 @@ test('dynamic RKA categories support manual input, exact large cents, filtered e
     }
     const categoryName = `Pelatihan ${info.project.name}`;
     await page.goto(routes().RkaCategoryResource);
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
     await page.getByRole('button', { name: 'Tambah kategori', exact: true }).click();
-    let dialog = page.getByRole('dialog');
-    await dialog.getByLabel(/^Nama kategori/).fill(categoryName);
-    await dialog.getByLabel(/^Kode kategori/).fill(`training-${info.project.name}`);
-    await dialog.getByLabel(/^Jenis/).selectOption('expense');
-    await dialog.getByLabel(/^Perhitungan/).selectOption('manual');
-    await dialog.getByLabel(/^Awalan kode dokumen/).fill(info.project.name === 'mobile' ? 'PTM' : 'PTD');
-    await dialog.getByLabel(/^Urutan/).fill('7');
+    // Filament's outer role container can have no box: verify the heading and
+    // interact with the visible, focusable controls in the active dialog.
+    const activeDialog = () => page.locator('[role="dialog"][aria-modal="true"].fi-modal-open');
+    const title = page.getByRole('heading', { name: 'Buat Kategori RKA', exact: true });
+    let dialog = activeDialog().filter({ has: title });
+    await expect(dialog.getByRole('heading', { name: 'Buat Kategori RKA', exact: true })).toBeVisible();
+    const categoryInput = dialog.getByRole('textbox', { name: /^Nama kategori/ });
+    await expect(categoryInput).toBeVisible();
+    await categoryInput.click();
+    await expect(categoryInput).toBeFocused();
+    await categoryInput.fill(categoryName);
+    await dialog.getByRole('textbox', { name: /^Kode kategori/ }).fill(`training-${info.project.name}`);
+    await dialog.getByRole('combobox', { name: /^Jenis/ }).selectOption('expense');
+    await dialog.getByRole('combobox', { name: /^Perhitungan/ }).selectOption('manual');
+    await dialog.getByRole('textbox', { name: /^Awalan kode dokumen/ }).fill(info.project.name === 'mobile' ? 'PTM' : 'PTD');
+    await dialog.getByRole('spinbutton', { name: /^Urutan/ }).fill('7');
     await dialog.getByRole('button', { name: /^(Buat|Create)$/ }).click();
-    await expect(dialog).toBeHidden();
+    await expect(categoryInput).toBeHidden();
+    await expect(page.getByRole('row').filter({ has: page.getByText(categoryName, { exact: true }) })).toBeVisible();
     await rkaCategory(page, categoryName);
     await page.getByRole('button', { name: 'Tambah RKA', exact: true }).click();
-    dialog = page.getByRole('dialog');
-    await dialog.getByLabel(/^Uraian/).fill(`Pelatihan manual ${info.project.name}`);
-    await dialog.getByLabel(/^Unit/).selectOption({ label: 'Unit Uji A' });
-    await expect(dialog.getByLabel(/^Volume/)).toBeHidden();
-    await dialog.getByLabel(/^Total manual/).fill('1234.56');
-    await dialog.getByLabel(/^Januari/).fill('1234.56');
+    dialog = activeDialog();
+    await dialog.getByRole('textbox', { name: /^Uraian/ }).fill(`Pelatihan manual ${info.project.name}`);
+    await dialog.getByRole('combobox', { name: /^Unit/ }).selectOption({ label: 'Unit Uji A' });
+    await expect(dialog.getByRole('spinbutton', { name: /^Volume/ })).toBeHidden();
+    await dialog.getByRole('spinbutton', { name: /^Total manual/ }).fill('1234.56');
+    await dialog.getByRole('spinbutton', { name: /^Januari/ }).fill('1234.56');
     await dialog.getByRole('button', { name: /^(Buat|Create)$/ }).click();
-    await expect(dialog).toBeHidden();
+    await expect(dialog.getByRole('heading').first()).toBeHidden();
     const row = page.getByRole('row').filter({ hasText: `Pelatihan manual ${info.project.name}` });
     await expect(row.getByText('1.234,56', { exact: true }).first()).toBeVisible();
     await row.getByRole('button', { name: /^(Ubah|Edit)$/ }).click();
-    dialog = page.getByRole('dialog');
-    await dialog.getByLabel(/^Total manual/).fill('999999999999999.99');
+    dialog = activeDialog();
+    await dialog.getByRole('spinbutton', { name: /^Total manual/ }).fill('999999999999999.99');
     await dialog.getByRole('button', { name: /^Simpan/ }).click();
-    await expect(dialog).toBeHidden();
+    await expect(dialog.getByRole('heading').first()).toBeHidden();
     await page.getByRole('button', { name: 'Ekspor', exact: true }).click();
-    dialog = page.getByRole('dialog');
-    await dialog.getByLabel(/^Nama berkas/).fill(`kategori-${info.project.name}`);
-    await dialog.getByLabel(/^Format/).selectOption('csv');
+    dialog = activeDialog();
+    await dialog.getByRole('textbox', { name: /^Nama berkas/ }).fill(`kategori-${info.project.name}`);
+    await dialog.getByRole('combobox', { name: /^Format/ }).selectOption('csv');
     const downloadPromise = page.waitForEvent('download');
     await dialog.locator('button[type=submit]').filter({ hasNotText: 'Cetak' }).click();
     const download = await downloadPromise;
@@ -300,20 +384,220 @@ test('dynamic RKA categories support manual input, exact large cents, filtered e
     expect(csv).toContain(`Pelatihan manual ${info.project.name}`);
     expect(csv).not.toContain('Rincian Unit Uji A');
     await row.getByRole('button', { name: /^(Ubah|Edit)$/ }).click();
-    dialog = page.getByRole('dialog');
-    await dialog.getByLabel(/^Total manual/).fill('1234.56');
+    dialog = activeDialog();
+    await dialog.getByRole('spinbutton', { name: /^Total manual/ }).fill('1234.56');
     await dialog.getByRole('button', { name: /^Simpan/ }).click();
-    await expect(dialog).toBeHidden();
+    await expect(dialog.getByRole('heading').first()).toBeHidden();
     await page.goto(routes().RkaCategoryResource);
     await page.getByRole('row').filter({ hasText: categoryName }).getByRole('button', { name: /^(Ubah|Edit)$/ }).click();
-    dialog = page.getByRole('dialog');
+    dialog = activeDialog();
     await dialog.getByRole('switch', { name: 'Aktif untuk anggaran baru', exact: true }).click();
     await dialog.getByRole('button', { name: /^Simpan/ }).click();
-    await expect(dialog).toBeHidden();
+    await expect(dialog.getByRole('heading').first()).toBeHidden();
     await rkaCategory(page, `${categoryName} (nonaktif)`);
     await expect(page.getByText(`Pelatihan manual ${info.project.name}`, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Tambah RKA', exact: true })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('unified-rka-category.png'), fullPage: true });
+});
+
+test('budget review gives one primary action without hiding available setup', async ({ page }, info) => {
+    await login(page);
+    const open = async (summary) => {
+        if (info.project.name === 'mobile') await summary.tap();
+        else {
+            await summary.focus();
+            await summary.press('Enter');
+        }
+    };
+    const sectionSummary = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    const section = sectionSummary.locator('..');
+    const openWorkspace = async () => {
+        await page.goto('/admin/rka-platform-workspace');
+        await open(sectionSummary);
+    };
+    await openWorkspace();
+    const visibleActions = section.locator('button:visible');
+    await expect(visibleActions).toHaveCount(1);
+    await expect(section.getByRole('button', { name: 'Setujui anggaran', exact: true })).toBeVisible();
+    await expect(section.getByText('Penyusun belum tercatat.', { exact: true })).toBeVisible();
+    await expect(page.locator('#rka-my-tasks')).toContainText('Tidak ada tugas yang masuk ke daftar Anda.');
+    await page.screenshot({ path: info.outputPath('budget-review-initial.png'), fullPage: true });
+
+    const sharing = section.locator('summary').filter({ hasText: /^Pengaturan Sharing Budget$/ });
+    const sharingAction = section.getByRole('button', { name: 'Hitung Alokasi Draft', exact: true });
+    await expect(sharingAction).toBeHidden();
+    await open(sharing);
+    await expect(sharingAction).toBeVisible();
+    await open(sharing);
+    await expect(sharingAction).toBeHidden();
+
+    const draftSummary = section.locator('summary').filter({ hasText: /^Siapkan draf anggaran$/ });
+    await open(draftSummary);
+    const draftForm = draftSummary.locator('..').locator('form');
+    const draftName = `Draf tinjauan ${info.project.name}`;
+    await draftForm.getByPlaceholder('Nama anggaran').fill(draftName);
+    await draftForm.getByPlaceholder('Kategori anggaran').fill('expense');
+    await draftForm.getByPlaceholder('Nominal', { exact: true }).fill('1234.56');
+    await draftForm.getByRole('button', { name: 'Simpan draf anggaran', exact: true }).click();
+    const row = section.getByRole('article').filter({ has: page.getByRole('heading', { name: draftName, exact: true }) });
+    await expect(row).toContainText('Menunggu pemeriksa independen');
+    await expect(row.getByRole('button', { name: 'Setujui anggaran', exact: true })).toHaveCount(0);
+    await expect(row).toContainText('1234.56');
+    await page.screenshot({ path: info.outputPath('budget-review-author.png'), fullPage: true });
+
+    await page.context().clearCookies();
+    await login(page, 'reviewer@example.test');
+    await openWorkspace();
+    await expect(row).toContainText('Anda dapat meninjau draf ini.');
+    await expect(row.getByRole('button')).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('budget-review-independent.png'), fullPage: true });
+    await row.getByRole('button', { name: 'Setujui anggaran', exact: true }).click();
+    await expect(row).toContainText('Disetujui');
+    await expect(row).toContainText('1234.56');
+    await expect(row.getByRole('button')).toHaveCount(0);
+});
+
+test('budget inbox opens the exact older draft and does not approve the near duplicate', async ({ page }, info) => {
+    await login(page, 'inbox-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const name = `Uji anggaran sama ${info.project.name}`;
+    const task = page.locator('#rka-my-tasks > div').filter({ has: page.getByText(name, { exact: true }) });
+    await expect(task).toContainText('Unit: Unit Inbox A · Kategori: fixture-expense');
+    const summary = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    const section = summary.locator('..');
+    const matching = section.getByRole('article', { name, exact: true });
+    await summary.click();
+    await expect(matching).toHaveCount(1);
+    await expect(matching).toContainText('Unit: Unit Inbox B');
+    await summary.click();
+    const open = task.getByRole('button', { name: 'Tinjau anggaran', exact: true });
+    if (info.project.name === 'mobile') await open.tap();
+    else { await open.focus(); await open.press('Enter'); }
+    const selected = matching.filter({ hasText: 'Unit: Unit Inbox A' });
+    const nearby = matching.filter({ hasText: 'Unit: Unit Inbox B' });
+    await expect(selected).toBeFocused();
+    await expect(selected).toBeInViewport();
+    await expect(selected).toContainText('Draf, belum disetujui');
+    await expect(nearby).toContainText('Disetujui');
+    await expect(nearby.getByRole('button')).toHaveCount(0);
+    await selected.getByRole('button', { name: 'Setujui anggaran', exact: true }).click();
+    await expect(selected).toContainText('Disetujui');
+    await expect(selected).toContainText('1234.56');
+    await expect(nearby).toContainText('Disetujui');
+    await expect(nearby).toContainText('1234.56');
+    await expect(task).toHaveCount(0);
+    await page.getByRole('combobox', { name: 'Siklus RKA' }).selectOption({ label: 'Siklus Inbox Lama — 2025' });
+    await expect(section.getByText('Belum ada baris anggaran untuk siklus ini.', { exact: true })).toBeVisible();
+    await expect(matching).toHaveCount(0);
+});
+
+test('budget simulation compares signed IDR amounts without creating or changing a budget', async ({ page }, info) => {
+    await login(page, 'inbox-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const budget = page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ });
+    const opener = page.locator('summary').filter({ hasText: /^Simulasi perubahan anggaran$/ });
+    const open = async (element) => {
+        if (info.project.name === 'mobile') await element.tap();
+        else { await element.focus(); await element.press('Enter'); }
+    };
+    await open(budget);
+    const panel = opener.locator('..');
+    await expect(panel.getByText('Simulasi saja.', { exact: false })).toBeHidden();
+    await open(opener);
+    const unit = panel.getByLabel('Unit simulasi', { exact: true });
+    await unit.selectOption({ label: 'Unit Inbox A' });
+    const first = panel.getByLabel('Anggaran disetujui 1', { exact: true });
+    const second = panel.getByLabel('Anggaran disetujui 2', { exact: true });
+    const firstRow = panel.getByRole('group', { name: 'Baris 1', exact: true });
+    const secondRow = panel.getByRole('group', { name: 'Baris 2 (opsional)', exact: true });
+    const firstBaseline = firstRow.locator('[aria-live="polite"]');
+    const secondBaseline = secondRow.locator('[aria-live="polite"]');
+    const amount1 = firstRow.getByLabel('Nilai baru setelah perubahan (IDR)', { exact: true });
+    const amount2 = secondRow.getByLabel('Nilai baru setelah perubahan (IDR)', { exact: true });
+    const total = panel.getByRole('status', { name: 'Total simulasi anggaran' });
+    const result = panel.getByRole('region', { name: 'Hasil simulasi anggaran' });
+    const heading = result.getByRole('heading', { name: 'Hasil simulasi (tidak disimpan)' });
+    const options = first.locator('option');
+    const op = options.filter({ hasText: /^Pagu simulasi fiktif · operasional · #/ });
+    const allowance = options.filter({ hasText: /^Pagu simulasi fiktif · tunjangan · #/ });
+    await expect(op).toHaveCount(1);
+    await expect(allowance).toHaveCount(1);
+    const opId = await op.getAttribute('value');
+    const allowanceId = await allowance.getAttribute('value');
+    await first.selectOption(opId);
+    await expect(firstBaseline).toContainText('Nilai disetujui saat ini: Rp 12.000.000,00');
+    await expect(secondBaseline).toBeEmpty();
+    const search = panel.getByLabel('Cari baris disetujui', { exact: true });
+    await search.fill('#99999999');
+    await expect(first.locator('option')).toHaveCount(2);
+    await expect(first).toHaveValue(opId);
+    await search.fill(`#${allowanceId}`);
+    await expect(first.locator('option')).toHaveCount(3);
+    await expect(first).toHaveValue(opId);
+    await second.selectOption(allowanceId);
+    await expect(amount1).toHaveAccessibleDescription('Nilai disetujui saat ini: Rp 12.000.000,00');
+    await expect(amount2).toHaveAccessibleDescription('Nilai disetujui saat ini: Rp 0,00');
+    await expect(heading).toBeHidden();
+    const displayedCents = async (baseline) => BigInt((await baseline.innerText()).match(/Rp ([\d.]+,\d{2})/)[1].replace(/[.,]/g, ''));
+    const formattedInput = (cents) => `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
+    const transferCents = 200000000n;
+    await amount1.fill(formattedInput(await displayedCents(firstBaseline) - transferCents));
+    await amount2.fill(formattedInput(await displayedCents(secondBaseline) + transferCents));
+    await expect(amount1).toHaveValue('10000000.00');
+    await expect(amount2).toHaveValue('2000000.00');
+    const simulate = panel.getByRole('button', { name: 'Lihat simulasi', exact: true });
+    await expect(panel.locator('button:visible')).toHaveCount(1);
+    if (info.project.name === 'mobile') {
+        await expect.poll(() => panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await panel.screenshot({ path: info.outputPath('budget-preview-before-submit.png') });
+    if (info.project.name === 'mobile') await simulate.tap();
+    else { await simulate.focus(); await expect(simulate).toBeFocused(); await simulate.press('Enter'); }
+    await expect(heading).toBeVisible();
+    await expect(result).toContainText('Rp 12.000.000,00');
+    await expect(result).toContainText('Rp 10.000.000,00');
+    await expect(result).toContainText('−Rp 2.000.000,00');
+    await expect(result).toContainText('+Rp 2.000.000,00');
+    await expect(total).toContainText(/Total baris dipilih: Rp 12\.000\.000,00\s*→\s*Rp 12\.000\.000,00 · Selisih Rp 0,00/);
+    const totalBottom = (await total.boundingBox()).y + (await total.boundingBox()).height;
+    expect((await result.locator('article').first().boundingBox()).y).toBeGreaterThan(totalBottom);
+    await panel.screenshot({ path: info.outputPath('budget-preview.png') });
+
+    await second.selectOption(opId);
+    await simulate.click();
+    await expect(panel.getByRole('alert')).toContainText('Pilih baris anggaran yang berbeda');
+    await expect(heading).toBeHidden();
+    await second.selectOption(allowanceId);
+    await amount1.fill('10000000.001');
+    await simulate.click();
+    await expect(panel.getByRole('alert')).toContainText('maksimal 2 angka desimal');
+    await expect(heading).toBeHidden();
+
+    await unit.selectOption({ label: 'Unit Inbox B' });
+    await expect(heading).toBeHidden();
+    await expect(firstBaseline).toBeEmpty();
+    await expect(secondBaseline).toBeEmpty();
+    await expect(options.filter({ hasText: /^Pagu simulasi fiktif · tunjangan · #/ })).toHaveCount(0);
+    await search.fill('Pagu simulasi fiktif');
+    const otherOp = options.filter({ hasText: /^Pagu simulasi fiktif · operasional · #/ });
+    await expect(otherOp).toHaveCount(1);
+    const otherId = await otherOp.getAttribute('value');
+    expect(otherId).not.toBe(opId);
+    await first.selectOption(otherId);
+    await expect(amount1).toHaveAccessibleDescription('Nilai disetujui saat ini: Rp 5.000.000,00');
+    await amount1.fill('5000000.00');
+    await simulate.click();
+    await expect(result).toContainText(/Rp 5\.000\.000,00\s*→\s*Rp 5\.000\.000,00 · Selisih Rp 0,00/);
+    await page.reload();
+    await expect(heading).toBeHidden();
+    await open(budget);
+    await open(opener);
+    await unit.selectOption({ label: 'Unit Inbox A' });
+    await first.selectOption(opId);
+    await expect(amount1).toHaveAccessibleDescription('Nilai disetujui saat ini: Rp 12.000.000,00');
+    await amount1.fill('12000000.00');
+    await simulate.click();
+    await expect(result).toContainText(/Rp 12\.000\.000,00\s*→\s*Rp 12\.000\.000,00 · Selisih Rp 0,00/);
 });
 
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {

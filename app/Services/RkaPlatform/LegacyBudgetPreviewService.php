@@ -50,7 +50,7 @@ class LegacyBudgetPreviewService
             'source' => $source,
             'count' => (clone $query)->count(),
             'sample' => $rows,
-            'warning' => 'Data referensi read-only; periode, angka induk-anak, serta mapping organisasi belum diverifikasi. Tidak masuk buku atau KPI final.',
+            'warning' => 'Data referensi read-only; periode, angka induk-anak, serta mapping organisasi belum diverifikasi. Tidak masuk Buku RKA atau ringkasan anggaran resmi.',
         ];
     }
 }

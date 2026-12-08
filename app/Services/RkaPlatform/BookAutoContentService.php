@@ -23,7 +23,7 @@ class BookAutoContentService
                 ['Surplus tanpa kategori pendapatan pengecualian', $con['surplus_without_excluded_income'] ?? ($con['surplus'] ?? '0.00')],
             ]];
         }
-        if ($type === 'unit_kpi') {
+        if (in_array($type, ['unit_budget', 'unit_kpi'], true)) {
             $rows = [];
             foreach (($report['unit_managerial'] ?? []) as $item) {
                 $rows[] = [

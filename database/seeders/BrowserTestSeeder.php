@@ -21,7 +21,12 @@ class BrowserTestSeeder extends Seeder
         Setting::initializeDefaults();
         \App\Support\StandardPermissions::sync();
         \Spatie\Permission\Models\Permission::findOrCreate('Keep:Browser', 'web');
-        file_put_contents(storage_path('logs/browser-plugin-fixture.log'), '[2026-11-12 10:00:00] browser-testing.ERROR: Browser plugin log'.PHP_EOL);
+        // Keep the synthetic event inside the log viewer's rolling date window.
+        $logFixture = storage_path('logs/browser-plugin-fixture.log');
+        $logLine = '['.now()->format('Y-m-d H:i:s').'] browser-testing.ERROR: Browser plugin log'.PHP_EOL;
+        if (file_put_contents($logFixture, $logLine) !== strlen($logLine)) {
+            throw new \RuntimeException('Could not write the isolated browser log fixture.');
+        }
         $password = Hash::make('Browser-test-password-2026!');
         $a = Unit::create(['nama' => 'Unit Uji A']);
         $b = Unit::create(['nama' => 'Unit Uji B']);
@@ -66,6 +71,37 @@ class BrowserTestSeeder extends Seeder
                 'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31', 'settings' => ['sharing_unit_approval_policy' => 'impact_based']]);
             BudgetLine::create(['organization_id' => $org->id, 'cycle_id' => $cycle->id, 'unit_id' => $unit->id,
                 'name' => 'Anggaran Platform '.$suffix, 'account_code' => 'EXPENSE', 'category' => 'expense', 'amount' => 2501]);
+        }
+        // Separate synthetic tenant so recent-list padding cannot affect other browser scenarios.
+        $reviewOrg = Organization::create(['name' => 'Organisasi Uji Inbox', 'slug' => 'budget-inbox-uji']);
+        $reviewMaker = User::create(['name' => 'Penyusun Inbox Uji', 'email' => 'inbox-maker@example.test', 'password' => $password]);
+        $reviewUser = User::create(['name' => 'Keuangan Inbox Uji', 'email' => 'inbox-reviewer@example.test', 'password' => $password]);
+        Membership::create(['organization_id' => $reviewOrg->id, 'user_id' => $reviewMaker->id, 'roles' => ['owner'], 'active' => true]);
+        Membership::create(['organization_id' => $reviewOrg->id, 'user_id' => $reviewUser->id, 'roles' => ['finance'], 'active' => true]);
+        $reviewUnit = OrganizationUnit::create(['organization_id' => $reviewOrg->id, 'code' => 'INBOX-A', 'name' => 'Unit Inbox A']);
+        $otherUnit = OrganizationUnit::create(['organization_id' => $reviewOrg->id, 'code' => 'INBOX-B', 'name' => 'Unit Inbox B']);
+        Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Inbox Lama', 'year' => 2025,
+            'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31']);
+        $reviewCycle = Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Inbox Aktif', 'year' => 2026,
+            'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31']);
+        $reviewBudget = ['organization_id' => $reviewOrg->id, 'cycle_id' => $reviewCycle->id,
+            'unit_id' => $reviewUnit->id, 'account_code' => 'TEST-EXP',
+            'category' => 'fixture-expense', 'amount' => '1234.56', 'created_by' => $reviewMaker->id];
+        foreach ([[$reviewUnit, 'operasional', '12000000.00'], [$reviewUnit, 'tunjangan', '0.00'],
+            [$otherUnit, 'operasional', '5000000.00']] as [$simUnit, $simCategory, $simAmount]) {
+            BudgetLine::create(array_replace($reviewBudget, ['unit_id' => $simUnit->id,
+                'name' => 'Pagu simulasi fiktif', 'category' => $simCategory, 'amount' => $simAmount, 'status' => 'approved']));
+        }
+        foreach (['desktop', 'mobile'] as $viewport) {
+            BudgetLine::create(array_replace($reviewBudget, ['name' => 'Uji anggaran sama '.$viewport]));
+        }
+        foreach (['desktop', 'mobile'] as $viewport) {
+            BudgetLine::create(array_replace($reviewBudget, [
+                'unit_id' => $otherUnit->id, 'name' => 'Uji anggaran sama '.$viewport, 'status' => 'approved',
+            ]));
+        }
+        for ($i = 1; $i <= 28; $i++) {
+            BudgetLine::create(array_replace($reviewBudget, ['unit_id' => $otherUnit->id, 'name' => 'Uji arsip '.$i, 'status' => 'approved']));
         }
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $routes = [];

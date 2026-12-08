@@ -37,6 +37,8 @@ class RkaPlatformLegacyPreviewTest extends TestCase
         $this->assertSame('Generic Unit', $preview['unit']);
         $this->assertSame(1, $preview['count']);
         $this->assertSame('123.00', $preview['sample'][0]['total_as_stored']);
+        $this->assertStringContainsString('ringkasan anggaran resmi', $preview['warning']);
+        $this->assertStringNotContainsString('KPI', $preview['warning']);
         $this->assertSame((array)$before, (array)DB::table('rkas')->first());
 
         $this->expectException(AuthorizationException::class);

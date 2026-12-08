@@ -55,6 +55,9 @@
                             <div class="min-w-0 flex-1">
                                 <div class="font-medium">{{ $task['title'] }}</div>
                                 <p class="text-xs text-gray-500 mt-1">{{ \Illuminate\Support\Str::limit($task['detail'], 160) }}</p>
+                                @if($task['action'] === 'review_budget')
+                                    <p class="text-xs text-gray-700 dark:text-gray-200 mt-1">Unit: {{ $task['unit'] }} · Kategori: {{ $task['category'] }}</p>
+                                @endif
                                 @if($task['due'])
                                     @php $overdue = \Illuminate\Support\Carbon::parse($task['due'])->isPast(); @endphp
                                     <p class="text-xs {{ $overdue ? 'text-red-700 font-semibold' : 'text-amber-700' }} mt-1">
@@ -64,6 +67,8 @@
                             </div>
                             @if($task['action'] === 'open_question')
                                 <button type="button" wire:click="selectInstance({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Buka tugas</button>
+                            @elseif($task['action'] === 'review_budget')
+                                <button type="button" wire:click="focusBudgetReview({{ $task['id'] }})" class="min-h-11 rounded-lg border px-3 py-2 font-medium">Tinjau anggaran</button>
                             @elseif($task['action'] === 'accept_invite')
                                 <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
                             @else
@@ -72,7 +77,7 @@
                             @endif
                         </div>
                     @empty
-                        <p class="text-sm text-gray-500">Tidak ada tindakan yang menunggu Anda pada siklus ini.</p>
+                        <p class="text-sm text-gray-500">Tidak ada tugas yang masuk ke daftar Anda. Tindakan lain yang tersedia tetap ada di bagian terkait.</p>
                     @endforelse
                     <p class="text-xs text-gray-500">Tugas ditampilkan sesuai peran dan unit. Persetujuan tetap dilakukan oleh pemeriksa independen.</p>
                 </div>
@@ -376,104 +381,242 @@
 
                 @if($isFinance)
                     <details wire:ignore.self id="rka-finance-workflow" open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
-                        <summary class="font-semibold cursor-pointer">KPI Budget — Pratinjau Sebelum Sharing Budget</summary>
-                        <form wire:submit.prevent="saveKpiProfile" class="space-y-2 mt-3">
+                        <summary class="font-semibold cursor-pointer">Ringkasan Anggaran — Pratinjau Sebelum Sharing Budget</summary>
+                        <form wire:submit.prevent="saveBudgetProfile" class="space-y-2 mt-3">
                             <label class="text-sm font-medium block">Kategori pendapatan dan biaya untuk siklus ini</label>
                             <p class="text-xs text-gray-500">Gunakan kode kategori yang berlaku di organisasi Anda, pisahkan dengan koma. Profil baru dapat disimpan sebelum anggaran disetujui.</p>
                             <div class="grid md:grid-cols-2 gap-3">
-                                <div><label class="block text-xs mb-1">Kategori pendapatan</label><input wire:model="kpiIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: TUITION, GRANT" /></div>
-                                <div><label class="block text-xs mb-1">Kategori biaya</label><input wire:model="kpiExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
-                                <div><label class="block text-xs mb-1">Pendapatan yang dikecualikan (opsional)</label><input wire:model="kpiExcludedIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Harus termasuk kategori pendapatan" /></div>
-                                <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="kpiSharingAlreadyInExpense" /> Biaya bersama sudah tercakup dalam kategori biaya</label>
+                                <div><label class="block text-xs mb-1">Kategori pendapatan</label><input wire:model="budgetIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: TUITION, GRANT" /></div>
+                                <div><label class="block text-xs mb-1">Kategori biaya</label><input wire:model="budgetExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
+                                <div><label class="block text-xs mb-1">Pendapatan yang dikecualikan (opsional)</label><input wire:model="budgetExcludedIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Harus termasuk kategori pendapatan" /></div>
+                                <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="budgetSharingAlreadyInExpense" /> Biaya bersama sudah tercakup dalam kategori biaya</label>
                             </div>
                             <details wire:ignore.self class="border dark:border-gray-600 rounded-lg p-3">
                                 <summary class="cursor-pointer text-xs">Pengaturan lanjutan (JSON, opsional)</summary>
-                                <label class="flex gap-2 items-center mt-3 text-sm"><input type="checkbox" wire:model.live="kpiAdvanced" /> Gunakan format JSON saat menyimpan</label>
-                                @if($kpiAdvanced)
-                                    <textarea wire:model="kpiProfileJson" rows="4" class="w-full border rounded-lg p-2 mt-3 font-mono text-xs dark:bg-gray-900"></textarea>
+                                <label class="flex gap-2 items-center mt-3 text-sm"><input type="checkbox" wire:model.live="budgetAdvanced" /> Gunakan format JSON saat menyimpan</label>
+                                @if($budgetAdvanced)
+                                    <textarea wire:model="budgetProfileJson" rows="4" class="w-full border rounded-lg p-2 mt-3 font-mono text-xs dark:bg-gray-900"></textarea>
                                 @endif
                             </details>
-                            <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Profil KPI</button>
+                            <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Klasifikasi Anggaran</button>
                         </form>
-                        @if($kpiPreview)
+                        @if($budgetPreview)
                             <div class="mt-4 space-y-2">
-                                <p class="text-xs text-amber-700 font-medium">{{ $kpiPreview['warning'] }}</p>
-                                <p class="text-xs text-gray-500">Draft: {{ $kpiPreview['pending_lines'] }} baris; kategori tidak dipetakan: {{ $kpiPreview['unmapped_lines'] }} baris; Cost Pool belum direkonsiliasi: {{ $kpiPreview['shared_pools'] }}.</p>
+                                <p class="text-xs text-amber-700 font-medium">{{ $budgetPreview['warning'] }}</p>
+                                <p class="text-xs text-gray-500">Draft: {{ $budgetPreview['pending_lines'] }} baris; kategori tidak dipetakan: {{ $budgetPreview['unmapped_lines'] }} baris; Cost Pool belum direkonsiliasi: {{ $budgetPreview['shared_pools'] }}.</p>
                                 <div class="overflow-x-auto"><table class="w-full text-sm">
                                     <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan</th><th class="p-2">Biaya langsung</th><th class="p-2">Surplus sebelum sharing</th></tr></thead>
                                     <tbody>
-                                        @foreach($kpiPreview['rows'] as $kpiRow)
-                                            <tr class="border-t dark:border-gray-700"><td class="p-2">{{ $kpiRow['unit'] }}</td>
-                                                <td class="p-2">{{ $kpiRow['income'] }}</td>
-                                                <td class="p-2">{{ $kpiRow['cost'] }}</td>
-                                                <td class="p-2">{{ $kpiRow['surplus_before_sharing'] }}</td></tr>
+                                        @foreach($budgetPreview['rows'] as $budgetRow)
+                                            <tr class="border-t dark:border-gray-700"><td class="p-2">{{ $budgetRow['unit'] }}</td>
+                                                <td class="p-2">{{ $budgetRow['income'] }}</td>
+                                                <td class="p-2">{{ $budgetRow['cost'] }}</td>
+                                                <td class="p-2">{{ $budgetRow['surplus_before_sharing'] }}</td></tr>
                                         @endforeach
                                     </tbody>
                                 </table></div>
-                                <p class="text-sm font-semibold">Total organisasi: {{ $kpiPreview['surplus_before_sharing'] }} (sebelum biaya bersama)</p>
+                                <p class="text-sm font-semibold">Total organisasi: {{ $budgetPreview['surplus_before_sharing'] }} (sebelum biaya bersama)</p>
                             </div>
                         @endif
                     </details>
-                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self x-data
+                        x-on:rka-budget-review-focused.window="
+                            const id = $event.detail.id;
+                            $el.open = true;
+                            $nextTick(() => {
+                                const row = document.getElementById('rka-budget-review-' + id);
+                                if (row) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'center' }); }
+                            });
+                        " class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Anggaran dan Sharing Budget</summary>
-                        <div class="grid lg:grid-cols-2 gap-5 mt-4">
-                            <form wire:submit.prevent="addBudget" class="space-y-2">
-                                <h3 class="font-medium">Baris Anggaran</h3>
-                                <input wire:model="lineName" placeholder="Nama anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <input wire:model="lineCategory" placeholder="Kategori anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <input wire:model="lineAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <select wire:model="lineUnitId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                    <option value="">Tanpa unit</option>
-                                    @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
-                                </select>
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Tambah Draft</button>
-                            </form>
-                            <form wire:submit.prevent="createPool" class="space-y-2">
-                                <h3 class="font-medium">Cost Pool dan Alokasi</h3>
-                                <input wire:model="poolCode" placeholder="Kode cost pool" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <input wire:model="poolName" placeholder="Nama kelompok biaya" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <input wire:model="poolAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <select wire:model="poolMethod" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                    <option value="equal">Bobot sama</option>
-                                    <option value="weighted">Bobot sesuai nilai yang diisi</option>
-                                </select>
-                                <p class="text-xs text-gray-500">Masukkan bobot positif untuk unit penerima. Nilai 0/tidak diisi berarti bukan penerima.</p>
-                                @foreach($units as $unit)
-                                    <div class="flex gap-2 items-center text-sm">
-                                        <label class="flex-1">{{ $unit->name }}</label>
-                                        <input wire:model="poolDrivers.{{ $unit->id }}" type="number" min="0" step="0.001"
-                                            placeholder="Bobot" class="w-24 border rounded-lg p-2 dark:bg-gray-900" />
+                        <div class="mt-4 space-y-3" aria-label="Baris anggaran terakhir">
+                            <h4 class="font-medium text-sm">Baris Anggaran Terakhir</h4>
+                            @forelse($budgets as $budget)
+                                @php
+                                    $cycleAcceptsApproval = $cycleCurrent?->status === 'draft';
+                                    $isOwnDraft = $budget->created_by !== null && (int) $budget->created_by === (int) auth()->id();
+                                    $canApproveLine = $isFinance && $cycleAcceptsApproval && $budget->status === 'draft' && !$isOwnDraft;
+                                @endphp
+                                <article id="rka-budget-review-{{ $budget->id }}" tabindex="-1"
+                                    aria-labelledby="rka-budget-title-{{ $budget->id }}"
+                                    class="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm dark:border-gray-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+                                    wire:key="budget-review-{{ $budget->id }}">
+                                    <div class="min-w-0 space-y-1">
+                                        <h5 id="rka-budget-title-{{ $budget->id }}" class="font-medium break-words">{{ $budget->name }}</h5>
+                                        <p class="text-xs text-gray-700 dark:text-gray-200">Unit: {{ $budget->unit_id ? ($units->firstWhere('id', $budget->unit_id)?->name ?? 'Tidak tercatat') : 'Tanpa unit' }} · Kategori: {{ $budget->category }}</p>
+                                        <p>{{ $budget->amount }} ·
+                                            @switch($budget->status)
+                                                @case('draft') Draf, belum disetujui @break
+                                                @case('approved') Disetujui @break
+                                                @default {{ $budget->status }}
+                                            @endswitch
+                                        </p>
+                                        <p id="budget-next-{{ $budget->id }}" class="text-xs text-gray-700 dark:text-gray-200">
+                                            @if($budget->status === 'draft' && !$cycleAcceptsApproval)
+                                                Persetujuan tidak tersedia karena siklus sudah ditutup.
+                                            @elseif($budget->status === 'draft' && $isOwnDraft)
+                                                Menunggu pemeriksa independen. Anda tidak dapat menyetujui draf sendiri.
+                                            @elseif($budget->status === 'draft' && !$budget->created_by)
+                                                Penyusun belum tercatat.
+                                            @elseif($canApproveLine)
+                                                Anda dapat meninjau draf ini.
+                                            @endif
+                                        </p>
                                     </div>
-                                @endforeach
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Alokasi Draft</button>
-                            </form>
+                                    @if($canApproveLine)
+                                        <button type="button" wire:click="approveBudget({{ $budget->id }})" aria-describedby="budget-next-{{ $budget->id }}"
+                                            class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Setujui anggaran</button>
+                                    @endif
+                                </article>
+                            @empty
+                                <p class="text-sm text-gray-500">Belum ada baris anggaran untuk siklus ini.</p>
+                            @endforelse
                         </div>
-                        <div class="mt-4 grid lg:grid-cols-2 gap-4">
-                            <div>
-                                <h4 class="font-medium text-sm">Baris Anggaran Terakhir</h4>
-                                @foreach($budgets as $budget)
-                                    <div class="flex flex-wrap justify-between gap-2 border-b dark:border-gray-600 py-2 text-sm">
-                                        <span>{{ $budget->name }} · {{ $budget->amount }} ({{ $budget->status }})</span>
-                                        @if($budget->status === 'draft' && $budget->created_by !== auth()->id())
-                                            <button wire:click="approveBudget({{ $budget->id }})" class="border rounded px-2 py-1">Setujui</button>
-                                        @endif
+                        <div class="mt-4 space-y-3">
+                            @if($org->currency === 'IDR' && $cycleCurrent)
+                                <details wire:ignore.self x-data="{ simulationFresh: true }" x-on:rka-budget-simulated.window="simulationFresh = true"
+                                    class="rounded-lg border p-3 dark:border-gray-600">
+                                    <summary class="min-h-11 cursor-pointer py-2 font-medium">Simulasi perubahan anggaran</summary>
+                                    @php $rupiah = static fn ($value) => 'Rp '.\App\Support\RkaDecimal::display($value); @endphp
+                                    <div class="space-y-3">
+                                        <p class="text-sm text-gray-700 dark:text-gray-200">Simulasi saja. Tidak menyimpan usulan atau mengubah anggaran yang berlaku.</p>
+                                        <form wire:submit.prevent="simulateBudgetChanges"
+                                            x-on:input="if ($event.target.id !== 'budget-simulation-search') simulationFresh = false"
+                                            x-on:change="if ($event.target.id !== 'budget-simulation-search') simulationFresh = false"
+                                            class="space-y-3">
+                                            <div>
+                                                <label class="block text-sm font-medium" for="budget-simulation-unit">Unit simulasi</label>
+                                                <select id="budget-simulation-unit" wire:model.live="budgetSimulationUnit" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                    <option value="">Pilih unit</option>
+                                                    @foreach($units as $unit)
+                                                        <option value="{{ $unit->id }}">{{ $unit->name }}</option>
+                                                    @endforeach
+                                                </select>
+                                                @error('budgetSimulationUnit') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                            </div>
+                                            @if($budgetSimulationUnit)
+                                                <div>
+                                                    <label class="block text-sm font-medium" for="budget-simulation-search">Cari baris disetujui</label>
+                                                    <input id="budget-simulation-search" type="search" wire:model.live.debounce.350ms="budgetSimulationSearch" maxlength="80"
+                                                        placeholder="Nama, kategori, atau #ID" class="w-full rounded-lg border p-2 dark:bg-gray-900" />
+                                                    <p class="text-xs text-gray-600 dark:text-gray-300">Menampilkan hingga 30 hasil dan pilihan Anda. Gunakan titik untuk desimal, misalnya 1234.56.</p>
+                                                </div>
+                                                @foreach([0, 1] as $index)
+                                                    @php
+                                                        $selectedId = data_get($budgetSimulationLines, $index.'.id');
+                                                        $approvedLine = $budgetSimulationChoices->first(fn ($line) => (string) $line->id === $selectedId && array_key_exists('amount', $line->getAttributes()));
+                                                    @endphp
+                                                    <fieldset class="grid min-w-0 gap-2 rounded-lg border p-3 sm:grid-cols-2 dark:border-gray-600">
+                                                        <legend class="px-1 text-sm font-medium">Baris {{ $index + 1 }}{{ $index ? ' (opsional)' : '' }}</legend>
+                                                        <div>
+                                                            <label class="block text-xs font-medium" for="budget-simulation-line-{{ $index }}">Anggaran disetujui {{ $index + 1 }}</label>
+                                                            <select id="budget-simulation-line-{{ $index }}" wire:model.live="budgetSimulationLines.{{ $index }}.id"
+                                                                class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900">
+                                                                <option value="">Pilih baris anggaran</option>
+                                                                @foreach($budgetSimulationChoices as $line)
+                                                                    <option value="{{ $line->id }}">{{ $line->name }} · {{ $line->category }} · #{{ $line->id }}</option>
+                                                                @endforeach
+                                                            </select>
+                                                            <p id="budget-simulation-baseline-{{ $index }}" class="mt-1 text-xs text-gray-600 dark:text-gray-300" aria-live="polite" aria-atomic="true">
+                                                                @if($approvedLine)
+                                                                    <span wire:loading.remove wire:target="budgetSimulationLines.{{ $index }}.id,budgetSimulationUnit">Nilai disetujui saat ini: {{ $rupiah($approvedLine->amount) }}</span>
+                                                                @endif
+                                                            </p>
+                                                        </div>
+                                                        <div>
+                                                            <label class="block text-xs font-medium" for="budget-simulation-amount-{{ $index }}">Nilai baru setelah perubahan (IDR)</label>
+                                                            <input id="budget-simulation-amount-{{ $index }}" type="text" inputmode="decimal" maxlength="18"
+                                                                aria-describedby="budget-simulation-baseline-{{ $index }}" wire:model="budgetSimulationLines.{{ $index }}.amount"
+                                                                class="w-full rounded-lg border p-2 dark:bg-gray-900" />
+                                                        </div>
+                                                    </fieldset>
+                                                @endforeach
+                                                <button type="submit" wire:loading.attr="disabled" wire:target="simulateBudgetChanges"
+                                                    class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Lihat simulasi</button>
+                                            @endif
+                                            @error('budgetSimulation') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                        </form>
+                                        <section aria-label="Hasil simulasi anggaran" class="space-y-2">
+                                            @if($budgetSimulationResult)
+                                                @php
+                                                    $signedRupiah = static fn ($value) => (bccomp($value, '0', 2) < 0 ? '−' : (bccomp($value, '0', 2) > 0 ? '+' : '')).$rupiah(ltrim($value, '-'));
+                                                @endphp
+                                                <h5 class="font-semibold" x-show="simulationFresh">Hasil simulasi (tidak disimpan)</h5>
+                                            @endif
+                                            <div role="status" aria-label="Total simulasi anggaran" aria-atomic="true">
+                                                @if($budgetSimulationResult)
+                                                    <p class="text-sm font-medium" x-show="simulationFresh">Total baris dipilih: {{ $rupiah($budgetSimulationResult['baseline']) }}
+                                                        → {{ $rupiah($budgetSimulationResult['proposed']) }} · Selisih {{ $signedRupiah($budgetSimulationResult['difference']) }}</p>
+                                                @endif
+                                            </div>
+                                            @if($budgetSimulationResult)
+                                                <div class="space-y-2" x-show="simulationFresh">
+                                                    @foreach($budgetSimulationResult['rows'] as $row)
+                                                        <article class="rounded-lg border p-3 text-sm dark:border-gray-600">
+                                                            <h6 class="font-medium">{{ $row['name'] }} · {{ $row['category'] }} · #{{ $row['id'] }}</h6>
+                                                            <dl class="mt-2 grid gap-2 sm:grid-cols-3">
+                                                                <div><dt>Anggaran disetujui</dt><dd>{{ $rupiah($row['baseline']) }}</dd></div>
+                                                                <div><dt>Usulan</dt><dd>{{ $rupiah($row['proposed']) }}</dd></div>
+                                                                <div><dt>Selisih</dt><dd>{{ $signedRupiah($row['difference']) }}</dd></div>
+                                                            </dl>
+                                                        </article>
+                                                    @endforeach
+                                                </div>
+                                            @endif
+                                        </section>
                                     </div>
-                                @endforeach
-                            </div>
-                            <div>
-                                <h4 class="font-medium text-sm">Cost Pool</h4>
-                                @foreach($pools as $pool)
-                                    <div class="border-b dark:border-gray-600 py-2 text-sm">
-                                        <strong>{{ $pool->name }}</strong> · {{ $pool->amount }} ({{ $pool->status }})
-                                        <p class="text-xs text-gray-500 break-all">{{ json_encode($pool->allocations) }}</p>
-                                        @if($pool->status === 'draft' && $pool->created_by !== auth()->id())
-                                            <button wire:click="approvePool({{ $pool->id }})" class="border rounded px-2 py-1">Setujui Alokasi</button>
-                                        @endif
-                                    </div>
-                                @endforeach
-                            </div>
+                                </details>
+                            @endif
+                            <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+                                <summary class="min-h-11 cursor-pointer py-2 font-medium">Siapkan draf anggaran</summary>
+                                <form wire:submit.prevent="addBudget" class="space-y-2">
+                                    <h3 class="font-medium">Baris Anggaran</h3>
+                                    <input wire:model="lineName" placeholder="Nama anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                    <input wire:model="lineCategory" placeholder="Kategori anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                    <input wire:model="lineAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                    <select wire:model="lineUnitId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
+                                        <option value="">Tanpa unit</option>
+                                        @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
+                                    </select>
+                                    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan draf anggaran</button>
+                                </form>
+                            </details>
+                            <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+                                <summary class="min-h-11 cursor-pointer py-2 font-medium">Pengaturan Sharing Budget</summary>
+                                <form wire:submit.prevent="createPool" class="space-y-2">
+                                    <h3 class="font-medium">Cost Pool dan Alokasi</h3>
+                                    <input wire:model="poolCode" placeholder="Kode cost pool" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                    <input wire:model="poolName" placeholder="Nama kelompok biaya" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                    <input wire:model="poolAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+                                    <select wire:model="poolMethod" class="w-full border rounded-lg p-2 dark:bg-gray-900">
+                                        <option value="equal">Bobot sama</option>
+                                        <option value="weighted">Bobot sesuai nilai yang diisi</option>
+                                    </select>
+                                    <p class="text-xs text-gray-500">Masukkan bobot positif untuk unit penerima. Nilai 0/tidak diisi berarti bukan penerima.</p>
+                                    @foreach($units as $unit)
+                                        <div class="flex gap-2 items-center text-sm">
+                                            <label class="flex-1">{{ $unit->name }}</label>
+                                            <input wire:model="poolDrivers.{{ $unit->id }}" type="number" min="0" step="0.001"
+                                                placeholder="Bobot" class="w-24 border rounded-lg p-2 dark:bg-gray-900" />
+                                        </div>
+                                    @endforeach
+                                    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Alokasi Draft</button>
+                                </form>
+                                <div class="mt-4 space-y-2">
+                                    <h4 class="font-medium text-sm">Cost Pool</h4>
+                                    @foreach($pools as $pool)
+                                        <div class="border-b dark:border-gray-600 py-2 text-sm">
+                                            <strong>{{ $pool->name }}</strong> · {{ $pool->amount }} ({{ $pool->status }})
+                                            <p class="text-xs text-gray-500 break-all">{{ json_encode($pool->allocations) }}</p>
+                                            @if($pool->status === 'draft' && $pool->created_by !== auth()->id())
+                                                <button wire:click="approvePool({{ $pool->id }})" class="border rounded px-2 py-1">Setujui Alokasi</button>
+                                            @endif
+                                        </div>
+                                    @endforeach
+                                </div>
+                                <p class="mt-3 text-xs text-gray-500">Alokasi ini adalah rencana manajerial, bukan posting jurnal ke sistem keuangan.</p>
+                            </details>
                         </div>
-                        <p class="mt-3 text-xs text-gray-500">Alokasi ini adalah rencana manajerial, bukan posting jurnal ke sistem keuangan.</p>
                     </details>
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Impor Jurnal XLSX (Staging)</summary>
@@ -512,7 +655,7 @@
                                     @endforeach
                                 </select>
                             </div>
-                            <div><label class="block text-xs mb-1">Kategori pendapatan akuntansi (opsional, untuk KPI dengan/tanpa kategori khusus)</label>
+                            <div><label class="block text-xs mb-1">Kategori pendapatan akuntansi (opsional, untuk ringkasan dengan/tanpa kategori khusus)</label>
                                 <input wire:model="mappingCategory" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Kode kategori organisasi" />
                             </div>
                             <div><label class="block text-xs mb-1">Unit default (opsional)</label>
@@ -547,7 +690,7 @@
                         </div>
                     </details>
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
-                        <summary class="font-semibold cursor-pointer">Rekonsiliasi, Eliminasi Internal dan KPI Budget</summary>
+                        <summary class="font-semibold cursor-pointer">Rekonsiliasi, Eliminasi Internal dan Realisasi Anggaran</summary>
                         <p class="text-xs text-gray-500 mt-2">Draf rekonsiliasi dibuat otomatis setelah perubahan data keuangan. Verifikasi wajib oleh pemeriksa independen. Laporan sementara memperlihatkan blocker tanpa menyembunyikannya. Jurnal tidak seimbang, akun belum terpetakan, clearing terbuka, dan pasangan pendapatan/beban internal yang tidak cocok menghentikan pengesahan.</p>
                         <div class="mt-4">
                             @if($cycleCurrent && $cycleCurrent->status === 'draft')
@@ -559,12 +702,14 @@
                                 <div class="border dark:border-gray-700 rounded-lg p-4">
                                     <div class="flex gap-2 flex-wrap justify-between items-center">
                                         <strong>Versi {{ $run->version }} · {{ $run->status }} · #{{ $run->id }}</strong>
-                                        @if($run->status === 'draft' && $run->prepared_by !== auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
-                                            <button type="button" wire:click="verifyReconciliation({{ $run->id }})" class="border rounded px-3 py-1">Sahkan Rekonsiliasi</button>
+                                        @if($loop->first && $cycleCurrent?->status === 'draft' && $run->status === 'draft' && $run->prepared_by !== auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
+                                            <button type="button" wire:click="verifyReconciliation({{ $run->id }})" class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Sahkan Rekonsiliasi</button>
+                                        @elseif(!$loop->first)
+                                            <span class="text-xs text-gray-600 dark:text-gray-300">Riwayat rekonsiliasi</span>
                                         @endif
                                     </div>
                                     <p class="text-sm mt-2">Jurnal posted: {{ $run->report_data['posted_line_count'] ?? 0 }} · Blocker: <strong>{{ $run->report_data['blocker_count'] ?? '-' }}</strong></p>
-                                    <p class="text-xs mt-1 text-gray-500">Pengecualian administratif: {{ $run->report_data['approved_exception_count'] ?? 0 }} · Nominal yang tidak masuk kategori KPI: {{ $run->report_data['excluded_budget_amount'] ?? '0.00' }}</p>
+                                    <p class="text-xs mt-1 text-gray-500">Pengecualian administratif: {{ $run->report_data['approved_exception_count'] ?? 0 }} · Nominal yang tidak masuk kategori anggaran: {{ $run->report_data['excluded_budget_amount'] ?? '0.00' }}</p>
                                     <div class="grid sm:grid-cols-3 gap-2 text-sm mt-3">
                                         <span>Pendapatan konsolidasi: {{ $run->report_data['consolidated']['income'] ?? '-' }}</span>
                                         <span>Beban konsolidasi: {{ $run->report_data['consolidated']['expense'] ?? '-' }}</span>
@@ -574,12 +719,12 @@
                                         <details wire:ignore.self class="mt-3"><summary class="cursor-pointer text-sm text-red-700">Lihat masalah rekonsiliasi</summary>
                                             <div class="max-h-48 overflow-y-auto mt-2 space-y-1 text-xs">
                                                 @foreach($run->report_data['blockers'] as $blocker)
-                                                    <p>{{ $blocker['code'] }} — {{ $blocker['reference'] ?? '' }}</p>
+                                                    <p>{{ str_replace('KPI_PROFILE', 'BUDGET_PROFILE', $blocker['code']) }} — {{ $blocker['reference'] ?? '' }}</p>
                                                 @endforeach
                                             </div>
                                         </details>
                                     @endif
-                                    <details wire:ignore.self class="mt-3"><summary class="cursor-pointer text-sm">KPI per unit (manajerial)</summary>
+                                    <details wire:ignore.self class="mt-3"><summary class="cursor-pointer text-sm">Anggaran dan Realisasi per Unit (manajerial)</summary>
                                         <div class="overflow-x-auto mt-2"><table class="w-full text-xs">
                                             <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan anggaran</th><th class="p-2">Beban anggaran</th><th class="p-2">Sharing rencana</th><th class="p-2">Surplus rencana</th><th class="p-2">Surplus aktual</th></tr></thead>
                                             <tbody>
@@ -625,7 +770,7 @@
                         </div>
                         @if($unmappedBudgetLines->count() && $cycleCurrent?->status === 'draft')
                             <form wire:submit.prevent="requestMaterialityException" class="grid md:grid-cols-3 gap-3 mt-4">
-                                <div class="md:col-span-2"><label class="block text-xs mb-1">Baris anggaran yang belum masuk profil KPI</label>
+                                <div class="md:col-span-2"><label class="block text-xs mb-1">Baris anggaran yang belum masuk klasifikasi anggaran</label>
                                     <select wire:model="exceptionBudgetId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
                                         <option value="">Pilih anggaran</option>
                                         @foreach($unmappedBudgetLines as $line)
@@ -875,7 +1020,7 @@
                             <form wire:submit.prevent="createTemplate" class="space-y-2">
                                 <h3 class="font-medium">Template Baru</h3>
                                 <input wire:model="templateName" placeholder="Nama template" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <textarea wire:model="templateSections" rows="5" placeholder="Satu judul bab/subbab per baris. Tidak ada bab bawaan." class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
+                                <textarea wire:model="templateSections" rows="5" placeholder="Satu judul per baris. Contoh: ANGGARAN|Ringkasan Anggaran dan Realisasi" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
                                 <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Template</button>
                             </form>
                             <form wire:submit.prevent="createBook" class="space-y-2">
@@ -940,7 +1085,7 @@
                                     @if(config('rka_platform.enable_official_publication', false))
                                         <button wire:click="publishBook" class="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg">Validasi dan Terbitkan Snapshot</button>
                                     @else
-                                        <p class="mt-4 text-xs text-amber-700">Penerbitan resmi dinonaktifkan sampai validasi jurnal, KPI, dan laporan lengkap diimplementasikan.</p>
+                                        <p class="mt-4 text-xs text-amber-700">Penerbitan resmi dinonaktifkan sampai validasi jurnal, anggaran, dan laporan lengkap diimplementasikan.</p>
                                     @endif
                                 @endif
                             @else

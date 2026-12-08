@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Pages\RkaPlatformWorkspace;
 use App\Models\User;
 use App\Models\RkaPlatform\{
     Organization, Membership, Unit, Cycle, BudgetLine, SharedPool,
@@ -12,6 +13,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class RkaPlatformAccountingCloseTest extends TestCase
@@ -131,6 +133,54 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('-100.00', $result['report']['unit_managerial'][1]['plan_surplus']);
     }
 
+    public function test_workspace_only_offers_latest_reconciliation_to_an_independent_reviewer(): void
+    {
+        $f = $this->fixture();
+        $service = app(FinancialReconciliationService::class);
+        // The current author's inbox must not offer the other person's superseded draft.
+        $olderId = $service->prepare($f['cycle'], $f['checker']->id);
+        $latestId = $service->prepare($f['cycle'], $f['author']->id);
+        $older = (array) DB::table('rka_reconciliation_runs')->where('id', $olderId)->first();
+        $olderButton = 'wire:click="verifyReconciliation('.$olderId.')"';
+        $latestButton = 'wire:click="verifyReconciliation('.$latestId.')"';
+
+        Livewire::actingAs($f['author'])->test(RkaPlatformWorkspace::class)
+            ->assertSee('Riwayat rekonsiliasi')
+            ->assertSee('Versi 1 · draft · #'.$olderId)
+            ->assertSee('Versi 2 · draft · #'.$latestId)
+            ->assertDontSeeHtml($olderButton)->assertDontSeeHtml($latestButton);
+
+        Livewire::actingAs($f['checker'])->test(RkaPlatformWorkspace::class)
+            ->assertDontSeeHtml($olderButton)->assertSeeHtml($latestButton)
+            ->call('verifyReconciliation', $latestId)
+            ->assertSee('Versi 2 · verified · #'.$latestId)
+            ->assertDontSeeHtml($olderButton)->assertDontSeeHtml($latestButton);
+
+        $this->assertSame($older, (array) DB::table('rka_reconciliation_runs')->where('id', $olderId)->first());
+        $this->assertDatabaseHas('rka_reconciliation_runs', [
+            'id' => $latestId, 'status' => 'verified', 'verified_by' => $f['checker']->id,
+        ]);
+    }
+
+    public function test_legacy_and_current_budget_profiles_preserve_financial_totals(): void
+    {
+        $data = $this->fixture();
+        $cycle = $data['cycle']->fresh();
+        $service = app(FinancialReconciliationService::class);
+        $settings = $cycle->settings;
+        $before = $service->calculate($cycle);
+        $this->assertSame(0, $before['report']['blocker_count']);
+        $this->assertSame($settings, $cycle->fresh()->settings);
+        $this->assertSame($before['source_hash'], $service->calculate($cycle->fresh())['source_hash']);
+
+        $cycle->update(['settings' => ['budget_profile' => $settings['kpi_profile']]]);
+        $after = $service->calculate($cycle->fresh());
+        $this->assertSame($before['report']['consolidated'], $after['report']['consolidated']);
+        $this->assertSame($before['report']['unit_managerial'], $after['report']['unit_managerial']);
+        $this->assertSame($before['report']['blocker_count'], $after['report']['blocker_count']);
+        $this->assertNotSame($before['source_hash'], $after['source_hash']);
+    }
+
     public function test_closing_requires_fresh_independent_reconciliation_and_two_approvers(): void
     {
         $f = $this->fixture();
@@ -244,7 +294,9 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('published', $published->status);
         $this->assertSame('300.00', $snapshot['financial_report']['consolidated']['surplus']);
         $this->assertSame('consolidated', $snapshot['sections'][1]['block_type']);
-        $this->assertSame('unit_kpi', $snapshot['sections'][2]['block_type']);
+        $this->assertSame('unit_budget', $snapshot['sections'][2]['block_type']);
+        $this->assertSame(2, $snapshot['reporting_schema_version']);
+        $this->assertSame('unit_kpi', $kpi->fresh()->block_type);
         $this->assertNotEmpty($snapshot['closing']['source_hash']);
         $this->assertSame($f['org']->fresh()->currency, $snapshot['currency']);
         $this->assertNotEmpty($snapshot['sha256']);
