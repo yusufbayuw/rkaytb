@@ -35,9 +35,8 @@ class ManageRkas extends ManageRecords
                     $this->resetTable();
                 }),
             Actions\CreateAction::make()->label('Tambah RKA')->databaseTransaction()
-                ->authorize(fn (): bool => RkaEntryAccess::canWrite())
-                ->visible(fn () => RkaEntryAccess::canWrite() && (!is_numeric($this->activeTab)
-                    || (bool) RkaCategory::find($this->activeTab)?->is_active)),
+                ->authorize(fn (): bool => RkaEntryAccess::canCreate(is_numeric($this->activeTab) ? (int) $this->activeTab : null))
+                ->visible(fn () => RkaEntryAccess::canCreate(is_numeric($this->activeTab) ? (int) $this->activeTab : null)),
         ];
     }
 

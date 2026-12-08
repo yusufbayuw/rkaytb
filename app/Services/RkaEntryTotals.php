@@ -30,6 +30,9 @@ class RkaEntryTotals
             DB::table('rka_categories')->where('id', $category->id)->update(['next_document_number' => $category->next_document_number + 1]);
         }
         if (!$entry->exists || $entry->isDirty('unit_nama')) {
+            if ((string) $entry->unit_nama !== (string) (int) $entry->unit_nama || (int) $entry->unit_nama < 1) {
+                throw ValidationException::withMessages(['unit_nama' => 'Pilih ID unit yang valid.']);
+            }
             if (!Unit::whereKey($entry->unit_nama)->lockForUpdate()->first()) throw ValidationException::withMessages(['unit_nama' => 'Unit tidak tersedia.']);
             if ($entry->exists && $entry->children()->lockForUpdate()->first()) throw ValidationException::withMessages(['unit_nama' => 'Unit induk yang mempunyai anak tidak dapat dipindahkan.']);
         }

@@ -18,7 +18,7 @@ class BudgetImportReview
     {
         return BudgetLine::where('organization_id', $cycle->organization_id)->where('cycle_id', $cycle->id)
             ->where('status', 'draft')->whereNotNull('unit_id')
-            ->whereNotNull('created_by')->where('created_by', '!=', $reviewer)
+            ->whereNotNull('created_by')->independentOf($reviewer)
             ->whereNotNull('metadata->budget_import_key');
     }
 

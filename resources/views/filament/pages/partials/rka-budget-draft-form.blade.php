@@ -1,7 +1,12 @@
 <form wire:submit.prevent="addBudget" class="space-y-2">
-    <h3 class="font-medium">Baris Anggaran</h3>
-    <input wire:model="lineName" placeholder="Nama anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-    @if($isFinance)
+    <h3 class="font-medium">{{ $editBudgetDraftId ? 'Koreksi draf anggaran' : 'Baris Anggaran' }}</h3>
+    @if($editBudgetDraftId)
+        <p class="text-sm text-gray-600 dark:text-gray-300">Unit dan kategori tetap. Jika rincian diubah, pemeriksa lain harus menyetujui hasil koreksi.</p>
+    @endif
+    <input id="budget-draft-name" wire:model="lineName" placeholder="Nama anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
+    @if($editBudgetDraftId)
+        <p class="text-sm">Kategori: {{ $lineCategory }}</p>
+    @elseif($isFinance)
         <input wire:model="lineCategory" placeholder="Kategori anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
     @else
         <label class="block text-sm">Kategori anggaran
@@ -36,7 +41,7 @@
         </div>
         <p class="text-xs text-gray-500">Subtotal kelompok dihitung otomatis; jangan masukkan kembali sebagai baris anggaran.</p>
     </details>
-    @if($isFinance)
+    @if($isFinance && !$editBudgetDraftId)
     <select aria-label="Unit anggaran" wire:model="lineUnitId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
         <option value="">Tanpa unit</option>
         @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
@@ -57,8 +62,13 @@
             </div>
         </details>
     @endif
-    @foreach(['lineName','lineCategory','lineAmount','lineQuantity','lineUnitPrice','lineCalculationMode','lineAccountCode','lineGroup','lineSubgroup','lineMeasure','lineUnitId','linePeriods','total','cycle'] as $field)
+    @foreach(['lineName','lineCategory','lineAmount','lineQuantity','lineUnitPrice','lineCalculationMode','lineAccountCode','lineGroup','lineSubgroup','lineMeasure','lineUnitId','linePeriods','total','cycle','budgetDraft'] as $field)
         @error($field) <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
     @endforeach
-    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan draf anggaran</button>
+    <div class="flex flex-wrap items-center gap-2">
+        <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">{{ $editBudgetDraftId ? 'Simpan koreksi' : 'Simpan draf anggaran' }}</button>
+        @if($editBudgetDraftId)
+            <x-filament::button type="button" color="gray" wire:click="cancelBudgetDraftEdit">Batal</x-filament::button>
+        @endif
+    </div>
 </form>

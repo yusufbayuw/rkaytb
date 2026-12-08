@@ -3,7 +3,7 @@
 namespace App\Services\RkaPlatform;
 
 use App\Models\{Akun, RkaCategory, RkaEntry, Unit as LegacyUnit, User};
-use App\Models\RkaPlatform\{AuditEvent, BudgetLine, Cycle};
+use App\Models\RkaPlatform\{BudgetLine, Cycle};
 use App\Support\RkaDecimal;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -53,6 +53,12 @@ class LegacyBudgetTransfer
                     'transfer_fingerprint' => $expected,
                 ]);
             }
+            DB::table(LegacyBudgetCutover::TABLE)->insert([
+                'source_unit_id' => $sourceUnit, 'source_category_id' => $sourceCategory,
+                'organization_id' => $cycle->organization_id, 'cycle_id' => $cycle->id,
+                'target_unit_id' => $targetUnit, 'target_category' => $targetCategory,
+                'source_fingerprint' => $expected,
+            ]);
             $this->audit->record($cycle->organization_id, $actor, 'budget.legacy_imported', 'cycle', $cycle->id, [
                 'source_scope' => $sourceUnit.':'.$sourceCategory, 'target_unit_id' => $targetUnit,
                 'target_category' => $targetCategory, 'row_count' => count($result['rows']),
@@ -87,12 +93,19 @@ class LegacyBudgetTransfer
         }
         $sourceKey = $sourceUnit.':'.$sourceCategory;
         // The legacy schema has no year; never infer that a previously copied source belongs to another year.
-        if (AuditEvent::where('action','budget.legacy_imported')->where('payload->source_scope',$sourceKey)->exists()) {
+        if (LegacyBudgetCutover::locked($sourceCategory, $sourceUnit, $lock)) {
             $this->fail('Pasangan unit/kategori sumber ini sudah dipindahkan. Gunakan anggaran Workspace yang telah dibuat.');
         }
         if (BudgetLine::where('organization_id',$cycle->organization_id)->where('cycle_id',$cycle->id)
             ->where('unit_id',$targetUnit)->where('category',$targetCategory)->exists()) {
             $this->fail('Kategori tujuan sudah memiliki anggaran. Pemetaan tidak akan menggabungkan atau menimpa data.');
+        }
+        $sourceUnits = RkaEntry::where('category_id', $sourceCategory)
+            ->whereRaw('TRIM(unit_nama) LIKE ?', ['%'.$sourceUnit])->where('unit_nama', '!=', (string) $sourceUnit);
+        foreach (($lock ? $sourceUnits->lockForUpdate() : $sourceUnits)->pluck('unit_nama') as $storedUnit) {
+            if (ctype_digit(trim((string) $storedUnit)) && (int) $storedUnit === $sourceUnit && (string) $storedUnit !== (string) $sourceUnit) {
+                $this->fail('Ada ID unit sumber yang tidak baku. Koreksi sumber sebelum memindahkan.');
+            }
         }
         $query = RkaEntry::where('category_id',$sourceCategory)->where('unit_nama',(string)$sourceUnit)
             ->orderBy('id')->limit(self::MAX_ROWS + 1);

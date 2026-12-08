@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class RkaConsolidation
 {
@@ -21,6 +22,12 @@ class RkaConsolidation
     public function import(): void
     {
         DB::transaction(function (): void {
+            if (Schema::hasTable('rka_legacy_cutovers')) {
+                DB::table('rka_categories')->orderBy('id')->lockForUpdate()->get(['id']);
+                if (DB::table('rka_legacy_cutovers')->lockForUpdate()->first(['id'])) {
+                    throw new \RuntimeException('Impor ulang arsip ditolak setelah anggaran legacy dialihkan ke Workspace.');
+                }
+            }
             $order = 0;
             foreach (self::CATEGORIES as $code => [$table, $name, $direction, $mode, $prefix]) {
                 DB::table('rka_categories')->insertOrIgnore(['code' => $code, 'name' => $name, 'direction' => $direction,
@@ -88,6 +95,7 @@ class RkaConsolidation
 
     public function assertRollbackSafe(): void
     {
+        if (Schema::hasTable('rka_legacy_cutovers') && DB::table('rka_legacy_cutovers')->exists()) $this->unsafeRollback();
         if (DB::table('rka_categories')->count() !== count(self::CATEGORIES)
             || DB::table('rka_entries')->where(fn ($q) => $q->whereNull('origin_source')
                 ->orWhereNotIn('origin_source', array_column(array_values(self::CATEGORIES), 0)))->exists()) $this->unsafeRollback();

@@ -26,7 +26,11 @@
                             $schedule = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycleCurrent, $line->period_amounts, $line->amount);
                         @endphp
                         <tr wire:key="review-import-{{ $line->id }}" class="border-t dark:border-gray-600 align-top">
-                            <td class="p-2 break-words">{{ $line->name }}<p class="text-xs">{{ $line->account_code }} · #{{ $line->id }}</p></td>
+                            <td class="p-2 break-words">{{ $line->name }}<p class="text-xs">{{ $line->account_code }} · #{{ $line->id }}</p>
+                                @if($importReview['available'])
+                                    <a href="#budget-draft-name" wire:click.prevent="beginBudgetDraftEdit({{ $line->id }})" class="text-xs text-primary-600 underline">Koreksi draf</a>
+                                @endif
+                            </td>
                             <td class="p-2">{{ $line->category }}<p class="text-xs">{{ $users->firstWhere('id', $line->created_by)?->name ?? '#'.$line->created_by }}</p></td>
                             <td class="p-2 text-right whitespace-nowrap">{{ \App\Support\RkaDecimal::display($line->amount) }}</td>
                             <td class="p-2">
