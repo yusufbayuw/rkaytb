@@ -133,7 +133,7 @@ class BookPublishingService
                     ->where('kind', 'planning')->where('status', 'published')->orderByDesc('id')->get()
                     ->sortByDesc(fn ($item) => (int) ($item->snapshot['planning_version'] ?? 0))->first();
                 $snapshot = $plan + [
-                    'reporting_schema_version' => 7, 'document_kind' => 'planning',
+                    'reporting_schema_version' => 8, 'document_kind' => 'planning',
                     'planning_version' => (int) ($prior?->snapshot['planning_version'] ?? 0) + 1,
                     'supersedes_book_id' => $prior?->id, 'template_id' => $book->template_id, 'title' => $book->title,
                     'sections' => $this->sectionSnapshot($sections),
@@ -203,9 +203,26 @@ class BookPublishingService
             'block_type' => $s->block_type === 'unit_kpi' ? 'unit_budget' : ($s->block_type ?? 'narrative')])->all();
     }
 
+    /** MySQL JSON may reorder object keys; new planning snapshots use a stable digest. */
+    public static function snapshotHash(array $snapshot): string
+    {
+        unset($snapshot['sha256']);
+        if (($snapshot['document_kind'] ?? '') === 'planning' && ($snapshot['reporting_schema_version'] ?? 0) >= 8) {
+            $sort = function (mixed $value) use (&$sort): mixed {
+                if (!is_array($value)) return $value;
+                if (!array_is_list($value)) ksort($value,SORT_STRING);
+                foreach ($value as &$item) $item = $sort($item);
+                unset($item);
+                return $value;
+            };
+            $snapshot = $sort($snapshot);
+        }
+        return hash('sha256',json_encode($snapshot,JSON_THROW_ON_ERROR));
+    }
+
     private function freeze(Book $book, int $actor, array $snapshot): Book
     {
-        $snapshot['sha256'] = hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
+        $snapshot['sha256'] = self::snapshotHash($snapshot);
         $book->update(['snapshot' => $snapshot, 'status' => 'published', 'published_at' => now(), 'approved_by' => $actor]);
         $this->audit->record($book->organization_id, $actor, 'book.published', 'book', $book->id,
             ['sha256' => $snapshot['sha256'], 'kind' => $book->kind]);

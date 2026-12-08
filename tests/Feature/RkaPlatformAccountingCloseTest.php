@@ -738,4 +738,81 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame(['Unit A','450.00','650.00','-150.00'],$table['rows'][0]);
     }
 
+
+    public function test_historical_actuals_require_a_valid_closed_period_and_use_distinct_managerial_basis(): void
+    {
+        $f=$this->fixture();
+        extract($f);
+        $profile=$cycle->settings['kpi_profile']+['investment_categories'=>[]];
+        $cycle->update(['settings'=>['kpi_profile'=>$profile]]);
+        $recon=app(FinancialReconciliationService::class);
+        $run=$recon->prepare($cycle,$author->id);
+        $recon->verify($cycle,$run,$checker->id);
+        $this->policies($f);
+        $service=app(FinancialClosingService::class);
+        $request=$service->request($cycle,$submitter->id,'cycle.close','Historical verified actuals');
+        $service->decide($request,$approverOne->id,true);
+        $service->decide($request,$approverTwo->id,true);
+        $next=Cycle::create(['organization_id'=>$org->id,'name'=>'Next planning','year'=>2036,
+            'starts_on'=>'2036-01-01','ends_on'=>'2036-12-31','settings'=>['budget_profile'=>$profile]]);
+        $budget=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$next->id,'unit_id'=>$a->id,
+            'category'=>'REV','name'=>'Next income','amount'=>'700.00','created_by'=>$author->id]);
+        app(\App\Services\RkaPlatform\FinancialApprovalService::class)->approveBudget($budget,$checker->id);
+        $capture=app(\App\Services\RkaPlatform\PlanningBookReport::class);
+        $plan=$capture->capture($next);
+        $history=$plan['financial_report']['historical'];
+        $this->assertArrayNotHasKey('history_year',$history);
+        $this->assertSame([['Pendapatan','500.00'],['Beban','200.00'],['Surplus','300.00']],
+            $history['history_actual']['rows']);
+        $this->assertSame([
+            ['Pendapatan','500.00','600.00','100.00','120.00'],
+            ['Beban tanpa investasi','300.00','300.00','0.00','100.00'],
+            ['Surplus sebelum investasi','200.00','300.00','100.00','150.00'],
+        ],$history['history_attainment']['rows']);
+        $this->assertSame('700.00',$plan['financial_report']['consolidated']['income']);
+        $this->assertCount(1,$plan['financial_report']['historical_fingerprints']);
+        $closing=DB::table('rka_cycle_closings')->where('cycle_id',$cycle->id)->first();
+        $this->assertSame($closing->report_hash,$plan['financial_report']['historical_fingerprints'][0]['sha256']);
+
+        // Verify real historic numbers reach the read-only draft export, not just the capture service.
+        $template=BookTemplate::create(['organization_id'=>$org->id,'name'=>'Historical template','sections'=>[]]);
+        $book=Book::create(['organization_id'=>$org->id,'cycle_id'=>$next->id,'template_id'=>$template->id,
+            'title'=>'Historical draft','kind'=>'planning']);
+        foreach (['consolidated','unit_budget'] as $position=>$type) {
+            BookSection::create(['book_id'=>$book->id,'code'=>$type,'title'=>$type,'position'=>$position,
+                'block_type'=>$type,'required'=>true,'status'=>'review']);
+        }
+        $path=tempnam(sys_get_temp_dir(),'historic-actual-');
+        try {
+            $stream=app(\App\Services\RkaPlatform\BookExportService::class)->exportDraft($book,$owner->id,'xlsx');
+            ob_start();
+            try { $stream->sendContent(); $bytes=(string)ob_get_contents(); }
+            finally { ob_end_clean(); }
+            file_put_contents($path,$bytes);
+            $xlsx=(new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path);
+            $this->assertSame(500.0,(float)$xlsx->getSheetByName('Realisasi Historis')->getCell('B2')->getValue());
+            $this->assertSame(120.0,(float)$xlsx->getSheetByName('Capaian Historis')->getCell('E2')->getValue());
+            $this->assertSame(150.0,(float)$xlsx->getSheetByName('Capaian Historis')->getCell('E4')->getValue());
+            $xlsx->disconnectWorksheets();
+        } finally { unlink($path); }
+        $this->assertNull($book->fresh()->snapshot);
+
+        // Detect a changed frozen hash without consulting or reconstructing the live journals.
+        DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report_hash'=>str_repeat('0',64)]);
+        $invalid=$capture->capture($next)['financial_report']['historical'];
+        $this->assertArrayNotHasKey('history_actual',$invalid);
+        $this->assertContains('Closing tidak dapat diverifikasi',array_column($invalid['history_sources']['rows'],3));
+        DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report_hash'=>$closing->report_hash]);
+
+        // Opening the historic cycle, even with a retained snapshot, removes official actuals.
+        $reopen=$service->request($cycle->fresh(),$owner->id,'cycle.reopen','Reopen for historical correction');
+        $service->decide($reopen,$approverOne->id,true);
+        $service->decide($reopen,$approverTwo->id,true);
+        $after=$capture->capture($next);
+        $this->assertArrayNotHasKey('history_actual',$after['financial_report']['historical']);
+        $this->assertNotSame($plan['planning_source_hash'],$after['planning_source_hash']);
+        $this->assertSame($closing->report_hash,DB::table('rka_cycle_closings')->where('id',$closing->id)->value('report_hash'));
+        $this->assertSame('draft',$cycle->fresh()->status);
+    }
+
 }

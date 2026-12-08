@@ -897,6 +897,7 @@ test('planning book reviews approved budget without closing or journal data', as
     test.setTimeout(120000);
     await login(page, 'plan-owner@example.test');
     await page.goto('/admin/rka-platform-workspace');
+    await expect(page.getByRole('combobox', { name: 'Siklus RKA' }).locator('option:checked')).toHaveText('RKA Perencanaan Uji — 2037');
     const template = page.locator('summary').filter({ hasText: /^Template Buku RKA Dinamis$/ });
     await template.click();
     const form = template.locator('..').locator('form').filter({ has: page.getByRole('heading', { name: 'Buku RKA dari Template', exact: true }) });
@@ -918,10 +919,19 @@ test('planning book reviews approved budget without closing or journal data', as
     await draftFile.saveAs(info.outputPath('draft-rka.xlsx'));
     await switchUser(page, 'plan-reviewer@example.test');
     await page.goto('/admin/rka-platform-workspace');
+    await expect(page.getByRole('combobox', { name: 'Siklus RKA' }).locator('option:checked')).toHaveText('RKA Perencanaan Uji — 2037');
     await workspace.getByRole('button', { name: title + ' · Perencanaan · Draf', exact: true }).click();
     await workspace.getByRole('button', { name: 'Rekap Anggaran Organisasi', exact: true }).click();
     await expect(workspace.getByText('Surplus/(Defisit) rencana', { exact: true })).toBeVisible();
     await expect(workspace.getByRole('heading', { name: 'Pendapatan per komponen', exact: true })).toBeVisible();
+    await expect(workspace.getByRole('heading', { name: 'Perbandingan anggaran 2036 dengan 2037', exact: true })).toBeVisible();
+    const historical = workspace.locator('[aria-label="Isi bagian otomatis"]').locator('table').filter({ has: page.getByText('Perubahan (%)', { exact: true }) });
+    const income = historical.getByRole('row').filter({ has: page.getByText('Pendapatan', { exact: true }) });
+    await expect(income).toContainText('800,00');
+    await expect(income).toContainText('1.000,00');
+    await expect(income).toContainText('25,00');
+    await historical.screenshot({ path: info.outputPath('planning-history.png') });
+    await expect(workspace.getByText('Siklus belum closing atau telah dibuka kembali', { exact: true })).toBeVisible();
     await workspace.getByRole('button', { name: 'Ringkasan Anggaran per Unit', exact: true }).click();
     const ratios = workspace.locator('[aria-label="Isi bagian otomatis"]').locator('table').filter({ has: page.getByText('Beban rencana / pendapatan (%)', { exact: true }) });
     await expect(ratios).toContainText('25,05');
