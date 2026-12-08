@@ -135,7 +135,7 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 - Keuangan, administrator atau owner menggunakan simulasi yang sama, lalu mengisi alasan dan memilih **Ajukan revisi**. Tidak ada role atau menu baru.
 - Maksimal dua baris disetujui (IDR). Satu pengajuan pending per unit terkait; pengusul dapat membatalkan, pemeriksa independen dapat menyetujui atau menolak melalui Tugas Saya. Riwayat menyimpan nominal awal, usulan, identitas pengusul/pemeriksa, dan snapshot baseline.
 - Persetujuan memeriksa ulang baseline di dalam transaksi, menerapkan nominal pada baris approved, dan menyiapkan rekonsiliasi draft baru. Rekonsiliasi/closing lama tidak ditimpa. Closing dan revisi pending saling memblokir agar persetujuan tidak berkonflik.
-- Revisi atas baris dengan rincian periode atau pengecualian materialitas aktif ditolak. Tidak mengubah jurnal, Sharing Budget, aturan approval closing, atau buku yang telah diterbitkan.
+- Revisi atas baris dengan rincian periode tidak valid atau pengecualian materialitas aktif ditolak; jadwal yang valid dapat direvisi sebagaimana D3. Tidak mengubah jurnal, Sharing Budget, aturan approval closing, atau buku yang telah diterbitkan.
 - Transfer lintas unit: pilih unit tujuan opsional pada simulasi yang sama, dua baris belanja approved dengan kategori biaya yang telah dipetakan, dan satu nominal. Pagu asal dikurangi dan pagu tujuan ditambah otomatis dengan selisih total nol; kedua unit dicadangkan sampai keputusan. Proses persetujuan dan riwayat tetap sama.
 - Revisi alokasi Sharing Budget menggunakan workflow existing sebagaimana dijelaskan di bawah. Jangan menambah role atau konfigurasi sebelum kebutuhan operasional jelas.
 
@@ -163,4 +163,12 @@ Rehearsal CI secara eksklusif menggunakan database temporer `ci_upgrade_test.sql
 - Gunakan kolom period_amounts existing dengan key YYYY-MM; data lama berkunci 1–12 hanya dibaca bila siklus berada dalam satu tahun kalender. Jadwal di luar siklus, nominal tidak valid, duplikasi bulan, atau jumlah yang tidak sama dengan pagu tidak dianggap target lengkap. Form mendukung siklus hingga 24 bulan tanpa membuat tabel baru.
 - Reviewer independen dapat melihat jadwal saat memeriksa draf. Monev hanya menggunakan jadwal baris disetujui dan kategori terpetakan. Jika baris terkait belum memiliki jadwal lengkap, target agregat dan selisih bulan tidak ditampilkan. Jika Sharing Budget terpisah belum memiliki jadwal, target beban manajerial bulanan tidak dipaksakan.
 - Monev menunjukkan target pendapatan/beban, aktual dari sumber yang sama, selisih beban, surplus aktual dan daftar ringkas baris belanja terjadwal. Bulan tanpa jurnal tidak dianggap nol. Timeline adalah jadwal penggunaan anggaran, bukan bukti kegiatan selesai.
-- Tidak ada perluasan akses, input realisasi, alur persetujuan atau migrasi. Jadwal historis tidak ditulis ulang dan snapshot closing tetap immutable. Revisi baris yang memiliki jadwal dan sinkronisasi RKA legacy memerlukan langkah berikutnya; tidak dilakukan otomatis.
+- Tidak ada perluasan akses, input realisasi, alur persetujuan atau migrasi. Jadwal historis tidak ditulis ulang dan snapshot closing tetap immutable. Revisi baris yang memiliki jadwal menggunakan D3; sinkronisasi RKA legacy tetap memerlukan mapping terverifikasi dan tidak dilakukan otomatis.
+
+
+## Revisi rencana bulanan (tahap D3)
+
+- Simulasi revisi existing memuat jadwal approved yang valid secara otomatis. Ubah nominal bulan yang diperlukan; total usulan dihitung dari jumlah alokasi. Perpindahan jadwal dengan pagu tahunan tetap dapat diajukan melalui persetujuan yang sama.
+- Transfer antarunit tetap menggunakan satu nominal. Hanya baris dengan jadwal bulanan memerlukan pemilihan bulan asal/tujuan. Transfer tidak boleh melampaui nominal pada bulan asal dan perubahan kedua baris harus seimbang.
+- Riwayat revisi dan tampilan pemeriksa menampilkan bulan yang berubah, nilai sebelumnya serta nilai usulan. Baseline diperiksa kembali di dalam transaksi; jadwal dan pagu diterapkan bersamaan, lalu rekonsiliasi draf disiapkan.
+- Tidak ada tabel, migrasi, role, menu atau jalur persetujuan baru. Data historis dengan jadwal tidak valid tetap diblokir. Baris tanpa jadwal tetap memakai nominal biasa; penambahan jadwal pertama pada baris lama yang telah disetujui tidak termasuk tahap ini. Siklus yang telah ditutup tidak dapat direvisi.

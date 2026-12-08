@@ -63,6 +63,37 @@ class BudgetPeriodPlan
         }
     }
 
+    public static function hasSchedule(mixed $periods): bool
+    {
+        return $periods !== null && $periods !== [];
+    }
+
+    /** Derive the proposed annual total from the explicitly edited schedule. */
+    public static function revision(Cycle $cycle, mixed $inputs): array
+    {
+        if (!is_array($inputs) || !$inputs || count($inputs) > 24) {
+            throw ValidationException::withMessages(['budgetSimulation' => 'Isi rencana bulanan yang diusulkan.']);
+        }
+        $total = '0.00';
+        foreach ($inputs as $value) {
+            if (!is_string($value) && !is_int($value) && !is_float($value) && $value !== null) {
+                throw ValidationException::withMessages(['budgetSimulation' => 'Nominal rencana bulanan tidak valid.']);
+            }
+            if ($value !== null && trim((string) $value) !== '') {
+                $total = bcadd($total, RkaDecimal::input($value, 'budgetSimulation'), 2);
+            }
+        }
+        try {
+            $plan = self::normalize($cycle, $inputs, $total);
+        } catch (ValidationException $e) {
+            throw ValidationException::withMessages(['budgetSimulation' => 'Periksa bulan dan nominal rencana yang diusulkan.']);
+        }
+        if ($plan === null) {
+            throw ValidationException::withMessages(['budgetSimulation' => 'Isi rencana yang diusulkan; gunakan angka 0 untuk alokasi nol.']);
+        }
+        return ['amount' => $total, 'periods' => $plan];
+    }
+
     /** Aggregate only the approved, mapped lines already loaded by reconciliation. */
     public static function summarize(Cycle $cycle, iterable $budgets, array $units, array $profile): array
     {

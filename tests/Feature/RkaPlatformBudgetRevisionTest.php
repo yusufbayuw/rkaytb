@@ -99,7 +99,7 @@ class RkaPlatformBudgetRevisionTest extends TestCase
         $this->assertNotContains('budget-revision:'.$revision->id, array_column($tasks->forCycle($org->id, $cycle->id, $checker->id), 'key'));
     }
 
-    public function test_revision_rejects_stale_or_invalid_requests_and_never_overwrites_closed_or_periodized_budgets(): void
+    public function test_revision_rejects_stale_or_invalid_requests_and_never_overwrites_closed_or_unplanned_schedule_changes(): void
     {
         extract($this->fixture());
         $service = app(BudgetRevisionService::class);
@@ -187,6 +187,96 @@ class RkaPlatformBudgetRevisionTest extends TestCase
         $this->assertSame('approved', $updated->fresh()->status);
         $this->assertSame('51.00', $updated->fresh()->rows[1]['baseline']);
         $this->assertSame('draft', DB::table('rka_reconciliation_runs')->where('cycle_id', $cycle->id)->latest('version')->value('status'));
+    }
+
+
+    public function test_monthly_revision_reuses_schedule_and_transfers_only_the_selected_allocations(): void
+    {
+        extract($this->fixture());
+        $line->update(['period_amounts' => ['1' => '60.00', '2' => '40.00']]);
+        $other->update(['period_amounts' => ['3' => '50.00']]);
+        $preview = app(BudgetChangePreview::class);
+        $service = app(BudgetRevisionService::class);
+        $monitor = app(\App\Services\RkaPlatform\BudgetMonitoringService::class);
+        $destination = (int) $other->unit_id;
+        $page = Livewire::actingAs($maker)->test(RkaPlatformWorkspace::class)
+            ->set('budgetSimulationUnit', (string) $unit->id)
+            ->set('budgetSimulationLines.0.id', (string) $line->id)
+            ->assertSet('budgetSimulationLines.0.periods.2036-01', '60.00')
+            ->assertSet('budgetSimulationLines.0.periods.2036-02', '40.00')
+            ->assertSee('Ubah rencana bulanan')
+            ->set('budgetSimulationLines.0.periods.2036-01', '35.25')
+            ->set('budgetSimulationLines.0.periods.2036-02', '64.75')
+            ->call('simulateBudgetChanges')->assertHasNoErrors()
+            ->assertSet('budgetSimulationResult.rows.0.proposed', '100.00')
+            ->assertSet('budgetSimulationResult.difference', '0.00')
+            ->assertSee('Perubahan rencana bulanan')->assertSee('Ajukan revisi')
+            ->set('budgetRevisionReason', 'Pindahkan jadwal kegiatan')
+            ->call('submitBudgetRevision')->assertHasNoErrors()->assertSee('Menunggu keputusan');
+        $revision = BudgetRevision::sole();
+        $this->assertSame(['1' => '60.00', '2' => '40.00'], $line->fresh()->period_amounts);
+        $this->assertSame('60.00', $revision->rows[0]['baseline_periods']['2036-01']);
+        $this->assertSame('35.25', $revision->rows[0]['proposed_periods']['2036-01']);
+        $page->call('decideBudgetRevision', $revision->id, 'approved')->assertForbidden();
+        Livewire::actingAs($checker)->test(RkaPlatformWorkspace::class)
+            ->call('focusBudgetRevision', $revision->id)->assertHasNoErrors()
+            ->assertSee('2036-01 · Rp 60,00 → Rp 35,25')
+            ->call('decideBudgetRevision', $revision->id, 'approved')->assertHasNoErrors()->assertSee('Diterapkan');
+        $this->assertSame('100.00', $line->fresh()->amount);
+        $this->assertSame('35.25', $line->fresh()->period_amounts['2036-01']);
+        $this->assertSame('64.75', $line->fresh()->period_amounts['2036-02']);
+        $this->assertSame('approved', $revision->fresh()->status);
+
+        $valid = [['id' => (string) $line->id, 'amount' => '10.25', 'month' => '2036-01'],
+            ['id' => (string) $other->id, 'amount' => '', 'month' => '2036-04']];
+        $calculate = fn ($inputs) => $preview->preview($cycle, $maker->id, $unit->id, $inputs, $destination);
+        $invalid = $valid;
+        $invalid[0]['amount'] = '35.26';
+        $this->denied(fn () => $calculate($invalid));
+        $invalid = $valid;
+        unset($invalid[1]['month']);
+        $this->denied(fn () => $calculate($invalid));
+        $invalid = $valid;
+        $invalid[0]['month'] = '2037-01';
+        $this->denied(fn () => $calculate($invalid));
+        $result = $calculate($valid);
+        $this->assertSame('0.00', $result['difference']);
+        $this->assertSame('25.00', $result['rows'][0]['proposed_periods']['2036-01']);
+        $this->assertSame('10.25', $result['rows'][1]['proposed_periods']['2036-04']);
+
+        $transfer = $service->submit($cycle, $maker->id, $unit->id, $valid, $result, 'Transfer jadwal unit', $destination);
+        $line->update(['period_amounts' => ['1' => '36.25', '2' => '63.75']]);
+        $this->denied(fn () => $service->decide($cycle, $transfer->id, $checker->id, 'approved'));
+        $this->assertSame('50.00', $other->fresh()->amount);
+        $this->assertSame('pending', $transfer->fresh()->status);
+        $service->decide($cycle, $transfer->id, $maker->id, 'cancelled');
+        $new = $service->submit($cycle, $maker->id, $unit->id, $valid, $calculate($valid), 'Transfer jadwal terbaru', $destination);
+        $service->decide($cycle, $new->id, $checker->id, 'approved');
+        $this->assertSame('89.75', $line->fresh()->amount);
+        $this->assertSame('26.00', $line->fresh()->period_amounts['2036-01']);
+        $this->assertSame('63.75', $line->fresh()->period_amounts['2036-02']);
+        $this->assertSame('60.25', $other->fresh()->amount);
+        $this->assertSame('10.25', $other->fresh()->period_amounts['2036-04']);
+        $this->assertSame('50.00', $other->fresh()->period_amounts['2036-03']);
+        $this->assertSame('150.00', bcadd($line->fresh()->amount, $other->fresh()->amount, 2));
+        $this->assertSame('draft', DB::table('rka_reconciliation_runs')->where('cycle_id', $cycle->id)->latest('version')->value('status'));
+        $monitored = collect($monitor->view($cycle, $checker->id)['rows'])->firstWhere('unit', 'Unit B');
+        $this->assertSame('10.25', collect($monitored['months'])->firstWhere('month', '2036-04')['plan_expense']);
+        $increase = $preview->preview($cycle, $maker->id, $unit->id, [
+            ['id' => (string) $line->id, 'amount' => '', 'periods' => ['2036-01' => '30.00', '2036-02' => '70.00']],
+        ]);
+        $this->assertSame('100.00', $increase['rows'][0]['proposed']);
+        $this->assertSame('10.25', $increase['difference']);
+        $this->denied(fn () => $preview->preview($cycle, $maker->id, $unit->id, [
+            ['id' => (string) $line->id, 'amount' => '90.00', 'periods' => ['2036-01' => '100.00']],
+        ]));
+        Livewire::actingAs($maker)->test(RkaPlatformWorkspace::class)
+            ->set('budgetSimulationUnit', (string) $unit->id)
+            ->set('budgetSimulationLines.0.id', (string) $line->id)
+            ->assertSet('budgetSimulationLines.0.periods.2036-01', '26.00')
+            ->set('budgetSimulationLines.0.id', (string) $second->id)
+            ->assertSet('budgetSimulationLines.0', ['id' => (string) $second->id, 'amount' => ''])
+            ->assertDontSee('Ubah rencana bulanan');
     }
 
 }

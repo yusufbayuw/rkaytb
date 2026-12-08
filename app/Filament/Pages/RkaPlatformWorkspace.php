@@ -762,10 +762,29 @@ class RkaPlatformWorkspace extends Page
         return $this->budgetSimulationDestination === '' ? null : (int) $this->budgetSimulationDestination;
     }
 
-    public function updatedBudgetSimulationLines(): void
+    public function updatedBudgetSimulationLines($value = null, ?string $key = null): void
     {
         $this->reset('budgetSimulationResult');
         $this->resetValidation(['budgetSimulation', 'budgetSimulationLines.*']);
+        if (!preg_match('/^([01])\.id$/D', $key ?? '', $match)) return;
+
+        $index = (int) $match[1];
+        $id = is_string($value) || is_int($value) ? (string) $value : '';
+        $this->budgetSimulationLines[$index] = ['id' => $id, 'amount' => ''];
+        if (!preg_match('/^[1-9][0-9]{0,17}$/D', $id)) return;
+
+        $cycle = $this->cycle();
+        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance']);
+        $unit = $index === 1 && $this->simulationDestination() !== null
+            ? $this->simulationDestination() : (int) $this->budgetSimulationUnit;
+        $line = BudgetLine::where('organization_id', $cycle->organization_id)
+            ->where('cycle_id', $cycle->id)->where('unit_id', $unit)
+            ->where('status', 'approved')->find($id);
+        if (!$line) return;
+        $periods = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycle, $line->period_amounts, $line->amount);
+        if ($periods !== null && $this->simulationDestination() === null) {
+            $this->budgetSimulationLines[$index]['periods'] = $periods;
+        }
     }
 
     public function simulateBudgetChanges(): void
@@ -775,9 +794,12 @@ class RkaPlatformWorkspace extends Page
             'budgetSimulationUnit' => 'required|integer|min:1',
             'budgetSimulationDestination' => 'nullable|integer|min:1|different:budgetSimulationUnit',
             'budgetSimulationLines' => 'required|array|max:2',
-            'budgetSimulationLines.*' => 'required|array:id,amount',
+            'budgetSimulationLines.*' => 'required|array:id,amount,periods,month',
             'budgetSimulationLines.*.id' => 'nullable|string|max:18',
             'budgetSimulationLines.*.amount' => 'nullable|string|max:32',
+            'budgetSimulationLines.*.periods' => 'nullable|array|max:24',
+            'budgetSimulationLines.*.periods.*' => 'nullable|string|max:18',
+            'budgetSimulationLines.*.month' => 'nullable|string|max:7',
         ]);
 
         $this->budgetSimulationResult = app(\App\Services\RkaPlatform\BudgetChangePreview::class)->preview(
@@ -793,9 +815,12 @@ class RkaPlatformWorkspace extends Page
             'budgetSimulationUnit' => 'required|integer|min:1',
             'budgetSimulationDestination' => 'nullable|integer|min:1|different:budgetSimulationUnit',
             'budgetSimulationLines' => 'required|array|max:2',
-            'budgetSimulationLines.*' => 'required|array:id,amount',
+            'budgetSimulationLines.*' => 'required|array:id,amount,periods,month',
             'budgetSimulationLines.*.id' => 'nullable|string|max:18',
             'budgetSimulationLines.*.amount' => 'nullable|string|max:32',
+            'budgetSimulationLines.*.periods' => 'nullable|array|max:24',
+            'budgetSimulationLines.*.periods.*' => 'nullable|string|max:18',
+            'budgetSimulationLines.*.month' => 'nullable|string|max:7',
             'budgetRevisionReason' => 'required|string|min:5|max:1000',
         ]);
         app(BudgetRevisionService::class)->submit($this->cycle(), (int) auth()->id(),
