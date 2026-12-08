@@ -818,6 +818,7 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     test.setTimeout(120000);
     await login(page, 'inbox-maker@example.test');
     await page.goto('/admin/rka-platform-workspace');
+    await page.getByRole('combobox', { name: 'Siklus RKA' }).selectOption({ label: 'Siklus Impor Uji — 2022' });
     await page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ }).click();
     await page.locator('summary').filter({ hasText: /^Siapkan draf anggaran$/ }).click();
     const disclosure = page.locator('summary').filter({ hasText: /^Impor anggaran dari Excel$/ });
@@ -832,11 +833,11 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     const name = 'Impor browser ' + info.project.name + '-' + info.retry;
     // Fill the actual downloaded template, not a parallel fixture format.
     execFileSync(process.env.PHP_BINARY || 'php', ['-r',
-        'require "vendor/autoload.php"; $w=(new PhpOffice\\PhpSpreadsheet\\Reader\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("A2","operasional")->setCellValue("B2",$argv[2])->setCellValue("G2",2)->setCellValue("H2",617.28)->setCellValue("J2",1234.56); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        'require "vendor/autoload.php"; $w=(new PhpOffice\\PhpSpreadsheet\\Reader\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("A2","operasional")->setCellValue("B2",$argv[2])->setCellValue("G2",2)->setCellValue("H2",617.28)->setCellValue("J2",1234.56); $s->setCellValue("A3","operasional")->setCellValue("B3",$argv[2]." kedua")->setCellValue("I3",10); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
         file, name]);
     await panel.getByLabel('File anggaran (XLSX, maksimal 5 MB)', { exact: true }).setInputFiles(file);
     await panel.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
-    await expect(panel.getByText('1 rincian untuk Unit Inbox A', { exact: true })).toBeVisible();
+    await expect(panel.getByText('2 rincian untuk Unit Inbox A', { exact: true })).toBeVisible();
     await expect(panel.getByRole('cell', { name: '1.234,56', exact: true })).toBeVisible();
     const row = page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
     await expect(row).toHaveCount(0);
@@ -846,6 +847,22 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     await expect(row).toContainText('1234.56');
     await expect(row).toContainText('Menunggu pemeriksa independen');
     await expect(panel.getByRole('button', { name: 'Impor sebagai draf', exact: true })).toHaveCount(0);
+    await switchUser(page, 'inbox-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    await page.getByRole('combobox', { name: 'Siklus RKA' }).selectOption({ label: 'Siklus Impor Uji — 2022' });
+    const task = page.locator('#rka-my-tasks').getByRole('button', { name: 'Tinjau impor', exact: true });
+    await task.click();
+    const review = page.getByRole('region', { name: 'Review anggaran impor', exact: true });
+    await expect(review).toBeVisible();
+    await expect(review.getByRole('cell', { name: name + ' · #', exact: false })).toBeVisible();
+    await expect(review.getByRole('cell', { name: name + ' kedua · #', exact: false })).toBeVisible();
+    await expect(review.getByRole('cell', { name: '1.234,56', exact: true })).toBeVisible();
+    await review.screenshot({ path: info.outputPath('budget-import-review.png') });
+    page.once('dialog', dialog => dialog.accept());
+    await review.getByRole('button', { name: /^Setujui \d+ rincian$/ }).click();
+    await expect(row).toContainText('Disetujui');
+    await expect(review).toHaveCount(0);
+    await expect(task).toHaveCount(0);
 });
 
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {

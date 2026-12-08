@@ -98,6 +98,11 @@ class BrowserTestSeeder extends Seeder
                 ]);
             }
         }
+        // Imported rows must not change the recent-list fixture used by independent inbox scenarios.
+        Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Impor Uji', 'year' => 2022,
+            'starts_on' => '2022-01-01', 'ends_on' => '2022-12-31',
+            'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],
+                'expense_categories' => ['operasional'], 'sharing_already_in_expense' => false]]]);
         $reviewCycle = Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Inbox Aktif', 'year' => 2026,
             'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31',
             'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],

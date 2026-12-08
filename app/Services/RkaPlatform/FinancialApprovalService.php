@@ -2,7 +2,7 @@
 
 namespace App\Services\RkaPlatform;
 
-use App\Models\RkaPlatform\{BudgetLine, SharedPool, Cycle};
+use App\Models\RkaPlatform\{ApprovalRequest, BudgetLine, SharedPool, Cycle};
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -15,15 +15,18 @@ class FinancialApprovalService
     {
         $this->access->requireRole($line->organization_id, $reviewerId, ['owner','admin','finance']);
         return DB::transaction(function () use ($line, $reviewerId) {
-            $locked = BudgetLine::query()->lockForUpdate()->findOrFail($line->id);
-            if (Cycle::where('organization_id', $locked->organization_id)->whereKey($locked->cycle_id)
-                ->where('status', 'draft')->doesntExist()) {
-                throw ValidationException::withMessages(['budget' => 'Periode tidak dapat disahkan setelah closing.']);
+            $cycle = Cycle::where('organization_id', $line->organization_id)->whereKey($line->cycle_id)
+                ->lockForUpdate()->firstOrFail();
+            if ($cycle->status !== 'draft' || ApprovalRequest::where('organization_id', $cycle->organization_id)
+                ->where('subject_type', 'cycle')->where('subject_id', $cycle->id)->where('status', 'pending')->exists()) {
+                throw ValidationException::withMessages(['budget' => 'Periode sedang closing atau sudah ditutup.']);
             }
+            $locked = BudgetLine::where('organization_id', $cycle->organization_id)->where('cycle_id', $cycle->id)
+                ->lockForUpdate()->findOrFail($line->id);
             if ($locked->status !== 'draft') {
                 throw ValidationException::withMessages(['budget' => 'Anggaran tidak berada dalam status draft.']);
             }
-            if ($locked->created_by === $reviewerId) {
+            if ((int) $locked->created_by === $reviewerId) {
                 throw new AuthorizationException('Penyusun anggaran tidak boleh menyetujui pekerjaannya sendiri.');
             }
             $locked->update(['status' => 'approved', 'approved_by' => $reviewerId, 'approved_at' => now()]);

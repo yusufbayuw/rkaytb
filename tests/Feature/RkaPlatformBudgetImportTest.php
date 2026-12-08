@@ -163,4 +163,79 @@ class RkaPlatformBudgetImportTest extends TestCase
             unlink($path);
         }
     }
+
+    public function test_import_review_groups_independent_drafts_and_requires_a_fresh_complete_preview(): void
+    {
+        extract($this->fixture());
+        $svc = app(BudgetSpreadsheetImporter::class);
+        $review = app(\App\Services\RkaPlatform\BudgetImportReview::class);
+        $tasks = app(\App\Services\RkaPlatform\TaskInboxService::class);
+        $file = $this->file([
+            ['COST','Review acara','0001','','','','','','10'],
+            ['REV','Review penerimaan','0002','','','','','','20'],
+        ]);
+        $preview = $svc->preview($cycle,$manager->id,null,$file);
+        $svc->commit($cycle,$manager->id,null,$file,$preview['fingerprint']);
+        $line = BudgetLine::where('name','Review acara')->sole();
+        $create = function ($unit, $creator, $name, bool $imported) use ($org,$cycle) {
+            return BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
+                'name'=>$name,'category'=>'COST','amount'=>'100.00','created_by'=>$creator->id,
+                'metadata'=>$imported ? ['budget_import_key'=>hash('sha256',$name)] : null]);
+        };
+        $own = $create($a,$finance,'Draf sendiri',true);
+        $manual = $create($a,$manager,'Draf manual',false);
+        $other = $create($b,$manager,'Draf unit B',true);
+        $allTasks = collect($tasks->forCycle($org->id,$cycle->id,$finance->id));
+        $this->assertSame('Unit A · 2 rincian',$allTasks->firstWhere('key','budget-import:'.$a->id)['detail']);
+        $this->assertNull($allTasks->firstWhere('key','budget:'.$line->id));
+        $this->assertNotNull($allTasks->firstWhere('key','budget:'.$manual->id));
+        $this->assertNotNull($allTasks->firstWhere('key','budget-import:'.$b->id));
+        $this->invalid(fn () => $review->preview($cycle,$manager->id,$a->id), AuthorizationException::class);
+        $this->invalid(fn () => $review->preview($cycle,$guest->id,$a->id), AuthorizationException::class);
+        $page = Livewire::actingAs($finance)->test(RkaPlatformWorkspace::class)
+            ->call('focusBudgetImportReview',$a->id)->assertHasNoErrors()
+            ->assertSee('Review anggaran impor — Unit A')
+            ->assertSee('Setujui 2 rincian');
+        $first = $page->get('reviewImportFingerprint');
+        $this->assertCount(2,$review->preview($cycle,$finance->id,$a->id)['lines']);
+        $this->assertSame(['COST'=>'10.00','REV'=>'20.00'],$review->preview($cycle,$finance->id,$a->id)['totals']);
+        $line->update(['amount'=>'11.00']);
+        $page->call('approveBudgetImport')->assertHasErrors('importReview');
+        $this->assertSame(0,BudgetLine::where('status','approved')->count());
+        $page->call('focusBudgetImportReview',$a->id)->assertHasNoErrors();
+        $this->assertNotSame($first,$page->get('reviewImportFingerprint'));
+        $page->call('approveBudgetImport')->assertHasNoErrors()->assertSet('reviewImportUnitId',null);
+        $this->assertSame(2,BudgetLine::where('status','approved')->where('approved_by',$finance->id)->count());
+        $this->assertSame('draft',$own->fresh()->status);
+        $this->assertSame('draft',$manual->fresh()->status);
+        $this->assertSame('draft',$other->fresh()->status);
+        $this->assertSame(2,DB::table('rka_audit_events')->where('action','budget.approved')->count());
+        $this->assertNotContains('budget-import:'.$a->id,array_column($tasks->forCycle($org->id,$cycle->id,$finance->id),'key'));
+    }
+
+    public function test_import_review_approves_at_most_500_visible_rows_and_preserves_the_rest(): void
+    {
+        extract($this->fixture());
+        $review = app(\App\Services\RkaPlatform\BudgetImportReview::class);
+        for ($i=1; $i<=501; $i++) {
+            BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$a->id,
+                'name'=>'Rincian '.$i,'category'=>'COST','amount'=>'1.01','created_by'=>$manager->id,
+                'metadata'=>['budget_import_key'=>hash('sha256',(string)$i)]]);
+        }
+        $preview = $review->preview($cycle,$finance->id,$a->id);
+        $this->assertTrue($preview['more']);
+        $this->assertCount(500,$preview['lines']);
+        $this->assertSame(['COST'=>'505.00'],$preview['totals']);
+        $this->assertSame(500,$review->approve($cycle,$finance->id,$a->id,$preview['fingerprint']));
+        $this->assertSame(500,BudgetLine::where('status','approved')->count());
+        $this->assertSame('Rincian 501',BudgetLine::where('status','draft')->sole()->name);
+        $this->invalid(fn () => $review->approve($cycle,$finance->id,$a->id,$preview['fingerprint']));
+        $next = $review->preview($cycle,$finance->id,$a->id);
+        $this->assertFalse($next['more']);
+        $cycle->update(['status'=>'closed']);
+        $this->invalid(fn () => $review->approve($cycle,$finance->id,$a->id,$next['fingerprint']));
+        $this->assertSame(500,BudgetLine::where('status','approved')->count());
+        $this->assertSame(500,DB::table('rka_audit_events')->where('action','budget.approved')->count());
+    }
+
 }
