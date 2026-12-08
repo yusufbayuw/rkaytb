@@ -136,6 +136,7 @@ class RkaPlatformWorkspace extends Page
     public string $templateSections = '';
     public ?int $newTemplateId = null;
     public string $bookTitle = '';
+    public string $bookKind = 'planning';
     public string $sectionContent = '';
     public string $journalSource = 'primary';
     public string $journalMappingJson = '{}';
@@ -414,15 +415,18 @@ class RkaPlatformWorkspace extends Page
             ];
         }
         app(\App\Services\RkaPlatform\BudgetSummaryService::class)->validateProfile($profile);
-        if ($cycle->status !== 'draft' || BudgetLine::where('organization_id', $cycle->organization_id)
-            ->where('cycle_id', $cycle->id)->where('status', 'approved')->exists()) {
-            throw ValidationException::withMessages(['budgetProfileJson' => 'Profil dikunci setelah anggaran disetujui.']);
-        }
-        $settings = $cycle->settings ?? [];
-        // Keep the historical storage key on existing cycles to avoid needless hash changes.
-        $profileKey = array_key_exists('kpi_profile', $settings) && !array_key_exists('budget_profile', $settings)
-            ? 'kpi_profile' : 'budget_profile';
-        $cycle->update(['settings' => array_merge($settings, [$profileKey => $profile])]);
+        DB::transaction(function () use ($cycle, $profile) {
+            $cycle = Cycle::where('organization_id', $cycle->organization_id)->whereKey($cycle->id)->lockForUpdate()->firstOrFail();
+            if ($cycle->status !== 'draft' || BudgetLine::where('organization_id', $cycle->organization_id)
+                ->where('cycle_id', $cycle->id)->where('status', 'approved')->exists()) {
+                throw ValidationException::withMessages(['budgetProfileJson' => 'Profil dikunci setelah anggaran disetujui.']);
+            }
+            $settings = $cycle->settings ?? [];
+            // Keep the historical storage key on existing cycles to avoid needless hash changes.
+            $profileKey = array_key_exists('kpi_profile', $settings) && !array_key_exists('budget_profile', $settings)
+                ? 'kpi_profile' : 'budget_profile';
+            $cycle->update(['settings' => array_merge($settings, [$profileKey => $profile])]);
+        });
         $this->budgetProfileJson = json_encode($profile, JSON_UNESCAPED_UNICODE);
         $this->budgetIncomeCategories = implode(', ', $profile['income_categories']);
         $this->budgetExpenseCategories = implode(', ', $profile['expense_categories']);
@@ -879,13 +883,17 @@ class RkaPlatformWorkspace extends Page
             'poolAmount' => 'required|numeric|min:0', 'poolMethod' => 'required|in:equal,weighted']);
         $drivers = array_filter($this->poolDrivers, fn ($value) => is_numeric($value) && (float)$value > 0);
         if (!$drivers) throw ValidationException::withMessages(['poolDrivers' => 'Pilih minimal satu unit penerima.']);
-        $pool = SharedPool::create([
-            'organization_id' => $this->orgId(), 'cycle_id' => $cycle->id,
-            'name' => $this->poolName, 'code' => $this->poolCode,
-            'amount' => $this->poolAmount, 'method' => $this->poolMethod, 'drivers' => $drivers,
-            'created_by' => auth()->id(),
-        ]);
-        app(SharedCostAllocator::class)->saveDraft($pool, (int)auth()->id(), $this->access(), $this->audit());
+        DB::transaction(function () use ($cycle, $drivers) {
+            $cycle = Cycle::where('organization_id', $cycle->organization_id)->whereKey($cycle->id)->lockForUpdate()->firstOrFail();
+            app(SharedPoolRevisionService::class)->assertOpen($cycle);
+            $pool = SharedPool::create([
+                'organization_id' => $cycle->organization_id, 'cycle_id' => $cycle->id,
+                'name' => $this->poolName, 'code' => $this->poolCode,
+                'amount' => $this->poolAmount, 'method' => $this->poolMethod, 'drivers' => $drivers,
+                'created_by' => auth()->id(),
+            ]);
+            app(SharedCostAllocator::class)->saveDraft($pool, (int)auth()->id(), $this->access(), $this->audit());
+        }, 3);
         $this->poolName = $this->poolCode = $this->poolAmount = '';
         $this->poolDrivers = [];
         $this->prepareFinancialDraft();
@@ -1364,15 +1372,38 @@ class RkaPlatformWorkspace extends Page
     {
         $this->access()->requireRole($this->orgId(), (int)auth()->id(), ['owner','admin','editor']);
         $cycle = $this->cycle();
-        $this->validate(['newTemplateId' => 'required|integer', 'bookTitle' => 'required|max:160']);
+        $this->validate(['newTemplateId' => 'required|integer', 'bookTitle' => 'required|max:160', 'bookKind' => 'required|in:planning,closing']);
+        if ($this->bookKind === 'planning' && $cycle->status !== 'draft') {
+            throw ValidationException::withMessages(['book' => 'Pilih siklus terbuka untuk RKA perencanaan.']);
+        }
         $template = BookTemplate::query()->where('organization_id', $this->orgId())
             ->where('active', true)->findOrFail($this->newTemplateId);
         $book = DB::transaction(function () use ($cycle, $template) {
             $book = Book::create([
                 'organization_id' => $this->orgId(), 'cycle_id' => $cycle->id,
-                'template_id' => $template->id, 'title' => $this->bookTitle,
+                'template_id' => $template->id, 'title' => $this->bookTitle, 'kind' => $this->bookKind,
             ]);
-            foreach ($template->sections as $i => $section) {
+            $sections = $template->sections;
+            if ($book->kind === 'planning') {
+                // Use the same template, but never label planning figures as actuals or closing.
+                $titles = ['consolidated'=>'Rekap Anggaran Organisasi', 'unit_budget'=>'Ringkasan Anggaran per Unit',
+                    'unit_kpi'=>'Ringkasan Anggaran per Unit', 'shared_cost'=>'Sharing Budget', 'reconciliation'=>'Validasi Anggaran Perencanaan'];
+                foreach ($sections as &$section) {
+                    $type = $section['block_type'] ?? 'narrative';
+                    if (isset($titles[$type])) $section['title'] = $titles[$type];
+                    if ($type === 'unit_kpi') $section['block_type'] = 'unit_budget';
+                }
+                unset($section);
+                $usedCodes = array_column($sections, 'code');
+                foreach (['consolidated','unit_budget','shared_cost'] as $type) {
+                    if (in_array($type, array_column($sections, 'block_type'), true)) continue;
+                    $code = 'plan_'.$type;
+                    while (in_array($code, $usedCodes, true)) $code .= '_';
+                    $usedCodes[] = $code;
+                    $sections[] = ['code'=>$code, 'title'=>$titles[$type], 'block_type'=>$type, 'required'=>true];
+                }
+            }
+            foreach ($sections as $i => $section) {
                 BookSection::create([
                     'book_id' => $book->id, 'code' => $section['code'],
                     'title' => $section['title'], 'position' => $i,
@@ -1414,16 +1445,18 @@ class RkaPlatformWorkspace extends Page
         \Filament\Notifications\Notification::make()->success()->title('Bagian dikirim ke review.')->send();
     }
 
-    public function approveSection(int $id): void
+    public function approveSection(int $id, ?string $expected = null): void
     {
+        $this->resetValidation();
         $section = $this->book()->sections()->findOrFail($id);
-        app(BookPublishingService::class)->approveSection($section, (int)auth()->id());
+        app(BookPublishingService::class)->approveSection($section, (int)auth()->id(), $expected);
         \Filament\Notifications\Notification::make()->success()->title('Bagian disetujui.')->send();
     }
 
-    public function publishBook(): void
+    public function publishBook(?string $expected = null): void
     {
-        app(BookPublishingService::class)->publish($this->book(), (int)auth()->id());
+        $this->resetValidation();
+        app(BookPublishingService::class)->publish($this->book(), (int)auth()->id(), $expected);
         \Filament\Notifications\Notification::make()->success()->title('Snapshot Buku RKA telah diterbitkan.')->send();
     }
 
@@ -1436,7 +1469,7 @@ class RkaPlatformWorkspace extends Page
             'canBootstrap' => auth()->user()->hasAnyRole(['superadmin','admin-keuangan']),
             'org' => null, 'isManager' => false, 'isFinance' => false,
             'isInstanceOwner' => false, 'canAnswer' => false, 'canReview' => false,
-            'canEditBook' => false, 'canApproveBookSection' => false, 'evidence' => collect(),
+            'canEditBook' => false, 'canApproveBookSection' => false, 'canPublishBook' => false, 'planningBookPreview' => null, 'planningBookError' => null, 'evidence' => collect(),
             'canPreviewLegacy' => false, 'legacyUnits' => collect(),
             'assignableRoles' => [],
             'budgetPreview' => null,
@@ -1472,6 +1505,7 @@ class RkaPlatformWorkspace extends Page
         $data['canRaiseDispute'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','admin','finance','unit_manager','contributor']);
         $data['canEditBook'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','admin','editor']);
         $data['canApproveBookSection'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','admin','reviewer']);
+        $data['canPublishBook'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','publisher']);
         $data['units'] = Unit::where('organization_id', $orgId)->orderBy('name')->get();
         $memberIds = Membership::where('organization_id', $orgId)->where('active', true)->pluck('user_id');
         $data['users'] = User::whereIn('id', $memberIds)->orderBy('name')->get(['id','name','email']);
@@ -1712,7 +1746,15 @@ class RkaPlatformWorkspace extends Page
             $data['evidence'] = $evidenceQuery->orderByDesc('id')->get();
         }
         if ($this->bookId) {
-            $data['bookSections'] = $this->book()->sections()->get();
+            $book = $this->book();
+            $data['bookSections'] = $book->sections()->get();
+            if ($book->kind === 'planning' && $book->status === 'draft') {
+                try {
+                    $data['planningBookPreview'] = app(\App\Services\RkaPlatform\PlanningBookReport::class)->capture($this->cycle());
+                } catch (ValidationException $e) {
+                    $data['planningBookError'] = collect($e->errors())->flatten()->first();
+                }
+            }
         }
         return $data;
     }

@@ -154,6 +154,11 @@ class BookExportService
             $html .= '<h1>'.$this->esc($snapshot['title']).'</h1>';
         }
         $html .= '<p class="small" style="text-align:center">Mata uang: '.$this->esc($snapshot['currency'] ?? '').'</p>';
+        if (($snapshot['document_kind'] ?? '') === 'planning') {
+            $html .= '<p class="identity" style="text-align:center">RKA Perencanaan · Versi '.$this->esc($snapshot['planning_version']).'</p>'.
+                '<p class="small">'.$this->esc($snapshot['financial_report']['note']).'</p>'.
+                '<p class="small">Hash sumber '.$this->esc(substr($snapshot['planning_source_hash'], 0, 16)).'</p>';
+        }
         if (isset($snapshot['closing'])) {
             $html .= '<p class="small" style="text-align:center">Closing v'.$this->esc($snapshot['closing']['version'] ?? '').
                 ' · Hash laporan '.$this->esc(substr($snapshot['closing']['report_hash'] ?? '', 0, 16)).'</p>';
@@ -228,18 +233,33 @@ class BookExportService
             }
             $this->fill($share, ['headers' => ['Kode','Pool','Metode','Unit','Alokasi'], 'rows' => $shareRows], [4]);
 
+            $planning = ($snapshot['document_kind'] ?? '') === 'planning';
             $financial = $snapshot['financial_report'] ?? null;
             if ($financial) {
                 $con = $book->createSheet(); $con->setTitle('Konsolidasi');
                 $this->fill($con, $this->blocks()->table('consolidated', $snapshot), [1]);
                 $unitBudget = $book->createSheet();
                 // Keep the original worksheet name for frozen, pre-refactor publications.
-                $unitBudget->setTitle(($snapshot['reporting_schema_version'] ?? 1) >= 2
-                    ? 'Anggaran dan Realisasi' : 'KPI Budget');
-                $this->fill($unitBudget, $this->blocks()->table('unit_budget', $snapshot), [1,2,3,4,5,6]);
-                $recon = $book->createSheet(); $recon->setTitle('Rekonsiliasi');
+                $unitBudget->setTitle($planning ? 'Anggaran per Unit' : (($snapshot['reporting_schema_version'] ?? 1) >= 2
+                    ? 'Anggaran dan Realisasi' : 'KPI Budget'));
+                $this->fill($unitBudget, $this->blocks()->table('unit_budget', $snapshot), $planning ? [1,2,3,4,5] : [1,2,3,4,5,6]);
+                $recon = $book->createSheet(); $recon->setTitle($planning ? 'Validasi Anggaran' : 'Rekonsiliasi');
                 $this->fill($recon, $this->blocks()->table('reconciliation', $snapshot), []);
-                $this->addBudgetChart($unitBudget, count($financial['unit_managerial'] ?? []));
+                $this->addBudgetChart($unitBudget, count($financial['unit_managerial'] ?? []), $planning);
+                if ($planning) {
+                    $identity = $book->createSheet(0);
+                    $identity->setTitle('Identitas RKA');
+                    $this->fill($identity, ['headers'=>['Informasi','Nilai'], 'rows'=>[
+                        ['Jenis','RKA Perencanaan'],['Versi',$snapshot['planning_version']],
+                        ['Organisasi',$snapshot['organization_name']],['Siklus',$snapshot['cycle_name']],
+                        ['Judul',$snapshot['title']],['Mata uang',$snapshot['currency']],
+                        ['Cakupan',$financial['note']],['Hash sumber',$snapshot['planning_source_hash']],
+                    ]], []);
+                    $identity->getColumnDimension('B')->setWidth(85);
+                    $identity->getStyle('B2:B9')->getAlignment()->setWrapText(true);
+                    $identity->getRowDimension(8)->setRowHeight(60);
+                    $book->setActiveSheetIndex(0);
+                }
             }
             if ($timeline = $this->blocks()->timeline($snapshot)) {
                 $schedule = $book->createSheet();
@@ -320,7 +340,7 @@ class BookExportService
         $sheet->setAutoFilter('A1:'.\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($columns).max(2,count($table['rows']) + 1));
     }
 
-    private function addBudgetChart(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, int $count): void
+    private function addBudgetChart(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, int $count, bool $planning = false): void
     {
         if ($count < 1 || !class_exists(Chart::class)) return;
         $end = $count + 1;
@@ -337,10 +357,14 @@ class BookExportService
             new DataSeriesValues(DataSeriesValues::DATASERIES_TYPE_NUMBER,
                 "'{$sheetName}'!\$F\$2:\$F\$$end", null, $count),
         ];
+        if ($planning) {
+            $labels = array_slice($labels, 0, 1);
+            $values = array_slice($values, 0, 1);
+        }
         $series = new DataSeries(DataSeries::TYPE_BARCHART, DataSeries::GROUPING_CLUSTERED,
-            [0,1], $labels, $categories, $values);
+            $planning ? [0] : [0,1], $labels, $categories, $values);
         $series->setPlotDirection(DataSeries::DIRECTION_COL);
-        $chart = new Chart('budget-surplus', new Title('Surplus Rencana dan Aktual'),
+        $chart = new Chart('budget-surplus', new Title($planning ? 'Surplus Rencana' : 'Surplus Rencana dan Aktual'),
             new Legend(Legend::POSITION_BOTTOM), new PlotArea(null, [$series]), true);
         $chart->setTopLeftPosition('I3');
         $chart->setBottomRightPosition('S22');
@@ -414,6 +438,11 @@ class BookExportService
         }
         $metadataStyle = $modern ? '<w:jc w:val="center"/>' : '';
         $xml .= $this->wordParagraph('Mata uang: '.($snapshot['currency'] ?? ''), $metadataStyle);
+        if (($snapshot['document_kind'] ?? '') === 'planning') {
+            $xml .= $this->wordParagraph('RKA Perencanaan · Versi '.$snapshot['planning_version'], $metadataStyle);
+            $xml .= $this->wordParagraph($snapshot['financial_report']['note'], $metadataStyle);
+            $xml .= $this->wordParagraph('Hash sumber '.substr($snapshot['planning_source_hash'], 0, 16), $metadataStyle);
+        }
         if (isset($snapshot['closing'])) {
             $xml .= $this->wordParagraph('Closing v'.($snapshot['closing']['version'] ?? '').' · '.
                 substr($snapshot['closing']['report_hash'] ?? '', 0, 18), $metadataStyle);

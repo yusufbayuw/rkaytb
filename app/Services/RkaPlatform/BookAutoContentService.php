@@ -10,6 +10,36 @@ class BookAutoContentService
         $report = $snapshot['financial_report'] ?? null;
         if (!is_array($report)) return null;
         $con = $report['consolidated'] ?? [];
+        if (($snapshot['document_kind'] ?? '') === 'planning') {
+            if ($type === 'consolidated') {
+                return ['headers'=>['Komponen rencana','Nominal'], 'rows'=>[
+                    ['Pendapatan anggaran', $con['income']],
+                    ['Beban langsung', $con['direct_expense']],
+                    ['Sharing Budget (informasi)', $con['sharing']],
+                    ['Beban rencana (sesuai kebijakan sharing)', $con['expense']],
+                    ['Surplus/(Defisit) rencana', $con['surplus']],
+                    ['Pendapatan kategori pengecualian', $con['excluded_income']],
+                    ['Surplus tanpa kategori pengecualian', $con['surplus_without_excluded_income']],
+                ]];
+            }
+            if (in_array($type, ['unit_budget','unit_kpi'], true)) {
+                return ['headers'=>['Unit','Pendapatan Anggaran','Beban Anggaran','Sharing Rencana','Surplus Rencana',
+                    'Surplus Tanpa Kategori Pengecualian'], 'rows'=>array_map(fn ($row) => [
+                        $row['unit'],$row['plan_income'],$row['plan_expense'],$row['plan_sharing'],
+                        $row['plan_surplus'],$row['plan_surplus_without_excluded_income'],
+                    ], $report['unit_managerial'])];
+            }
+            if ($type === 'reconciliation') {
+                return ['headers'=>['Validasi perencanaan','Hasil'], 'rows'=>[
+                    ['Periode',implode(' s.d. ', $report['period'])],
+                    ['Rincian disetujui',$report['budget_count']],
+                    ['Rincian tanpa rencana bulanan',$report['missing_schedule_count']],
+                    ['Sharing sudah termasuk beban',$report['profile']['sharing_already_in_expense'] ? 'Ya' : 'Tidak'],
+                    ['Hash sumber anggaran',$snapshot['planning_source_hash']],
+                    ['Cakupan',$report['note']],
+                ]];
+            }
+        }
         if ($type === 'consolidated') {
             return ['headers' => ['Komponen','Nominal'], 'rows' => [
                 ['Pendapatan bruto', $con['gross_income'] ?? '0.00'],
@@ -78,11 +108,15 @@ class BookAutoContentService
         if (($snapshot['reporting_schema_version'] ?? 1) < 3) return [$table];
         if (in_array($type, ['unit_budget', 'unit_kpi'], true)) {
             $tables = [];
-            foreach ([
+            $groups = ($snapshot['document_kind'] ?? '') === 'planning' ? [
+                ['Anggaran dan Sharing Budget', [0, 1, 2, 3]],
+                ['Surplus rencana', [0, 4, 5]],
+            ] : [
                 ['Anggaran dan Sharing Budget', [0, 1, 2, 3]],
                 ['Surplus dan deviasi', [0, 4, 5, 6]],
                 ['Surplus tanpa kategori pendapatan pengecualian', [0, 7, 8]],
-            ] as [$title, $columns]) {
+            ];
+            foreach ($groups as [$title, $columns]) {
                 $tables[] = [
                     'title' => $title,
                     'headers' => array_map(fn ($i) => $table['headers'][$i], $columns),
@@ -151,11 +185,14 @@ class BookAutoContentService
         $grey = imagecolorallocate($image, 110, 122, 137);
         $line = imagecolorallocate($image, 219, 225, 231);
         imagefill($image, 0, 0, $white);
-        imagestring($image, 5, 18, 18, 'Surplus Rencana vs Aktual (per unit)', $navy);
+        $planning = ($snapshot['document_kind'] ?? '') === 'planning';
+        imagestring($image, 5, 18, 18, $planning ? 'Surplus Rencana (per unit)' : 'Surplus Rencana vs Aktual (per unit)', $navy);
         imagestring($image, 3, 20, 48, 'Rencana', $navy);
         imagefilledrectangle($image, 77, 50, 102, 58, $navy);
-        imagestring($image, 3, 130, 48, 'Aktual', $teal);
-        imagefilledrectangle($image, 178, 50, 203, 58, $teal);
+        if (!$planning) {
+            imagestring($image, 3, 130, 48, 'Aktual', $teal);
+            imagefilledrectangle($image, 178, 50, 203, 58, $teal);
+        }
 
         $max = 1.0;
         foreach ($rows as $row) {
@@ -169,7 +206,7 @@ class BookAutoContentService
             $label = mb_strimwidth((string)($row['unit'] ?? ''), 0, 32, '...', 'UTF-8');
             imagestring($image, 3, 18, $y + 9, $label, $navy);
             imageline($image, 18, $y + 43, $width - 15, $y + 43, $line);
-            foreach (['plan_surplus' => [$navy, $y + 6], 'actual_surplus' => [$teal, $y + 24]] as $key => [$color,$top]) {
+            foreach (($planning ? ['plan_surplus'=>[$navy,$y+15]] : ['plan_surplus' => [$navy, $y + 6], 'actual_surplus' => [$teal, $y + 24]]) as $key => [$color,$top]) {
                 $value = (float)($row[$key] ?? 0);
                 $length = (int)round(min(1.0, abs($value) / $max) * 395);
                 if ($length === 0) continue;
