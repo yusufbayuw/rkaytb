@@ -185,7 +185,7 @@ class RkaPlatformWorkspace extends Page
             ->where('active', true)->orderBy('organization_id')->value('organization_id');
         if ($this->organizationId) {
             $this->cycleId = Cycle::query()->where('organization_id', $this->organizationId)
-                ->latest('id')->value('id');
+                ->orderByDesc('year')->value('id');
             $this->loadBranding();
             $this->loadBudgetProfile();
         }
@@ -272,7 +272,7 @@ class RkaPlatformWorkspace extends Page
         $this->access()->membership($id, (int)auth()->id());
         $this->resetWorkspaceDrafts();
         $this->organizationId = $id;
-        $this->cycleId = Cycle::query()->where('organization_id', $id)->latest('id')->value('id');
+        $this->cycleId = Cycle::query()->where('organization_id', $id)->orderByDesc('year')->value('id');
         $this->instanceId = $this->bookId = $this->sectionId = null;
         $this->loadBranding();
         $this->loadBudgetProfile();

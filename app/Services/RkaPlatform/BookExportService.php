@@ -271,14 +271,22 @@ class BookExportService
         }
         $hasChart = false;
         foreach (array_values($snapshot['sections']) as $index => $section) {
-            $html .= '<section><h2>'.$this->esc($this->sectionTitle($snapshot, $section, $index)).'</h2>';
+            $heading = '<h2>'.$this->esc($this->sectionTitle($snapshot, $section, $index)).'</h2>';
+            $html .= '<section>';
             $type = $section['block_type'] ?? 'narrative';
             if ($type === 'narrative') {
-                $html .= '<p>'.$this->esc(!empty($snapshot['is_draft']) && !trim((string)($section['content'] ?? '')) ? 'Narasi belum tersedia.' : ($section['content'] ?? '')).'</p>';
+                $html .= $heading.'<p>'.$this->esc(!empty($snapshot['is_draft']) && !trim((string)($section['content'] ?? '')) ? 'Narasi belum tersedia.' : ($section['content'] ?? '')).'</p>';
             } else {
-                foreach ($this->blocks()->printTables($type, $snapshot) as $group => $table) {
-                    $keep = isset($table['sheet']) && count($table['rows']) <= 8;
+                $tables = $this->blocks()->printTables($type, $snapshot);
+                $compact = ($snapshot['document_kind'] ?? '') === 'planning' &&
+                    ($snapshot['reporting_schema_version'] ?? 0) >= 8 && $type !== 'reconciliation';
+                $keepFirst = $compact && $tables && count($tables[0]['rows']) <= 10;
+                if (!$keepFirst) $html .= $heading;
+                foreach ($tables as $group => $table) {
+                    $keep = ($group === 0 && $keepFirst) ||
+                        (isset($table['sheet']) && count($table['rows']) <= ($compact ? 10 : 8));
                     if ($keep) $html .= '<div style="page-break-inside:avoid">';
+                    if ($group === 0 && $keepFirst) $html .= $heading;
                     if (isset($table['title'])) {
                         // Long report groups start on a fresh page rather than leaving an orphan header.
                         $pageBreak = $group > 0 && count($table['rows']) > 20 ? ' style="page-break-before:always"' : '';
@@ -362,6 +370,14 @@ class BookExportService
                         $catalogSheet->getStyle('A1:'.$end.'1')->getAlignment()->setWrapText(true);
                         $catalogSheet->getRowDimension(1)->setRowHeight(42);
                         $catalogSheet->getColumnDimension('A')->setWidth(40);
+                        if ($table['sheet'] === 'Sumber Historis') {
+                            $catalogSheet->getColumnDimension('A')->setWidth(12);
+                            $catalogSheet->getColumnDimension('B')->setWidth(25);
+                            $catalogSheet->getColumnDimension('C')->setWidth(39);
+                            $catalogSheet->getColumnDimension('D')->setWidth(58);
+                            $catalogSheet->getStyle('B2:D'.(count($table['rows'])+1))->getAlignment()->setWrapText(true);
+                            foreach (range(2,count($table['rows'])+1) as $row) $catalogSheet->getRowDimension($row)->setRowHeight(42);
+                        }
                         $catalogSheet->getComment('A1')->getText()->createTextRun($table['title'].'. '.($financial['note'] ?? $financial['reconciliation_view_note'] ?? ''));
                     }
                 }

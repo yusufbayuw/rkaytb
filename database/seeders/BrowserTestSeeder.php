@@ -167,8 +167,25 @@ class BrowserTestSeeder extends Seeder
                 'category'=>$category,'name'=>$name,'amount'=>$amount,'status'=>'approved',
                 'created_by'=>$planOwner->id,'approved_by'=>$planReviewer->id,'approved_at'=>now()]);
         }
-        \App\Models\RkaPlatform\BookTemplate::create(['organization_id'=>$planOrg->id,'name'=>'Template Perencanaan Uji',
+        $planTemplate = \App\Models\RkaPlatform\BookTemplate::create(['organization_id'=>$planOrg->id,'name'=>'Template Perencanaan Uji',
             'sections'=>[['code'=>'intro','title'=>'Pengantar','block_type'=>'narrative','required'=>true]]]);
+        // Frozen prior-year planning fixture; browser seeding never uses a production organization.
+        $priorCycle = Cycle::create(['organization_id'=>$planOrg->id,'name'=>'RKA Uji 2036','year'=>2036,
+            'starts_on'=>'2036-01-01','ends_on'=>'2036-12-31','settings'=>$planCycle->settings]);
+        foreach ([['INCOME','Pendapatan historis uji','800.00'],['EXPENSE','Kegiatan historis uji','200.00']] as [$category,$name,$amount]) {
+            BudgetLine::create(['organization_id'=>$planOrg->id,'cycle_id'=>$priorCycle->id,'unit_id'=>$planUnit->id,
+                'category'=>$category,'name'=>$name,'amount'=>$amount,'status'=>'approved',
+                'created_by'=>$planOwner->id,'approved_by'=>$planReviewer->id,'approved_at'=>now()]);
+        }
+        $snapshot=app(\App\Services\RkaPlatform\PlanningBookReport::class)->capture($priorCycle)+[
+            'planning_version'=>1,'supersedes_book_id'=>null,'template_id'=>$planTemplate->id,'title'=>'RKA Historis Uji','sections'=>[],
+        ];
+        $snapshot['sha256']=\App\Services\RkaPlatform\BookPublishingService::snapshotHash($snapshot);
+        $priorBook=\App\Models\RkaPlatform\Book::create(['organization_id'=>$planOrg->id,'cycle_id'=>$priorCycle->id,
+            'template_id'=>$planTemplate->id,'title'=>$snapshot['title'],'kind'=>'planning','status'=>'published',
+            'snapshot'=>$snapshot,'published_at'=>now(),'approved_by'=>$planOwner->id]);
+        app(\App\Services\RkaPlatform\AuditTrail::class)->record($planOrg->id,$planOwner->id,'book.published','book',$priorBook->id,
+            ['sha256'=>$snapshot['sha256'],'kind'=>'planning']);
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $routes = [];
         foreach (\Filament\Facades\Filament::getPanel('admin')->getResources() as $resource) {

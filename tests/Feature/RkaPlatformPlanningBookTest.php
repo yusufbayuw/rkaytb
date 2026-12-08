@@ -110,7 +110,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$cycle->fresh()->status);
         $this->assertSame(0,DB::table('rka_journal_lines')->count());
         $this->assertSame(0,DB::table('rka_cycle_closings')->count());
-        $this->assertSame(7,$s['reporting_schema_version']);
+        $this->assertSame(8,$s['reporting_schema_version']);
         $this->assertSame(1,$s['planning_version']);
         $this->assertNull($s['supersedes_book_id']);
         $this->assertArrayNotHasKey('closing',$s);
@@ -440,6 +440,132 @@ class RkaPlatformPlanningBookTest extends TestCase
             'sharing separate'=>[false,'300.75','799.25','1200.75','-100.75','27.34'],
             'sharing included'=>[true,'250.50','849.50','1150.50','-50.50','22.77'],
         ];
+    }
+
+
+    public function test_historical_comparison_uses_published_versions_and_freezes_sources_across_all_outputs(): void
+    {
+        $f=$this->fixture(false,true);
+        extract($f);
+        config()->set('rka_platform.enable_official_publication',true);
+        $svc=app(BookPublishingService::class);
+        $publish = function (array $fixture,string $title) use ($svc) {
+            $book=$this->createBook($fixture,$title);
+            $svc->saveSection($book->sections()->where('code','intro')->sole(),$fixture['users']['editor']->id,'Narasi anggaran.');
+            $expected=$this->reviewAll($book,$fixture['cycle'],$fixture['users']['reviewer']->id);
+            return $svc->publish($book,$fixture['users']['publisher']->id,$expected)->fresh();
+        };
+        $v1=$publish($f,'RKA 2037');
+        $this->assertSame($v1->snapshot['sha256'],BookPublishingService::snapshotHash($v1->snapshot));
+        // Object key order differs between storage engines; list ordering remains meaningful.
+        $reverse = function ($value) use (&$reverse) {
+            if (!is_array($value)) return $value;
+            if (!array_is_list($value)) $value=array_reverse($value,true);
+            return array_map($reverse,$value);
+        };
+        $this->assertSame($v1->snapshot['sha256'],BookPublishingService::snapshotHash($reverse($v1->snapshot)));
+        $this->assertSame([],$v1->snapshot['financial_report']['historical']);
+        $extra=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
+            'category'=>'COST','name'=>'Revisi anggaran','amount'=>'10.00','created_by'=>$users['owner']->id]);
+        app(FinancialApprovalService::class)->approveBudget($extra,$users['finance']->id);
+        $v2=$publish($f,'Dokumen revisi 2037');
+        $versions=$v2->snapshot['financial_report']['historical'];
+        $this->assertSame(['Beban setelah sharing menurut profil','300.75','','310.75','3.33'],
+            $versions['history_revision']['rows'][3]);
+        $this->assertSame($v1->snapshot['sha256'],$v2->snapshot['financial_report']['historical_fingerprints'][0]['sha256']);
+
+        $next=Cycle::create(['organization_id'=>$org->id,'name'=>'RKA 2038','year'=>2038,
+            'starts_on'=>'2038-01-01','ends_on'=>'2038-12-31','settings'=>$cycle->fresh()->settings]);
+        $otherOrg=Organization::create(['name'=>'Foreign','slug'=>'foreign-history']);
+        Cycle::create(['organization_id'=>$otherOrg->id,'name'=>'Other','year'=>2037,'starts_on'=>'2037-01-01','ends_on'=>'2037-12-31']);
+        foreach ([['REV','1320.00'],['COST','400.00'],['CAPEX','500.00']] as [$category,$amount]) {
+            $line=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$next->id,'unit_id'=>$unit->id,
+                'category'=>$category,'name'=>'Rencana '.$category,'amount'=>$amount,'created_by'=>$users['owner']->id]);
+            app(FinancialApprovalService::class)->approveBudget($line,$users['finance']->id);
+        }
+        $source=app(PlanningBookReport::class)->capture($next);
+        $history=$source['financial_report']['historical'];
+        $this->assertSame(['Pendapatan','1100.00','1100.00','1320.00','20.00'],$history['history_year']['rows'][0]);
+        $this->assertSame(['Investasi','0.00','0.00','500.00',''],$history['history_year']['rows'][7]);
+        $this->assertSame(['Alokasi Sharing Budget','50.25','50.25','0.00','-100.00'],$history['history_year']['rows'][2]);
+        $this->assertArrayNotHasKey('history_actual',$history);
+        $this->assertSame('Siklus belum closing atau telah dibuka kembali',end($history['history_sources']['rows'])[3]);
+        $this->assertCount(2,$source['financial_report']['historical_fingerprints']);
+        // Importing an older cycle later must not change the default workspace selection.
+        Cycle::create(['organization_id'=>$org->id,'name'=>'Older imported period','year'=>2035,
+            'starts_on'=>'2035-01-01','ends_on'=>'2035-12-31']);
+        Livewire::actingAs($users['owner'])->test(RkaPlatformWorkspace::class)->assertSet('cycleId',$next->id);
+        $nextFixture=array_replace($f,['cycle'=>$next]);
+        $book=$this->createBook($nextFixture,'RKA 2038');
+        $svc->saveSection($book->sections()->where('code','intro')->sole(),$users['editor']->id,'Anggaran baru.');
+        $expected=$this->reviewAll($book,$next,$users['reviewer']->id);
+        $this->assertSame($source['planning_source_hash'],app(PlanningBookReport::class)->capture($next)['planning_source_hash']);
+        // A source edit after review, even with identical current budget, must invalidate publication.
+        $historicalSnapshot=$v2->snapshot;
+        $v2->update(['snapshot'=>array_replace($historicalSnapshot,['sha256'=>str_repeat('f',64)])]);
+        $this->invalid(fn () => $svc->publish($book,$users['publisher']->id,$expected));
+        $this->assertSame('draft',$book->fresh()->status);
+        $v2->update(['snapshot'=>$historicalSnapshot]);
+        $published=$svc->publish($book,$users['publisher']->id,$expected)->fresh();
+        $saved=$published->snapshot;
+        $pdf=$this->bytes($published,'pdf');
+        $this->assertStringStartsWith('%PDF-',$pdf);
+        if (getenv('RKA_EXPORT_QA')==='1') {
+            $directory=base_path('.tools/export-qa');
+            if (!is_dir($directory)) mkdir($directory,0775,true);
+            file_put_contents($directory.'/history-planning.pdf',$pdf);
+        }
+        $path=tempnam(sys_get_temp_dir(),'history-book-');
+        try {
+            file_put_contents($path,$this->bytes($published,'docx'));
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($path)===true);
+            $xml=$zip->getFromName('word/document.xml');
+            foreach (['Perbandingan anggaran 2037 dengan 2038','Sumber historis dan keterbandingan','1.320,00','20,00','-100,00','Buku #'.$v1->id.' v1','Buku #'.$v2->id.' v2'] as $needle) {
+                $this->assertStringContainsString($needle,$xml);
+            }
+            $zip->close();
+            file_put_contents($path,$this->bytes($published,'xlsx'));
+            $xlsx=(new Xlsx())->load($path);
+            $sheet=$xlsx->getSheetByName('Anggaran Antar Tahun');
+            $this->assertSame(1100.0,(float)$sheet->getCell('B2')->getValue());
+            $this->assertSame(1100.0,(float)$sheet->getCell('C2')->getValue());
+            $this->assertSame(1320.0,(float)$sheet->getCell('D2')->getValue());
+            $this->assertSame(20.0,(float)$sheet->getCell('E2')->getValue());
+            $this->assertSame('',(string)$sheet->getCell('E9')->getValue());
+            $this->assertNotNull($xlsx->getSheetByName('Sumber Historis'));
+            $this->assertNull($xlsx->getSheetByName('Realisasi Historis'));
+            $xlsx->disconnectWorksheets();
+        } finally { unlink($path); }
+
+        // Change a current category policy in an isolated fixture: keep source values but suppress growth.
+        $settings=$next->fresh()->settings;
+        $changed=$settings;
+        $changed['budget_profile']['sharing_already_in_expense']=true;
+        $next->update(['settings'=>$changed]);
+        $comparison=app(PlanningBookReport::class)->capture($next)['financial_report']['historical']['history_year'];
+        $this->assertSame(['Pendapatan','1100.00','1100.00','1320.00',''],$comparison['rows'][0]);
+        $next->update(['settings'=>$settings]);
+
+        // A tampered latest historical snapshot must not be treated as an approved baseline.
+        $bad=$v2->snapshot;
+        $bad['financial_report']['consolidated']['income']='1.00';
+        $v2->update(['snapshot'=>$bad]);
+        $preview=app(PlanningBookReport::class)->capture($next);
+        $this->assertNotSame($source['planning_source_hash'],$preview['planning_source_hash']);
+        $this->assertSame(['Pendapatan','1100.00','','1320.00',''],$preview['financial_report']['historical']['history_year']['rows'][0]);
+        $this->assertEquals($saved,$published->fresh()->snapshot);
+        // A broken supersession chain is not a substitute for an approved revision.
+        $v2->update(['snapshot'=>array_replace($historicalSnapshot,['supersedes_book_id'=>null])]);
+        $broken=app(PlanningBookReport::class)->capture($next)['financial_report']['historical'];
+        $this->assertSame(['Pendapatan','','','1320.00',''],$broken['history_year']['rows'][0]);
+        $this->assertContains('Rantai versi tidak lengkap atau ambigu',array_column($broken['history_sources']['rows'],3));
+        $v2->update(['snapshot'=>$historicalSnapshot]);
+        // The schema enforces a unique organization/year. Do not compare different fiscal periods.
+        $cycle->update(['starts_on'=>'2037-02-01']);
+        $preview=app(PlanningBookReport::class)->capture($next)['financial_report']['historical'];
+        $this->assertArrayNotHasKey('history_year',$preview);
+        $this->assertContains('Tidak ada periode tahun sebelumnya yang sepadan',array_column($preview['history_sources']['rows'],3));
     }
 
 }

@@ -137,7 +137,13 @@ class BookAutoContentService
             return [...$tables, ...$this->catalogTables($type, $snapshot)];
         }
         $table['money_columns'] = match ($type) { 'consolidated' => [1], 'shared_cost' => [4], default => [] };
-        return [$table, ...$this->catalogTables($type, $snapshot)];
+        $catalog = $this->catalogTables($type,$snapshot);
+        if ($type === 'shared_cost' && ($snapshot['document_kind'] ?? '') === 'planning' &&
+            ($snapshot['reporting_schema_version'] ?? 0) >= 8 && !$table['rows'] && $catalog) {
+            // No empty detail table: the zero-allocation summary is sufficient.
+            return $catalog;
+        }
+        return [$table, ...$catalog];
     }
 
     public function catalogTables(string $type, array $snapshot): array
@@ -162,7 +168,14 @@ class BookAutoContentService
             'shared_cost'=>['sharing_units'],
             default=>[],
         };
-        return array_values(array_filter(array_map(fn ($key) => $catalog[$key] ?? null, $keys)));
+        $tables = array_values(array_filter(array_map(fn ($key) => $catalog[$key] ?? null, $keys)));
+        if ($type === 'consolidated' && ($snapshot['reporting_schema_version'] ?? 0) >= 8) {
+            $history = $snapshot['financial_report']['historical'] ?? [];
+            foreach (['history_revision','history_year','history_actual','history_attainment','history_sources'] as $key) {
+                if (isset($history[$key])) $tables[] = $history[$key];
+            }
+        }
+        return $tables;
     }
 
     /** Only frozen, approved budget schedules; never read live budgets or infer a monthly target. */

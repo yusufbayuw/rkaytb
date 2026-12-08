@@ -145,7 +145,7 @@ class PlanningBookReport
             $report['note'] .= ' '.$report['draft_notice'];
         }
         $data = [
-            'document_kind'=>'planning', 'reporting_schema_version'=>7,
+            'document_kind'=>'planning', 'reporting_schema_version'=>8,
             'organization_name'=>$org->name, 'brand_name'=>$org->brand_name ?: $org->name,
             'cycle_name'=>$cycle->name, 'organization_id'=>$org->id, 'cycle_id'=>$cycle->id,
             'currency'=>$org->currency, 'brand_color'=>$org->primary_color,
@@ -174,7 +174,11 @@ class PlanningBookReport
             'Unit tanpa rincian dan alokasi tidak muncul dalam katalog komponen. '.
             ($split ? 'Investasi dipisahkan sesuai kategori yang dikonfirmasi. Sharing Budget diasumsikan biaya, bukan investasi. Surplus rencana sebelum investasi bukan laba akuntansi terverifikasi; selisih setelah investasi bukan saldo kas. ' :
                 'Investasi belum dipisahkan dari biaya; rasio ini bukan CIR operasional. ').
-            'Tidak mencakup penyusutan yang belum dianggarkan atau data tahun lain.';
+            'Rekap tahun berjalan tidak mencakup penyusutan yang belum dianggarkan atau realisasi jurnal.';
+        $history = app(HistoricalBudgetComparison::class)->build($cycle,$data);
+        $data['financial_report']['historical'] = $history['tables'];
+        $data['financial_report']['historical_fingerprints'] = $history['fingerprints'];
+        $data['financial_report']['note'] .= ' '.$history['note'];
         // Include approval identities and revision-sensitive source attributes even when totals are unchanged.
         $data['planning_source_hash'] = hash('sha256', json_encode([
             $data, $cycle->getAttributes(), $budgets->map->getAttributes()->all(),
