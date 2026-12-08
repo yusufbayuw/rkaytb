@@ -69,6 +69,8 @@
                                 <button type="button" wire:click="selectInstance({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Buka tugas</button>
                             @elseif($task['action'] === 'review_budget')
                                 <button type="button" wire:click="focusBudgetReview({{ $task['id'] }})" class="min-h-11 rounded-lg border px-3 py-2 font-medium">Tinjau anggaran</button>
+                            @elseif($task['action'] === 'review_budget_revision')
+                                <x-filament::button type="button" color="gray" wire:click="focusBudgetRevision({{ $task['id'] }})">Tinjau revisi</x-filament::button>
                             @elseif($task['action'] === 'accept_invite')
                                 <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
                             @else
@@ -419,7 +421,7 @@
                             </div>
                         @endif
                     </details>
-                    <details wire:ignore.self x-data
+                    <details wire:ignore.self x-data x-on:rka-budget-revision-focused.window="$el.open = true"
                         x-on:rka-budget-review-focused.window="
                             const id = $event.detail.id;
                             $el.open = true;
@@ -479,7 +481,7 @@
                                     <summary class="min-h-11 cursor-pointer py-2 font-medium">Simulasi perubahan anggaran</summary>
                                     @php $rupiah = static fn ($value) => 'Rp '.\App\Support\RkaDecimal::display($value); @endphp
                                     <div class="space-y-3">
-                                        <p class="text-sm text-gray-700 dark:text-gray-200">Simulasi saja. Tidak menyimpan usulan atau mengubah anggaran yang berlaku.</p>
+                                        <p class="text-sm text-gray-700 dark:text-gray-200">Simulasi saja. Tidak mengubah anggaran. Jika diperlukan, ajukan hasilnya untuk diperiksa secara independen.</p>
                                         <form wire:submit.prevent="simulateBudgetChanges"
                                             x-on:input="if ($event.target.id !== 'budget-simulation-search') simulationFresh = false"
                                             x-on:change="if ($event.target.id !== 'budget-simulation-search') simulationFresh = false"
@@ -561,11 +563,77 @@
                                                             </dl>
                                                         </article>
                                                     @endforeach
+                                                    @if($cycleCurrent->status === 'draft' && collect($budgetSimulationResult['rows'])->contains(fn ($row) => bccomp($row['difference'], '0', 2) !== 0))
+                                                        <form wire:submit.prevent="submitBudgetRevision" class="space-y-2 border-t pt-3 dark:border-gray-600">
+                                                            <label for="budget-revision-reason" class="block text-sm font-medium">Alasan revisi (opsional bila hanya simulasi)</label>
+                                                            <textarea id="budget-revision-reason" wire:model="budgetRevisionReason" rows="2" maxlength="1000" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Isi alasan hanya jika ingin mengajukan revisi"></textarea>
+                                                            @error('budgetRevisionReason') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                                            <p class="text-xs text-gray-600 dark:text-gray-300">Satu pemeriksa independen perlu menyetujui sebelum pagu berubah.</p>
+                                                            <x-filament::button type="submit" wire:loading.attr="disabled" wire:target="submitBudgetRevision">Ajukan revisi</x-filament::button>
+                                                        </form>
+                                                    @endif
                                                 </div>
                                             @endif
+                                            @error('budgetRevision') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                         </section>
                                     </div>
                                 </details>
+                            @endif
+                            @if($org->currency === 'IDR' || $budgetRevisions->isNotEmpty())
+                            <details id="rka-budget-revisions" wire:ignore.self x-data
+                                x-on:rka-budget-revision-submitted.window="$el.open = true"
+                                x-on:rka-budget-revision-focused.window="
+                                    $el.open = true;
+                                    const id = $event.detail.id;
+                                    $nextTick(() => {
+                                        const row = document.getElementById('rka-budget-revision-' + id);
+                                        if (row) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'center' }); }
+                                    });
+                                " class="rounded-lg border p-3 dark:border-gray-600">
+                                <summary class="min-h-11 cursor-pointer py-2 font-medium">Revisi anggaran ({{ $budgetRevisions->where('status', 'pending')->count() }} menunggu)</summary>
+                                <div class="space-y-3">
+                                    @error('budgetRevision') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                    @forelse($budgetRevisions as $revision)
+                                        <article id="rka-budget-revision-{{ $revision->id }}" tabindex="-1" wire:key="budget-revision-{{ $revision->id }}"
+                                            class="space-y-2 rounded-lg border p-3 text-sm dark:border-gray-600">
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                                <h5 class="font-medium">#{{ $revision->id }} · {{ $units->firstWhere('id', $revision->unit_id)?->name ?? 'Unit lama' }}</h5>
+                                                <x-filament::badge :color="match($revision->status) { 'approved' => 'success', 'pending' => 'warning', 'rejected' => 'danger', default => 'gray' }">
+                                                    {{ match($revision->status) { 'approved' => 'Diterapkan', 'pending' => 'Menunggu keputusan', 'rejected' => 'Ditolak', 'cancelled' => 'Dibatalkan', default => $revision->status } }}
+                                                </x-filament::badge>
+                                            </div>
+                                            <p class="break-words">{{ $revision->reason }}</p>
+                                            <p class="text-xs text-gray-600 dark:text-gray-300">Pengusul: {{ $users->firstWhere('id', $revision->requested_by)?->name ?? '#'.$revision->requested_by }} · {{ $revision->created_at->format('d M Y H:i') }}</p>
+                                            @foreach($revision->rows as $row)
+                                                <div class="rounded-lg bg-gray-50 p-2 dark:bg-gray-900">
+                                                    <p class="font-medium break-words">{{ $row['name'] }} · {{ $row['category'] }} · #{{ $row['id'] }}</p>
+                                                    <p>Rp {{ \App\Support\RkaDecimal::display($row['baseline']) }} → Rp {{ \App\Support\RkaDecimal::display($row['proposed']) }} (selisih Rp {{ \App\Support\RkaDecimal::display($row['difference']) }})</p>
+                                                </div>
+                                            @endforeach
+                                            @if($revision->decided_at)
+                                                <p class="text-xs text-gray-600 dark:text-gray-300">Keputusan: {{ $users->firstWhere('id', $revision->decided_by)?->name ?? '#'.$revision->decided_by }} · {{ $revision->decided_at->format('d M Y H:i') }}</p>
+                                            @endif
+                                            @if($revision->status === 'pending')
+                                                <div class="flex flex-wrap gap-2">
+                                                    @if((int) $revision->requested_by === (int) auth()->id())
+                                                        <x-filament::button type="button" color="gray" wire:click="decideBudgetRevision({{ $revision->id }}, 'cancelled')" wire:confirm="Batalkan pengajuan ini?">Batalkan pengajuan</x-filament::button>
+                                                    @else
+                                                        @if($cycleCurrent?->status === 'draft')
+                                                            <x-filament::button type="button" wire:click="decideBudgetRevision({{ $revision->id }}, 'approved')" wire:confirm="Terapkan perubahan pagu ini?">Setujui dan terapkan</x-filament::button>
+                                                        @endif
+                                                        <x-filament::button type="button" color="gray" wire:click="decideBudgetRevision({{ $revision->id }}, 'rejected')" wire:confirm="Tolak pengajuan revisi ini?">Tolak</x-filament::button>
+                                                    @endif
+                                                </div>
+                                            @endif
+                                        </article>
+                                    @empty
+                                        <p class="text-sm text-gray-500">Belum ada pengajuan revisi. Gunakan simulasi untuk mengajukan perubahan pagu.</p>
+                                    @endforelse
+                                    @if($moreBudgetRevisions)
+                                        <x-filament::button type="button" color="gray" wire:click="loadMoreBudgetRevisions">Tampilkan riwayat sebelumnya</x-filament::button>
+                                    @endif
+                                </div>
+                            </details>
                             @endif
                             <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="min-h-11 cursor-pointer py-2 font-medium">Siapkan draf anggaran</summary>

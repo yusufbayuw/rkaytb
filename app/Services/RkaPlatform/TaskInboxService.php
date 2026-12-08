@@ -2,7 +2,7 @@
 
 namespace App\Services\RkaPlatform;
 
-use App\Models\RkaPlatform\{Answer, ApprovalRequest, BookSection, BudgetLine, Cycle, EvidenceRecord, Invitation, Membership, QuestionInstance, SharedPool, Synthesis, Unit};
+use App\Models\RkaPlatform\{Answer, ApprovalRequest, BookSection, BudgetLine, BudgetRevision, Cycle, EvidenceRecord, Invitation, Membership, QuestionInstance, SharedPool, Synthesis, Unit};
 use Illuminate\Support\Facades\DB;
 
 /** Read-only, tenant-scoped tasks. A task never grants a permission or an approval. */
@@ -85,6 +85,13 @@ class TaskInboxService
                     'unit' => $line->unit_id ? ($unitNames[$line->unit_id] ?? 'Tidak tercatat') : 'Tanpa unit',
                     'category' => $line->category,
                 ]);
+            }
+            if ($currentCycle->status === 'draft') {
+                foreach (BudgetRevision::forCycle($currentCycle)->where('status', 'pending')
+                    ->where('requested_by', '!=', $user)->oldest('id')->limit(25)->get() as $revision) {
+                    $add('budget-revision:'.$revision->id, 'Tinjau revisi anggaran',
+                        $revision->reason, 'review_budget_revision', $revision->id);
+                }
             }
             foreach (SharedPool::where('organization_id', $org)->where('cycle_id', $cycle)
                 ->where('status','draft')->where('created_by','!=',$user)->limit(25)->get() as $pool) {

@@ -101,6 +101,9 @@ class FinancialClosingService
 
     private function latestVerified(Cycle $cycle): object
     {
+        if (\App\Models\RkaPlatform\BudgetRevision::forCycle($cycle)->where('status', 'pending')->exists()) {
+            $this->fail('Selesaikan revisi anggaran yang menunggu keputusan sebelum closing.');
+        }
         $run = DB::table('rka_reconciliation_runs')->where('organization_id', $cycle->organization_id)
             ->where('cycle_id', $cycle->id)->orderByDesc('version')->first();
         if (!$run || $run->status !== 'verified' || !$run->verified_by ||

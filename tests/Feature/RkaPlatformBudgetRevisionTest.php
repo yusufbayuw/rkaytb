@@ -1,0 +1,137 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Filament\Pages\RkaPlatformWorkspace;
+use App\Models\RkaPlatform\{BudgetLine, BudgetRevision, Cycle, Membership, Organization, Unit};
+use App\Models\User;
+use App\Services\RkaPlatform\{BudgetChangePreview, BudgetRevisionService, FinancialReconciliationService, TaskInboxService};
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+class RkaPlatformBudgetRevisionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function fixture(): array
+    {
+        $org = Organization::create(['name' => 'Revisi Uji', 'slug' => 'revisi-uji', 'currency' => 'IDR']);
+        $cycle = Cycle::create(['organization_id' => $org->id, 'year' => 2036, 'name' => 'RKA 2036',
+            'starts_on' => '2036-01-01', 'ends_on' => '2036-12-31',
+            'settings' => ['budget_profile' => ['income_categories' => ['REV'], 'expense_categories' => ['COST'],
+                'sharing_already_in_expense' => false]]]);
+        $unit = Unit::create(['organization_id' => $org->id, 'code' => 'A', 'name' => 'Unit A']);
+        $otherUnit = Unit::create(['organization_id' => $org->id, 'code' => 'B', 'name' => 'Unit B']);
+        $maker = User::factory()->create();
+        $checker = User::factory()->create();
+        $guest = User::factory()->create();
+        foreach ([[$maker, 'finance'], [$checker, 'finance'], [$guest, 'contributor']] as [$user, $role]) {
+            Membership::create(['organization_id' => $org->id, 'user_id' => $user->id, 'roles' => [$role], 'active' => true]);
+        }
+        $line = BudgetLine::create(['organization_id' => $org->id, 'cycle_id' => $cycle->id,
+            'unit_id' => $unit->id, 'category' => 'COST', 'name' => 'Operasional', 'amount' => '100.00',
+            'status' => 'approved', 'created_by' => $maker->id, 'approved_by' => $checker->id]);
+        $second = BudgetLine::create(['organization_id' => $org->id, 'cycle_id' => $cycle->id,
+            'unit_id' => $unit->id, 'category' => 'COST', 'name' => 'Perlengkapan', 'amount' => '50.00', 'status' => 'approved']);
+        $other = BudgetLine::create(['organization_id' => $org->id, 'cycle_id' => $cycle->id,
+            'unit_id' => $otherUnit->id, 'category' => 'COST', 'name' => 'Unit lain', 'amount' => '50.00', 'status' => 'approved']);
+        return compact('org','cycle','unit','maker','checker','guest','line','second','other');
+    }
+
+    private function denied(callable $action, string $exception = ValidationException::class): void
+    {
+        try {
+            $action();
+            $this->fail('Invalid revision action was accepted.');
+        } catch (\Throwable $e) {
+            $this->assertInstanceOf($exception, $e);
+        }
+    }
+
+    public function test_workspace_revision_reuses_simulation_and_requires_independent_decision(): void
+    {
+        extract($this->fixture());
+        $recon = app(FinancialReconciliationService::class);
+        $initialId = $recon->prepare($cycle, $maker->id);
+        $initial = (array) DB::table('rka_reconciliation_runs')->find($initialId);
+        $inputs = [['id' => (string) $line->id, 'amount' => '80.00'], ['id' => (string) $second->id, 'amount' => '70.00']];
+
+        $page = Livewire::actingAs($maker)->test(RkaPlatformWorkspace::class)
+            ->set('budgetSimulationUnit', (string) $unit->id)
+            ->set('budgetSimulationLines', $inputs)
+            ->call('simulateBudgetChanges')->assertHasNoErrors()
+            ->assertSee('Ajukan revisi')
+            ->set('budgetRevisionReason', 'Penyesuaian kebutuhan')
+            ->call('submitBudgetRevision')->assertHasNoErrors()->assertSee('Menunggu keputusan');
+        $revision = BudgetRevision::sole();
+        $this->assertSame('pending', $revision->status);
+        $this->assertSame('100.00', $line->fresh()->amount);
+        $this->assertSame('50.00', $second->fresh()->amount);
+        $this->assertSame($initial['source_hash'], $recon->calculate($cycle)['source_hash']);
+        $page->call('decideBudgetRevision', $revision->id, 'approved')->assertForbidden();
+        Livewire::actingAs($guest)->test(RkaPlatformWorkspace::class)->assertDontSee('Revisi anggaran (')
+            ->call('decideBudgetRevision', $revision->id, 'approved')->assertForbidden();
+
+        $tasks = app(TaskInboxService::class);
+        $this->assertContains('budget-revision:'.$revision->id, array_column($tasks->forCycle($org->id, $cycle->id, $checker->id), 'key'));
+        $this->assertNotContains('budget-revision:'.$revision->id, array_column($tasks->forCycle($org->id, $cycle->id, $maker->id), 'key'));
+
+        Livewire::actingAs($checker)->test(RkaPlatformWorkspace::class)
+            ->call('focusBudgetRevision', $revision->id)->assertHasNoErrors()
+            ->call('decideBudgetRevision', $revision->id, 'approved')->assertHasNoErrors()
+            ->assertSee('Diterapkan');
+        $this->assertSame('80.00', $line->fresh()->amount);
+        $this->assertSame('70.00', $second->fresh()->amount);
+        $this->assertSame('approved', $revision->fresh()->status);
+        $this->assertSame($checker->id, $revision->fresh()->decided_by);
+        $this->assertSame('100.00', $revision->fresh()->rows[0]['baseline']);
+        $this->assertSame($initial, (array) DB::table('rka_reconciliation_runs')->find($initialId));
+        $latest = DB::table('rka_reconciliation_runs')->where('cycle_id', $cycle->id)->latest('version')->first();
+        $this->assertNotSame($initial['source_hash'], $latest->source_hash);
+        $this->assertSame('draft', $latest->status);
+        $this->assertDatabaseHas('rka_audit_events', ['subject_type' => 'budget_revision',
+            'subject_id' => $revision->id, 'action' => 'budget_revision.approved']);
+        $this->assertNotContains('budget-revision:'.$revision->id, array_column($tasks->forCycle($org->id, $cycle->id, $checker->id), 'key'));
+    }
+
+    public function test_revision_rejects_stale_or_invalid_requests_and_never_overwrites_closed_or_periodized_budgets(): void
+    {
+        extract($this->fixture());
+        $service = app(BudgetRevisionService::class);
+        $preview = app(BudgetChangePreview::class);
+        $inputs = [['id' => (string) $line->id, 'amount' => '110.00']];
+        $expected = fn ($data) => $preview->preview($cycle, $maker->id, $unit->id, $data);
+        $submit = fn ($data, $result) => $service->submit($cycle, $maker->id, $unit->id, $data, $result, 'Alasan pengujian');
+        $this->denied(fn () => $submit($inputs, []));
+        $this->denied(fn () => $submit([['id' => (string) $other->id, 'amount' => '1']], $expected($inputs)));
+        $this->denied(fn () => $submit([['id' => (string) $line->id, 'amount' => '100']], $expected([['id' => (string) $line->id, 'amount' => '100']])));
+        $line->update(['period_amounts' => ['1' => '100.00']]);
+        $this->denied(fn () => $submit($inputs, $expected($inputs)));
+        $line->update(['period_amounts' => null]);
+        $first = $submit($inputs, $expected($inputs));
+        $this->denied(fn () => $submit($inputs, $expected($inputs)));
+        $line->update(['amount' => '101.00']);
+        $this->denied(fn () => $service->decide($cycle, $first->id, $checker->id, 'approved'));
+        $this->assertSame('101.00', $line->fresh()->amount);
+        $this->assertSame('pending', $first->fresh()->status);
+        $this->denied(fn () => $service->decide($cycle, $first->id, $checker->id, 'cancelled'), AuthorizationException::class);
+        $service->decide($cycle, $first->id, $maker->id, 'cancelled');
+        $secondRequest = $submit($inputs, $expected($inputs));
+        $this->denied(fn () => $service->decide($cycle, $secondRequest->id, $maker->id, 'rejected'), AuthorizationException::class);
+        $otherCycle = Cycle::create(['organization_id' => $org->id, 'year' => 2037, 'name' => 'RKA 2037',
+            'starts_on' => '2037-01-01', 'ends_on' => '2037-12-31']);
+        $this->denied(fn () => $service->decide($otherCycle, $secondRequest->id, $checker->id, 'approved'), ModelNotFoundException::class);
+        $cycle->update(['status' => 'closed']);
+        $this->denied(fn () => $service->decide($cycle, $secondRequest->id, $checker->id, 'approved'));
+        $service->decide($cycle, $secondRequest->id, $checker->id, 'rejected');
+        $this->assertSame('101.00', $line->fresh()->amount);
+        $this->denied(fn () => $submit($inputs, $expected($inputs)));
+        $this->assertSame(2, BudgetRevision::count());
+        $this->assertSame(0, DB::table('rka_reconciliation_runs')->count());
+    }
+}

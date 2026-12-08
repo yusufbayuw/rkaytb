@@ -94,6 +94,8 @@ class BrowserTestSeeder extends Seeder
         }
         foreach (['desktop', 'mobile'] as $viewport) {
             BudgetLine::create(array_replace($reviewBudget, ['name' => 'Uji anggaran sama '.$viewport]));
+            BudgetLine::create(array_replace($reviewBudget, ['name' => 'Pagu revisi fiktif '.$viewport,
+                'category' => 'operasional', 'status' => 'approved', 'amount' => '250000.00']));
         }
         foreach (['desktop', 'mobile'] as $viewport) {
             BudgetLine::create(array_replace($reviewBudget, [
