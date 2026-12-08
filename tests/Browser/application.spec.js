@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const password = 'Browser-test-password-2026!';
 const routes = () => JSON.parse(fs.readFileSync('.tools/browser-fixtures.json', 'utf8')).resources;
@@ -811,6 +812,40 @@ test('sharing revision keeps approved baseline and uses existing review inbox', 
     await row.getByText('Riwayat revisi', { exact: true }).click();
     await expect(row).toContainText('Diterapkan');
     await row.screenshot({ path: info.outputPath('sharing-revision-applied.png') });
+});
+
+test('budget XLSX template previews and imports only confirmed drafts', async ({ page }, info) => {
+    test.setTimeout(120000);
+    await login(page, 'inbox-maker@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    await page.locator('summary').filter({ hasText: /^Anggaran dan Sharing Budget$/ }).click();
+    await page.locator('summary').filter({ hasText: /^Siapkan draf anggaran$/ }).click();
+    const disclosure = page.locator('summary').filter({ hasText: /^Impor anggaran dari Excel$/ });
+    await disclosure.click();
+    const panel = disclosure.locator('..');
+    await panel.getByLabel('Unit tujuan impor', { exact: true }).selectOption({ label: 'Unit Inbox A' });
+    const downloadPromise = page.waitForEvent('download');
+    await panel.getByRole('button', { name: 'Unduh template', exact: true }).click();
+    const download = await downloadPromise;
+    const file = info.outputPath('anggaran-import.xlsx');
+    await download.saveAs(file);
+    const name = 'Impor browser ' + info.project.name + '-' + info.retry;
+    // Fill the actual downloaded template, not a parallel fixture format.
+    execFileSync(process.env.PHP_BINARY || 'php', ['-r',
+        'require "vendor/autoload.php"; $w=(new PhpOffice\\\\PhpSpreadsheet\\\\Reader\\\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("A2","operasional")->setCellValue("B2",$argv[2])->setCellValue("G2",2)->setCellValue("H2",617.28)->setCellValue("J2",1234.56); (new PhpOffice\\\\PhpSpreadsheet\\\\Writer\\\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        file, name]);
+    await panel.getByLabel('File anggaran (XLSX, maksimal 5 MB)', { exact: true }).setInputFiles(file);
+    await panel.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
+    await expect(panel.getByText('1 rincian untuk Unit Inbox A', { exact: true })).toBeVisible();
+    await expect(panel.getByRole('cell', { name: '1.234,56', exact: true })).toBeVisible();
+    const row = page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    await expect(row).toHaveCount(0);
+    await panel.screenshot({ path: info.outputPath('budget-import-preview.png') });
+    page.once('dialog', dialog => dialog.accept());
+    await panel.getByRole('button', { name: 'Impor sebagai draf', exact: true }).click();
+    await expect(row).toContainText('1234.56');
+    await expect(row).toContainText('Menunggu pemeriksa independen');
+    await expect(panel.getByRole('button', { name: 'Impor sebagai draf', exact: true })).toHaveCount(0);
 });
 
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {
