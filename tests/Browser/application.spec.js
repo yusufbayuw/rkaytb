@@ -121,16 +121,22 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     if (info.project.name === 'mobile') await budget.tap();
     else { await budget.focus(); await budget.press('Enter'); }
     const panel = budget.locator('..');
-    const form = panel.locator('form').filter({ has: page.getByRole('button', { name: 'Tambah Draft', exact: true }) });
+    const draftSummary = panel.locator('summary').filter({ hasText: /^Siapkan draf anggaran$/ });
+    if (info.project.name === 'mobile') await draftSummary.tap();
+    else { await draftSummary.focus(); await draftSummary.press('Enter'); }
+    const form = draftSummary.locator('..').locator('form');
     const name = 'Draft anggaran tanpa KPI ' + info.project.name;
     await form.getByPlaceholder('Nama anggaran').fill(name);
     await form.getByPlaceholder('Kategori anggaran').fill('EXPENSE');
     await form.getByPlaceholder('Nominal', { exact: true }).fill('1234.56');
     await form.getByRole('combobox').selectOption({ label: 'Unit Organisasi ' + organization });
-    await form.getByRole('button', { name: 'Tambah Draft', exact: true }).click();
-    const row = panel.getByText(name + ' · 1234.56 (draft)', { exact: true });
+    await form.getByRole('button', { name: 'Simpan draf anggaran', exact: true }).click();
+    const row = panel.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
     await expect(row).toBeVisible();
-    await expect(row.locator('..').getByRole('button', { name: 'Setujui', exact: true })).toHaveCount(0);
+    await expect(row).toContainText('1234.56');
+    await expect(row).toContainText('Draf, belum disetujui');
+    await expect(row).toContainText('Menunggu pemeriksa independen');
+    await expect(row.getByRole('button', { name: 'Setujui anggaran', exact: true })).toHaveCount(0);
 
     await page.reload();
     await page.getByRole('button', { name: 'Organisasi Uji ' + organization, exact: true }).click();
@@ -138,6 +144,9 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     if (info.project.name === 'mobile') await budget.tap();
     else { await budget.focus(); await budget.press('Enter'); }
     await expect(row).toBeVisible();
+    await expect(row).toContainText('1234.56');
+    await expect(row).toContainText('Draf, belum disetujui');
+    await expect(row.getByRole('button', { name: 'Setujui anggaran', exact: true })).toHaveCount(0);
     await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
     await panel.screenshot({ path: info.outputPath('budget-without-kpi.png') });
 });
