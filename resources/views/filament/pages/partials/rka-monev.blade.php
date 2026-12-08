@@ -49,24 +49,52 @@
         @foreach($monitoring['rows'] as $entry)
             @if($entry['months'])
                 <details wire:ignore.self wire:key="monev-months-{{ $loop->index }}" class="rounded-lg border p-2 dark:border-gray-600">
-                    <summary class="cursor-pointer py-1 text-sm font-medium">Realisasi bulanan — {{ $entry['unit'] }}</summary>
+                    <summary class="cursor-pointer py-1 text-sm font-medium">Rencana dan realisasi bulanan — {{ $entry['unit'] }}</summary>
+                    @if($entry['missing_period_lines'] > 0 || $entry['sharing_unscheduled'])
+                        <p class="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                            @if($entry['missing_period_lines'] > 0){{ $entry['missing_period_lines'] }} baris belum memiliki rencana bulanan yang valid. @endif
+                            @if($entry['sharing_unscheduled'])Sharing Budget terpisah belum memiliki jadwal bulanan. @endif
+                            Target terkait tidak ditampilkan jika belum lengkap.
+                        </p>
+                    @endif
                     <div class="overflow-x-auto">
                         <table class="w-full text-xs">
                             <thead>
                                 <tr class="text-left">
                                     <th scope="col" class="p-2">Bulan</th>
-                                    <th scope="col" class="p-2 text-right">Pendapatan</th>
-                                    <th scope="col" class="p-2 text-right">Beban</th>
-                                    <th scope="col" class="p-2 text-right">Surplus/defisit</th>
+                                    <th scope="col" class="p-2 text-right">Target pendapatan</th>
+                                    <th scope="col" class="p-2 text-right">Pendapatan aktual</th>
+                                    <th scope="col" class="p-2 text-right">Target beban</th>
+                                    <th scope="col" class="p-2 text-right">Beban aktual</th>
+                                    <th scope="col" class="p-2 text-right">Selisih beban</th>
+                                    <th scope="col" class="p-2 text-right">Surplus/defisit aktual</th>
+                                    <th scope="col" class="p-2">Rencana kegiatan</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 @foreach($entry['months'] as $month)
                                     <tr class="border-t dark:border-gray-700">
                                         <th scope="row" class="p-2 text-left">{{ $month['month'] }}</th>
+                                        <td class="p-2 text-right tabular-nums">{{ $amount($month['plan_income']) }}</td>
                                         <td class="p-2 text-right tabular-nums">{{ $amount($month['income']) }}</td>
+                                        <td class="p-2 text-right tabular-nums">{{ $amount($month['plan_expense']) }}</td>
                                         <td class="p-2 text-right tabular-nums">{{ $amount($month['expense']) }}</td>
+                                        <td class="p-2 text-right tabular-nums {{ $month['variance_expense'] !== null && bccomp($month['variance_expense'], '0', 2) < 0 ? 'font-semibold text-red-700 dark:text-red-300' : '' }}">{{ $amount($month['variance_expense']) }}</td>
                                         <td class="p-2 text-right tabular-nums">{{ $amount($month['balance']) }}</td>
+                                        <td class="p-2 min-w-32">
+                                            @if($month['activity_count'])
+                                                <details>
+                                                    <summary class="cursor-pointer">{{ $month['activity_count'] }} baris anggaran</summary>
+                                                    @foreach($month['activities'] as $activity)
+                                                        <p class="mt-1 break-words">{{ $activity['name'] }} · {{ $amount($activity['amount']) }}</p>
+                                                    @endforeach
+                                                    @if($month['activity_count'] > count($month['activities']))
+                                                        <p class="mt-1 text-gray-500">+{{ $month['activity_count'] - count($month['activities']) }} lainnya (lihat data anggaran).</p>
+                                                    @endif
+                                                </details>
+                                            @else —
+                                            @endif
+                                        </td>
                                     </tr>
                                 @endforeach
                             </tbody>
@@ -75,6 +103,6 @@
                 </details>
             @endif
         @endforeach
-        <p class="text-xs text-gray-500">Bulan tanpa jurnal posted terpetakan dari batch terverifikasi tidak ditampilkan; tidak diasumsikan nol atau telah lengkap.</p>
+        <p class="text-xs text-gray-500">Realisasi tanpa jurnal posted terpetakan dari batch terverifikasi ditandai —, bukan nol. Target hanya ditampilkan jika rencana terkait lengkap. Selisih beban = target bulanan dikurangi realisasi tersedia. Rencana kegiatan menunjukkan jadwal alokasi baris belanja, bukan status pelaksanaan fisik.</p>
     @endif
 </section>

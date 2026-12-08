@@ -92,6 +92,7 @@ class RkaPlatformWorkspace extends Page
     public string $lineName = '';
     public string $lineCategory = 'operational';
     public string $lineAmount = '';
+    public array $linePeriods = [];
     public ?int $lineUnitId = null;
     public string $poolName = '';
     public string $poolCode = '';
@@ -636,16 +637,18 @@ class RkaPlatformWorkspace extends Page
         $cycle = $this->cycle();
         if ($cycle->status !== 'draft') throw ValidationException::withMessages(['cycle' => 'Siklus sudah ditutup.']);
         $this->validate(['lineName' => 'required|string|max:180', 'lineCategory' => 'required|max:80',
-            'lineAmount' => 'required|numeric|min:0']);
+            'lineAmount' => 'required|numeric|min:0', 'linePeriods' => 'array|max:24']);
+        $periods = \App\Services\RkaPlatform\BudgetPeriodPlan::normalize($cycle, $this->linePeriods, $this->lineAmount);
         if ($this->lineUnitId) Unit::query()->where('organization_id', $this->orgId())->findOrFail($this->lineUnitId);
         $line = BudgetLine::create([
             'organization_id' => $this->orgId(), 'cycle_id' => $cycle->id,
             'unit_id' => $this->lineUnitId, 'name' => $this->lineName,
             'category' => $this->lineCategory, 'amount' => $this->lineAmount,
-            'created_by' => auth()->id(),
+            'period_amounts' => $periods, 'created_by' => auth()->id(),
         ]);
         $this->audit()->record($this->orgId(), (int)auth()->id(), 'budget.created', 'budget_line', $line->id);
         $this->lineName = $this->lineAmount = '';
+        $this->reset('linePeriods');
         $this->prepareFinancialDraft();
         \Filament\Notifications\Notification::make()->success()->title('Baris anggaran draft dibuat.')->send();
     }

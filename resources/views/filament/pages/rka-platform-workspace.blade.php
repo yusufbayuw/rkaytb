@@ -456,6 +456,23 @@
                                                 @default {{ $budget->status }}
                                             @endswitch
                                         </p>
+                                        @if($cycleCurrent && $budget->period_amounts)
+                                            @php $plan = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycleCurrent, $budget->period_amounts, $budget->amount); @endphp
+                                            <details class="text-xs">
+                                                <summary class="cursor-pointer font-medium">Rencana bulanan</summary>
+                                                @if($plan !== null)
+                                                    <div class="grid gap-1 sm:grid-cols-2">
+                                                        @foreach($plan as $period => $planned)
+                                                            @if(bccomp($planned, '0', 2) > 0)
+                                                                <p>{{ $period }} · {{ \App\Support\RkaDecimal::display($planned) }}</p>
+                                                            @endif
+                                                        @endforeach
+                                                    </div>
+                                                @else
+                                                    <p class="text-amber-700 dark:text-amber-300">Rincian bulan belum valid; tidak digunakan sebagai target Monev.</p>
+                                                @endif
+                                            </details>
+                                        @endif
                                         <p id="budget-next-{{ $budget->id }}" class="text-xs text-gray-700 dark:text-gray-200">
                                             @if($budget->status === 'draft' && !$cycleAcceptsApproval)
                                                 Persetujuan tidak tersedia karena siklus sudah ditutup.
@@ -675,6 +692,22 @@
                                         <option value="">Tanpa unit</option>
                                         @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
                                     </select>
+                                    @if($cycleCurrent?->status === 'draft' && ($planMonths = \App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent)))
+                                        <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+                                            <summary class="cursor-pointer text-sm font-medium">Rencana bulanan (opsional)</summary>
+                                            <p class="mt-2 text-xs text-gray-500">Isi hanya bulan yang direncanakan. Jumlahnya harus sama dengan nominal anggaran; bulan kosong pada rencana yang lengkap dianggap tidak dialokasikan.</p>
+                                            <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                                                @foreach($planMonths as $month => $label)
+                                                    <div>
+                                                        <label for="line-period-{{ $month }}" class="block text-xs">{{ $label }}</label>
+                                                        <input id="line-period-{{ $month }}" wire:model="linePeriods.{{ $month }}" type="text" inputmode="decimal" maxlength="18" placeholder="0"
+                                                            class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900" />
+                                                    </div>
+                                                @endforeach
+                                            </div>
+                                        </details>
+                                    @endif
+                                    @error('linePeriods') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                     <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan draf anggaran</button>
                                 </form>
                             </details>

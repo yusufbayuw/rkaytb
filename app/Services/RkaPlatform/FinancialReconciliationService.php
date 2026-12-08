@@ -405,7 +405,11 @@ class FinancialReconciliationService
             ],
         ];
         if ($withMonitoring) {
-            $result['monitoring'] = ['budget_available' => $profileValid && $budgetCount > 0, 'months' => []];
+            $result['monitoring'] = [
+                'budget_available' => $profileValid && $budgetCount > 0,
+                'months' => [],
+                'plans' => $profileValid ? BudgetPeriodPlan::summarize($cycle, $budgets, $perUnit, $profile) : [],
+            ];
             // The order matches unit_managerial, without changing historic report structure.
             foreach ($perUnit as $key => $row) {
                 $months = $monthly[$key] ?? [];

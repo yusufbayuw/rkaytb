@@ -507,7 +507,7 @@ class RkaPlatformAccountingCloseTest extends TestCase
             ->assertSee('Lihat Monev anggaran')->assertSet('monevOpen', false)
             ->call('toggleMonev')->assertHasNoErrors()->assertSet('monevOpen', true)
             ->assertSee('Monitoring dan evaluasi anggaran')->assertSee('2035-05')
-            ->assertSee('-25,00')->assertDontSee('2035-06')
+            ->assertSee('-25,00')->assertDontSeeHtml('>2035-06</th>')
             ->call('toggleMonev')->assertSet('monevOpen', false);
         $manager = $this->actor($f['org']->id, ['unit_manager'], $f['a']->id);
         Livewire::actingAs($manager)->test(RkaPlatformWorkspace::class)
@@ -543,6 +543,74 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame([], $stale['rows'][0]['months']);
         $this->assertStringContainsString('Sumber saat ini berubah', $stale['notice']);
         $this->assertSame($snapshot, (array) DB::table('rka_cycle_closings')->first());
+    }
+
+
+    public function test_monthly_plan_reuses_approved_budget_lines_and_never_invents_incomplete_targets(): void
+    {
+        $f = $this->fixture();
+        $cycle = $f['cycle'];
+        $actor = $f['author']->id;
+        $expense = BudgetLine::where('cycle_id', $cycle->id)->where('category', 'COST')->firstOrFail();
+        $expense->update(['period_amounts' => ['4' => '150.00', '5' => '50.00']]);
+        BudgetLine::where('cycle_id', $cycle->id)->where('category', 'REV')->firstOrFail()->update(['period_amounts' => ['2035-04' => '500.00']]);
+        $service = app(\App\Services\RkaPlatform\BudgetMonitoringService::class);
+        $page = Livewire::actingAs($f['author'])->test(RkaPlatformWorkspace::class)
+            ->set('lineName', 'Rencana kegiatan baru')->set('lineCategory', 'COST')
+            ->set('lineUnitId', $f['a']->id)->set('lineAmount', '100.00')
+            ->set('linePeriods', ['2035-04' => '99.00'])->call('addBudget')
+            ->assertHasErrors('linePeriods');
+        $this->assertDatabaseMissing('rka_budget_lines', ['name' => 'Rencana kegiatan baru']);
+        $page->set('linePeriods', ['2035-04' => '70.00', '2035-05' => '30.00'])->call('addBudget')
+            ->assertHasNoErrors()->assertSet('linePeriods', []);
+        $draft = BudgetLine::where('name', 'Rencana kegiatan baru')->firstOrFail();
+        $this->assertSame('draft', $draft->status);
+        $this->assertCount(12, $draft->period_amounts);
+        $this->assertSame('70.00', $draft->period_amounts['2035-04']);
+
+        $data = $service->view($cycle, $actor);
+        $a = collect($data['rows'])->firstWhere('unit', $f['a']->name);
+        $b = collect($data['rows'])->firstWhere('unit', $f['b']->name);
+        $april = collect($a['months'])->firstWhere('month', '2035-04');
+        $may = collect($a['months'])->firstWhere('month', '2035-05');
+        $this->assertSame('500.00', $april['plan_income']);
+        $this->assertSame('150.00', $april['plan_expense']);
+        $this->assertSame('200.00', $april['expense']);
+        $this->assertSame('-50.00', $april['variance_expense']);
+        $this->assertSame('Direct expense', $april['activities'][0]['name']);
+        $this->assertSame('50.00', $may['plan_expense']);
+        $this->assertNull($may['expense']);
+        $this->assertNull($may['variance_expense']);
+        $this->assertTrue($b['sharing_unscheduled']);
+        $this->assertNull($b['months'][0]['plan_expense']);
+        $this->assertSame(1, $april['activity_count']);
+
+        app(\App\Services\RkaPlatform\FinancialApprovalService::class)->approveBudget($draft, $f['checker']->id);
+        $a = collect($service->view($cycle, $actor)['rows'])->firstWhere('unit', $f['a']->name);
+        $april = collect($a['months'])->firstWhere('month', '2035-04');
+        $this->assertSame('220.00', $april['plan_expense']);
+        $this->assertSame('20.00', $april['variance_expense']);
+        $this->assertSame(2, $april['activity_count']);
+
+        // A partial historical schedule must not be counted as a complete target.
+        $expense->update(['period_amounts' => ['4' => '149.00']]);
+        $a = collect($service->view($cycle, $actor)['rows'])->firstWhere('unit', $f['a']->name);
+        $april = collect($a['months'])->firstWhere('month', '2035-04');
+        $this->assertSame(1, $a['missing_period_lines']);
+        $this->assertNull($april['plan_expense']);
+        $this->assertNull($april['variance_expense']);
+        $this->assertSame('500.00', $april['plan_income']);
+        $this->assertSame(1, $april['activity_count']);
+
+        $parser = \App\Services\RkaPlatform\BudgetPeriodPlan::class;
+        $this->assertNull($parser::read($cycle, ['2036-01' => '100.00'], '100.00'));
+        $this->assertNull($parser::read($cycle, ['4' => '50.00', '2035-04' => '50.00'], '100.00'));
+        $this->assertNull($parser::read($cycle, ['4' => ''], '100.00'));
+        $this->assertNull($parser::read($cycle, 'legacy-unknown', '100.00'));
+        $cross = clone $cycle;
+        $cross->ends_on = '2036-02-28';
+        $this->assertNull($parser::read($cross, ['4' => '100.00'], '100.00'));
+        $this->assertSame('100.00', $parser::normalize($cross, ['2036-01' => '100.00'], '100.00')['2036-01']);
     }
 
 }

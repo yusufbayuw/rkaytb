@@ -130,6 +130,9 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     await form.getByPlaceholder('Kategori anggaran').fill('EXPENSE');
     await form.getByPlaceholder('Nominal', { exact: true }).fill('1234.56');
     await form.getByRole('combobox').selectOption({ label: 'Unit Organisasi ' + organization });
+    const periods = form.locator('summary').filter({ hasText: /^Rencana bulanan \(opsional\)$/ });
+    await periods.click();
+    await form.locator('#line-period-2026-01').fill('1234.56');
     await form.getByRole('button', { name: 'Simpan draf anggaran', exact: true }).click();
     const row = panel.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
     await expect(row).toBeVisible();
@@ -147,6 +150,8 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     await expect(row).toContainText('1234.56');
     await expect(row).toContainText('Draf, belum disetujui');
     await expect(row.getByRole('button', { name: 'Setujui anggaran', exact: true })).toHaveCount(0);
+    await row.locator('summary').filter({ hasText: /^Rencana bulanan$/ }).click();
+    await expect(row.getByText('2026-01 · 1.234,56', { exact: true })).toBeVisible();
     await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
     await panel.screenshot({ path: info.outputPath('budget-without-kpi.png') });
     const reconciliation = page.locator('summary').filter({ hasText: /^Rekonsiliasi, Eliminasi Internal dan Realisasi Anggaran$/ });
