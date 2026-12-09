@@ -165,6 +165,11 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     const periods = form.locator('summary').filter({ hasText: /^Rencana bulanan \(opsional\)$/ });
     await periods.click();
     await form.locator('#line-period-2026-01').fill('1234.56');
+    const activity = form.locator('summary').filter({ hasText: /^Jadwal pelaksanaan kegiatan \(opsional\)$/ });
+    await activity.click();
+    await form.getByRole('combobox', { name: 'Jadwal kegiatan', exact: true }).selectOption('explicit');
+    await form.getByRole('checkbox', { name: 'Kegiatan 2026-03', exact: true }).check();
+    await form.getByRole('checkbox', { name: 'Kegiatan 2026-07', exact: true }).check();
     await form.getByRole('button', { name: 'Simpan draf anggaran', exact: true }).click();
     const row = panel.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
     await expect(row).toBeVisible();
@@ -186,6 +191,7 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     await expect(row.getByRole('button', { name: 'Setujui anggaran', exact: true })).toHaveCount(0);
     await row.locator('summary').filter({ hasText: /^Rencana bulanan$/ }).click();
     await expect(row.getByText('2026-01 · 1.234,56', { exact: true })).toBeVisible();
+    await expect(row.getByText('Pelaksanaan: 2026-03, 2026-07', { exact: true })).toBeVisible();
     await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
     await panel.screenshot({ path: info.outputPath('budget-without-kpi.png') });
     const reconciliation = page.locator('summary').filter({ hasText: /^Rekonsiliasi, Eliminasi Internal dan Realisasi Anggaran$/ });
@@ -853,12 +859,13 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     const name = 'Impor browser ' + info.project.name + '-' + info.retry;
     // Fill the actual downloaded template, not a parallel fixture format.
     execFileSync(process.env.PHP_BINARY || 'php', ['-r',
-        'require "vendor/autoload.php"; $w=(new PhpOffice\\PhpSpreadsheet\\Reader\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("A2","operasional")->setCellValue("B2",$argv[2])->setCellValue("G2",2)->setCellValue("H2",617.28)->setCellValue("J2",1234.56); $s->setCellValue("A3","operasional")->setCellValue("B3",$argv[2]." kedua")->setCellValue("I3",10); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        'require "vendor/autoload.php"; $w=(new PhpOffice\\PhpSpreadsheet\\Reader\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("A2","operasional")->setCellValue("B2",$argv[2])->setCellValue("G2",2)->setCellValue("H2",617.28)->setCellValue("J2",1234.56)->setCellValue("V2","2022-03,2022-07"); $s->setCellValue("A3","operasional")->setCellValue("B3",$argv[2]." kedua")->setCellValue("I3",10); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
         file, name]);
     await panel.getByLabel('File anggaran (XLSX, maksimal 5 MB)', { exact: true }).setInputFiles(file);
     await panel.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
     await expect(panel.getByText('2 rincian untuk Unit Inbox A', { exact: true })).toBeVisible();
     await expect(panel.getByRole('cell', { name: '1.234,56', exact: true })).toBeVisible();
+    await expect(panel.getByText('Pelaksanaan: 2022-03, 2022-07', { exact: true })).toBeVisible();
     const row = page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
     await expect(row).toHaveCount(0);
     await panel.screenshot({ path: info.outputPath('budget-import-preview.png') });
@@ -885,6 +892,7 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     await expect(review.getByRole('cell', { name: name + ' · #', exact: false })).toBeVisible();
     await expect(review.getByRole('cell', { name: name + ' kedua · #', exact: false })).toBeVisible();
     await expect(review.getByRole('cell', { name: '1.234,56', exact: true })).toBeVisible();
+    await expect(review.getByText('Pelaksanaan: 2022-03, 2022-07', { exact: true })).toBeVisible();
     await review.screenshot({ path: info.outputPath('budget-import-review.png') });
     page.once('dialog', dialog => dialog.accept());
     await review.getByRole('button', { name: /^Setujui \d+ rincian$/ }).click();
@@ -969,6 +977,13 @@ test('planning book reviews approved budget without closing or journal data', as
     await expect(workspace.getByText('Siklus belum closing atau telah dibuka kembali', { exact: true })).toBeVisible();
     await expect(page.locator('summary').filter({ hasText: /^Asumsi proyeksi kas/ })).toHaveCount(0);
     await expect(workspace.getByText('Proyeksi saldo akhir kas: 879,50 · 1 bulan saldo negatif (skenario anggaran).', { exact: true })).toBeVisible();
+    const activitySummary = workspace.locator('summary').filter({ hasText: /^Timeline program kerja · 1 rincian terjadwal$/ });
+    await expect(activitySummary).toBeVisible();
+    await activitySummary.click();
+    const activityTable = activitySummary.locator('..').getByRole('table');
+    await expect(activityTable.getByRole('cell', { name: '2037-03, 2037-07', exact: true })).toBeVisible();
+    await expect(activityTable).toContainText('Kegiatan uji');
+    await activitySummary.click();
     await expect(workspace.getByRole('heading', { name: 'Proyeksi kas bulanan berbasis anggaran', exact: true })).toBeVisible();
     const cashTable = workspace.locator('[aria-label="Isi bagian otomatis"]').locator('table').filter({ has: page.getByRole('columnheader', { name: 'Saldo akhir', exact: true }) });
     const january = cashTable.getByRole('row').filter({ has: page.getByRole('cell', { name: '2037-01', exact: true }) });

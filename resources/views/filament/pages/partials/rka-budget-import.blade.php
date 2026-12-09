@@ -33,13 +33,13 @@
                 <p class="text-xs text-gray-500">Maksimal 10 contoh; seluruh baris telah divalidasi.</p>
                 <div class="overflow-x-auto">
                     <table class="w-full text-sm">
-                        <thead><tr><th class="text-left">Uraian</th><th class="text-left">Kategori</th><th class="text-right">Nominal</th><th class="text-left">Bulanan</th></tr></thead>
+                        <thead><tr><th class="text-left">Uraian</th><th class="text-left">Kategori</th><th class="text-right">Nominal</th><th class="text-left">Bulanan / kegiatan</th></tr></thead>
                         <tbody>
                             @foreach($budgetImportPreview['sample'] as $row)
                                 <tr class="border-t dark:border-gray-600">
                                     <td class="p-1">{{ $row['name'] }}</td><td class="p-1">{{ $row['category'] }}</td>
                                     <td class="p-1 text-right whitespace-nowrap">{{ \App\Support\RkaDecimal::display($row['amount']) }}</td>
-                                    <td class="p-1">{{ $row['scheduled'] ? 'Lengkap' : 'Belum diisi' }}</td>
+                                    <td class="p-1">{{ $row['scheduled'] ? 'Lengkap' : 'Belum diisi' }}@if(!empty($row['activity_months']))<p class="text-xs">Pelaksanaan: {{ implode(', ',$row['activity_months']) }}</p>@endif</td>
                                 </tr>
                             @endforeach
                         </tbody>

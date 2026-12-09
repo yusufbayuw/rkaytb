@@ -39,6 +39,10 @@ class FinancialApprovalService
             if ($expected !== null && !hash_equals($expected, self::reviewFingerprint($locked,$cycle))) {
                 throw ValidationException::withMessages(['budget' => 'Draf atau klasifikasi berubah sejak ditampilkan. Periksa ulang sebelum menyetujui.']);
             }
+            if (array_key_exists(BudgetActivityPlan::KEY,$locked->metadata ?? []) &&
+                BudgetActivityPlan::read($cycle,$locked->metadata[BudgetActivityPlan::KEY]) === null) {
+                throw ValidationException::withMessages(['budget'=>'Jadwal kegiatan tidak valid. Koreksi draf sebelum menyetujui.']);
+            }
             $locked->update(['status' => 'approved', 'approved_by' => $reviewerId, 'approved_at' => now()]);
             $this->audit->record($locked->organization_id, $reviewerId, 'budget.approved', 'budget_line', $locked->id);
             return $locked;

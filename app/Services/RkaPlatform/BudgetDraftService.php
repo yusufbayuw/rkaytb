@@ -56,6 +56,8 @@ class BudgetDraftService
             'lineQuantity' => 'nullable|string|max:32',
             'lineUnitPrice' => 'nullable|string|max:32',
             'linePeriods' => 'array|max:24',
+            'lineActivityMode' => 'sometimes|in:none,budget,explicit',
+            'lineActivityMonths' => 'array|max:24',
         ])->validate();
         $category = trim($v['lineCategory']);
         if ($scope['restricted'] && !in_array($category, $scope['categories'], true)) {
@@ -65,12 +67,15 @@ class BudgetDraftService
             $v['lineQuantity'] ?? '', $v['lineUnitPrice'] ?? '');
         $detail = BudgetDetail::build($v + ['lineQuantity' => '', 'lineUnitPrice' => ''], $amount);
         $periods = BudgetPeriodPlan::normalize($cycle, $v['linePeriods'] ?? [], $amount);
+        $activity = BudgetActivityPlan::normalize($cycle,$v['lineActivityMode'] ?? 'none',$v['lineActivityMonths'] ?? [],$periods);
+        $metadata = $detail ? ['budget_detail'=>$detail] : [];
+        if ($activity !== null) $metadata[BudgetActivityPlan::KEY] = $activity;
         return [
             'unit_id' => $scope['unit_id'],
             'name' => trim($v['lineName']), 'category' => $category,
             'account_code' => ($account = trim($v['lineAccountCode'] ?? '')) === '' ? null : $account,
             'amount' => $amount, 'period_amounts' => $periods,
-            'metadata' => $detail ? ['budget_detail' => $detail] : null,
+            'metadata' => $metadata ?: null,
         ];
     }
 
@@ -126,6 +131,11 @@ class BudgetDraftService
             $metadata = $line->metadata ?? [];
             if (isset($row['metadata']['budget_detail'])) $metadata['budget_detail'] = $row['metadata']['budget_detail'];
             else unset($metadata['budget_detail']);
+            // Explicit timeline edit only; older service callers must not erase this metadata.
+            if (array_key_exists('lineActivityMode',$input)) {
+                if (isset($row['metadata'][BudgetActivityPlan::KEY])) $metadata[BudgetActivityPlan::KEY] = $row['metadata'][BudgetActivityPlan::KEY];
+                else unset($metadata[BudgetActivityPlan::KEY]);
+            }
             $row['metadata'] = $metadata ?: null;
             $previous = $line->only(['name','amount','account_code','period_amounts','metadata','created_by']);
             $line->fill($row);

@@ -38,6 +38,10 @@
                                 @if($detail['quantity'] !== '')
                                     <p>{{ $detail['quantity'] }} {{ $detail['measure'] }} × {{ $detail['unit_price'] }}</p>
                                 @endif
+                                @if(array_key_exists(\App\Services\RkaPlatform\BudgetActivityPlan::KEY,$line->metadata ?? []))
+                                    @php $activity = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycleCurrent,$line->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY]); @endphp
+                                    <p class="text-xs">Pelaksanaan: {{ $activity ? implode(', ',$activity) : 'Jadwal tidak valid' }}</p>
+                                @endif
                                 @if($schedule !== null)
                                     <details><summary class="cursor-pointer">Rencana bulanan</summary>
                                         @foreach($schedule as $month => $amount)

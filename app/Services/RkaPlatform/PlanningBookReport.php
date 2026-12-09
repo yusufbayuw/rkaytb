@@ -145,7 +145,7 @@ class PlanningBookReport
             $report['note'] .= ' '.$report['draft_notice'];
         }
         $data = [
-            'document_kind'=>'planning', 'reporting_schema_version'=>11,
+            'document_kind'=>'planning', 'reporting_schema_version'=>12,
             'organization_name'=>$org->name, 'brand_name'=>$org->brand_name ?: $org->name,
             'cycle_name'=>$cycle->name, 'organization_id'=>$org->id, 'cycle_id'=>$cycle->id,
             'currency'=>$org->currency, 'brand_color'=>$org->primary_color,
@@ -154,6 +154,9 @@ class PlanningBookReport
             'budgets'=>$budgets->map(function ($line) use ($draft) {
                 $row = $line->only(['unit_id','account_code','category','name','amount','period_amounts']);
                 $row['detail'] = BudgetDetail::effective($line->metadata, $line->amount);
+                if (array_key_exists(BudgetActivityPlan::KEY,$line->metadata ?? [])) {
+                    $row[BudgetActivityPlan::KEY] = $line->metadata[BudgetActivityPlan::KEY];
+                }
                 if ($draft) {
                     $row['approval_status'] = $line->status === 'approved' && $line->approved_by && $line->created_by &&
                         !$line->isMaker((int)$line->approved_by) ? 'Disetujui' : 'Belum disetujui';
@@ -181,6 +184,7 @@ class PlanningBookReport
         $data['financial_report']['note'] .= ' '.$history['note'];
         $cash = app(PlanningCashProjection::class)->build($cycle,$data);
         $data['financial_report']['cash_projection'] = $cash;
+        $data['financial_report']['program_timeline'] = app(ProgramTimeline::class)->build($cycle,$data + ['is_draft'=>$draft]);
         // Include approval identities and revision-sensitive source attributes even when totals are unchanged.
         $data['planning_source_hash'] = hash('sha256', json_encode([
             $data, $cycle->getAttributes(), $budgets->map->getAttributes()->all(),

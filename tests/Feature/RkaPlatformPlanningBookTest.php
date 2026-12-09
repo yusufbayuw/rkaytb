@@ -110,7 +110,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$cycle->fresh()->status);
         $this->assertSame(0,DB::table('rka_journal_lines')->count());
         $this->assertSame(0,DB::table('rka_cycle_closings')->count());
-        $this->assertSame(11,$s['reporting_schema_version']);
+        $this->assertSame(12,$s['reporting_schema_version']);
         $this->assertSame(1,$s['planning_version']);
         $this->assertNull($s['supersedes_book_id']);
         $this->assertArrayNotHasKey('closing',$s);
@@ -925,6 +925,110 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->invalid(fn ()=>$save($withoutSharing,true,'Alokasi internal'));
         $save($withoutSharing);
         $this->assertSame('719.50',$capture->capture($cycle)['financial_report']['cash_projection']['closing_balance']);
+    }
+
+
+    public function test_program_timeline_is_explicit_optional_and_frozen_in_all_book_formats(): void
+    {
+        $f=$this->fixture(true,true);
+        extract($f);
+        Membership::where('organization_id',$org->id)->where('user_id',$users['unit_manager']->id)->update(['unit_id'=>$unit->id]);
+        $drafts=app(\App\Services\RkaPlatform\BudgetDraftService::class);
+        $actor=$users['unit_manager']->id;
+        $input=['lineName'=>'Kegiatan lintas bulan','lineCategory'=>'COST','lineCalculationMode'=>'manual',
+            'lineAmount'=>'60.00','linePeriods'=>['2037-01'=>'60.00'],'lineActivityMode'=>'explicit',
+            'lineActivityMonths'=>['2037-07','2037-03']];
+        $page=Livewire::actingAs($users['unit_manager'])->test(RkaPlatformWorkspace::class)
+            ->set('lineName',$input['lineName'])->set('lineCategory','COST')->set('lineAmount','60')
+            ->set('linePeriods',$input['linePeriods'])->set('lineActivityMode','explicit')
+            ->set('lineActivityMonths',['2038-01'])->call('addBudget')->assertHasErrors('lineActivityMonths')
+            ->set('lineActivityMonths',$input['lineActivityMonths'])->call('addBudget')->assertHasNoErrors()
+            ->assertSet('lineActivityMode','none')->assertSet('lineActivityMonths',[]);
+        $line=BudgetLine::where('name',$input['lineName'])->sole();
+        $this->assertSame(['2037-03','2037-07'],$line->metadata['activity_months']);
+        $page->call('beginBudgetDraftEdit',$line->id)->assertSet('lineActivityMode','explicit')
+            ->assertSet('lineActivityMonths',['2037-03','2037-07'])
+            ->set('linePeriods',['2037-02'=>'60'])->call('addBudget')->assertHasNoErrors();
+        $line->refresh();
+        $this->assertSame('60.00',$line->period_amounts['2037-02']);
+        $this->assertSame(['2037-03','2037-07'],$line->metadata['activity_months']);
+        $copy=$drafts->create($cycle,$actor,array_replace($input,['lineName'=>'Kegiatan sesuai alokasi',
+            'lineActivityMode'=>'budget','linePeriods'=>['2037-04'=>'60']]));
+        $this->assertSame(['2037-04'],$copy->metadata['activity_months']);
+        // Older callers editing only financial fields keep the previously confirmed activity.
+        $plain=array_diff_key(array_replace($input,['lineName'=>$copy->name,'linePeriods'=>['2037-05'=>'60']]),array_flip(['lineActivityMode','lineActivityMonths']));
+        $copy=$drafts->update($cycle,$actor,$copy->id,$drafts::fingerprint($copy->fresh()),$plain);
+        $this->assertSame(['2037-04'],$copy->metadata['activity_months']);
+        $this->assertSame('60.00',$copy->period_amounts['2037-05']);
+        $zero=$drafts->create($cycle,$actor,array_replace($input,['lineName'=>'Kegiatan tanpa biaya','lineAmount'=>'0','linePeriods'=>[],
+            'lineActivityMonths'=>['2037-06']]));
+        $this->assertSame('0.00',$zero->amount);
+        $this->invalid(fn()=>$drafts->create($cycle,$actor,array_replace($input,['lineActivityMode'=>'budget','linePeriods'=>[]])));
+        $this->invalid(fn()=>$drafts->create($cycle,$actor,array_replace($input,['lineActivityMonths'=>['2037-03','2037-03']])));
+        $this->invalid(fn()=>$drafts->create($cycle,$actor,array_replace($input,['lineActivityMonths'=>[]])));
+        $capture=app(PlanningBookReport::class);
+        $draft=$capture->capture($cycle,false,true);
+        $this->assertSame(['scheduled'=>3,'missing'=>3,'invalid'=>0],$draft['financial_report']['program_timeline']['counts']);
+        $this->assertSame('Belum disetujui',$draft['financial_report']['program_timeline']['rows'][0]['approval']);
+        $approval=app(FinancialApprovalService::class);
+        $old=$approval::reviewFingerprint($zero->fresh(),$cycle->fresh());
+        $zero=$drafts->update($cycle,$actor,$zero->id,$drafts::fingerprint($zero->fresh()),
+            array_replace($input,['lineName'=>$zero->name,'lineAmount'=>'0','linePeriods'=>[],'lineActivityMonths'=>['2037-08']]));
+        $this->invalid(fn()=>$approval->approveBudget($zero,$users['finance']->id,$old));
+        foreach ([$line,$copy,$zero] as $item) $approval->approveBudget($item,$users['finance']->id);
+        $this->invalid(fn()=>$drafts->editable($cycle,$actor,$line->id));
+        $source=$capture->capture($cycle);
+        $timeline=$source['financial_report']['program_timeline'];
+        $this->assertSame(['scheduled'=>3,'missing'=>3,'invalid'=>0],$timeline['counts']);
+        $this->assertSame(['2037-03','2037-07'],$timeline['rows'][0]['months']);
+        $this->assertSame(['2037-04'],$timeline['rows'][1]['months']);
+        $this->assertSame(['2037-08'],$timeline['rows'][2]['months']);
+        $this->assertNull($timeline['rows'][0]['approval']);
+        $this->assertSame('370.50',$source['financial_report']['consolidated']['direct_expense']);
+        $book=$this->createBook($f,'Buku Timeline Program');
+        $svc=app(BookPublishingService::class);
+        $svc->saveSection($book->sections()->where('code','intro')->sole(),$users['editor']->id,'Timeline program kerja.');
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        config()->set('rka_platform.enable_official_publication',true);
+        $published=$svc->publish($book,$users['publisher']->id,$expected)->fresh();
+        $frozen=$published->snapshot;
+        $table=app(\App\Services\RkaPlatform\ProgramTimeline::class)->table($frozen);
+        $this->assertSame(['A · Unit A','COST','','Kegiatan lintas bulan','Direncanakan','','','X','','','','X','','','','',''],$table['rows'][0]);
+        $this->assertSame('2037-01',$table['headers'][5]);
+        $this->assertSame('2037-12',end($table['headers']));
+        $pdf=$this->bytes($published,'pdf');
+        $this->assertStringStartsWith('%PDF-',$pdf);
+        if (getenv('RKA_EXPORT_QA')==='1') {
+            $directory=base_path('.tools/export-qa');
+            if (!is_dir($directory)) mkdir($directory,0775,true);
+            file_put_contents($directory.'/program-timeline.pdf',$pdf);
+        }
+        $path=tempnam(sys_get_temp_dir(),'program-timeline-');
+        try {
+            file_put_contents($path,$this->bytes($published,'docx'));
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($path)===true);
+            $xml=$zip->getFromName('word/document.xml');
+            foreach (['Lampiran · Timeline program kerja','Timeline kegiatan','Kegiatan lintas bulan','Kegiatan tanpa biaya','2037-01','2037-12','X = rencana pelaksanaan'] as $needle)
+                $this->assertStringContainsString($needle,$xml);
+            $this->assertTrue((new \DOMDocument())->loadXML($xml));
+            $zip->close();
+            file_put_contents($path,$this->bytes($published,'xlsx'));
+            $xlsx=(new Xlsx())->load($path);
+            $sheet=$xlsx->getSheetByName('Timeline Kegiatan');
+            $this->assertNotNull($sheet);
+            foreach ($table['rows'] as $i=>$row) foreach ($row as $j=>$value)
+                $this->assertSame($value,(string)$sheet->getCell([$j+1,$i+2])->getValue());
+            $this->assertSame('F2',$sheet->getFreezePane());
+            $financial=$xlsx->getSheetByName('Rincian Anggaran');
+            $this->assertNotNull($financial);
+            $xlsx->disconnectWorksheets();
+        } finally { unlink($path); }
+        $oldSnapshot=$frozen;
+        $oldSnapshot['reporting_schema_version']=11;
+        $this->assertNull(app(\App\Services\RkaPlatform\ProgramTimeline::class)->table($oldSnapshot));
+        $this->assertSame([] ,app(\App\Services\RkaPlatform\ProgramTimeline::class)->printGroups($oldSnapshot));
+        $this->assertSame($frozen,$published->fresh()->snapshot);
     }
 
 }

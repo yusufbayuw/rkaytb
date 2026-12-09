@@ -18,6 +18,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class BudgetSpreadsheetImporter
 {
     private const HEADERS = ['Kategori', 'Uraian', 'Akun', 'Kelompok', 'Subkelompok', 'Satuan', 'Volume', 'Harga satuan', 'Nominal'];
+    private const ACTIVITY_HEADER = 'Jadwal kegiatan';
     private const MAX_ROWS = 500;
 
     public function __construct(private BudgetDraftService $drafts, private AuditTrail $audit) {}
@@ -31,11 +32,13 @@ class BudgetSpreadsheetImporter
             try {
                 $sheet = $book->getActiveSheet();
                 $sheet->setTitle('Anggaran');
-                $headers = [...self::HEADERS, ...$months];
+                $headers = [...self::HEADERS, ...$months, self::ACTIVITY_HEADER];
                 $sheet->fromArray([$headers], null, 'A1');
                 $last = Coordinate::stringFromColumnIndex(count($headers));
                 $sheet->getStyle('A1:'.$last.'1')->getFont()->setBold(true);
                 $sheet->getStyle('A:C')->getNumberFormat()->setFormatCode('@');
+                $sheet->getStyle($last.':'.$last)->getNumberFormat()->setFormatCode('@');
+                $sheet->getColumnDimension($last)->setWidth(32);
                 $sheet->freezePane('D2');
                 $sheet->getColumnDimension('B')->setWidth(42);
                 foreach (['A','C','D','E','F','G','H','I'] as $column) $sheet->getColumnDimension($column)->setWidth(22);
@@ -47,6 +50,7 @@ class BudgetSpreadsheetImporter
                     ['Isi Nominal ATAU Volume dan Harga satuan. Jika Nominal diisi bersama volume/harga, harus sama dengan hasil perhitungan.'],
                     ['Gunakan angka nonnegatif, tanpa rumus. Salin sebagai nilai; kode akun wajib teks agar nol di depan tidak hilang.'],
                     ['Bulan opsional. Jika diisi, jumlahnya harus sama dengan nominal; bulan lain dianggap nol.'],
+                    ['Jadwal kegiatan opsional: ANGGARAN untuk menyalin bulan alokasi positif, atau YYYY-MM,YYYY-MM untuk bulan pelaksanaan. Kosong berarti belum ditetapkan.'],
                     ['Kategori yang diperbolehkan:'],
                     ...array_map(fn ($category) => [$category], $scope['categories']),
                 ];
@@ -128,7 +132,7 @@ class BudgetSpreadsheetImporter
         $book = null;
         try {
             $info = collect($reader->listWorksheetInfo($file->getRealPath()))->firstWhere('worksheetName', 'Anggaran');
-            if (!$info || $info['totalRows'] > self::MAX_ROWS + 1 || $info['totalColumns'] > count($headers)) {
+            if (!$info || $info['totalRows'] > self::MAX_ROWS + 1 || $info['totalColumns'] > count($headers)+1) {
                 $this->fail('Gunakan lembar Anggaran dari template siklus ini (maksimal '.self::MAX_ROWS.' baris).');
             }
             $book = $reader->load($file->getRealPath());
@@ -138,6 +142,10 @@ class BudgetSpreadsheetImporter
                 $actual[] = trim((string) $sheet->getCell([$i + 1, 1])->getValue());
             }
             if ($actual !== $headers) $this->fail('Header tidak sesuai template siklus ini. Unduh kembali template.');
+            $optional = trim((string)$sheet->getCell([count($headers)+1,1])->getValue());
+            if ($optional !== '' && $optional !== self::ACTIVITY_HEADER) $this->fail('Kolom tambahan harus bernama Jadwal kegiatan.');
+            if ($optional === self::ACTIVITY_HEADER) $headers[] = self::ACTIVITY_HEADER;
+            elseif ($info['totalColumns'] > count($headers)) $this->fail('Kolom tambahan tanpa header tidak didukung.');
             $rows = [];
             for ($row = 2; $row <= $sheet->getHighestDataRow(); $row++) {
                 $values = [];
@@ -166,7 +174,8 @@ class BudgetSpreadsheetImporter
                         'lineName' => $name, 'lineCategory' => $category, 'lineAccountCode' => $account,
                         'lineGroup' => $group, 'lineSubgroup' => $subgroup, 'lineMeasure' => $measure,
                         'lineCalculationMode' => $mode, 'lineAmount' => $manual, 'lineQuantity' => $quantity,
-                        'lineUnitPrice' => $price, 'linePeriods' => array_combine($months, array_slice($values, count(self::HEADERS))),
+                        'lineUnitPrice' => $price, 'linePeriods' => array_combine($months, array_slice($values, count(self::HEADERS),count($months))),
+                        ...BudgetActivityPlan::fromCell($values[count(self::HEADERS)+count($months)] ?? ''),
                     ]);
                     if ($mode === 'quantity_price' && $manual !== '' && bccomp(RkaDecimal::input($manual, 'lineAmount'), $attrs['amount'], 2) !== 0) {
                         $this->fail('Nominal tidak sama dengan volume × harga satuan.');
@@ -223,6 +232,7 @@ class BudgetSpreadsheetImporter
             'sample' => array_map(fn ($row) => [
                 'name' => $row['name'], 'category' => $row['category'], 'amount' => $row['amount'],
                 'scheduled' => $row['period_amounts'] !== null,
+                'activity_months' => $row['metadata'][BudgetActivityPlan::KEY] ?? null,
             ], array_slice($rows, 0, 10)),
             'fingerprint' => hash('sha256', json_encode([$cycle->organization_id, $cycle->id, $actor, $scope['unit_id'], $rows], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)),
         ];

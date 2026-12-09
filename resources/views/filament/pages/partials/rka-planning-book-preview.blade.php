@@ -34,6 +34,28 @@
             </tbody>
         </table>
     </div>
+    @if(isset($report['program_timeline']))
+        @php $program = $report['program_timeline']; @endphp
+        <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+            <summary class="cursor-pointer text-sm font-medium">Timeline program kerja · {{ $program['counts']['scheduled'] }} rincian terjadwal</summary>
+            <p class="mt-2 text-xs text-gray-500">{{ $program['notice'] }}</p>
+            @if($program['rows'])
+                <div class="mt-2 min-w-0 max-w-full max-h-96 overflow-auto" tabindex="0" aria-label="Seluruh jadwal kegiatan">
+                    <table class="w-full text-sm">
+                        <thead><tr><th class="p-1 text-left">Unit / kegiatan</th><th class="p-1 text-left">Bulan pelaksanaan</th></tr></thead>
+                        <tbody>
+                            @foreach($program['rows'] as $activity)
+                                <tr class="border-t dark:border-gray-600">
+                                    <td class="p-1">{{ $activity['unit'] }}<p class="text-xs">{{ $activity['name'] }}</p></td>
+                                    <td class="p-1">{{ $activity['months'] ? implode(', ',$activity['months']) : $activity['status'] }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        </details>
+    @endif
     @if(isset($report['cash_projection']))
         @php $cash = $report['cash_projection']; @endphp
         @if($cash['status'] === 'available')

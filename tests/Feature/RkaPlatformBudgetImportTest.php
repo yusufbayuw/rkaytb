@@ -39,13 +39,13 @@ class RkaPlatformBudgetImportTest extends TestCase
         return compact('org','a','b','cycle','manager','finance','guest');
     }
 
-    private function file(array $rows): UploadedFile
+    private function file(array $rows,bool $activity=false): UploadedFile
     {
         $book = new Spreadsheet();
         $sheet = $book->getActiveSheet();
         $sheet->setTitle('Anggaran');
         $sheet->fromArray([['Kategori','Uraian','Akun','Kelompok','Subkelompok','Satuan','Volume','Harga satuan','Nominal',
-            ...array_map(fn ($i) => sprintf('2037-%02d', $i), range(1,12))]], null, 'A1');
+            ...array_map(fn ($i) => sprintf('2037-%02d', $i), range(1,12)),...($activity ? ['Jadwal kegiatan'] : [])]], null, 'A1');
         foreach ($rows as $i => $row) {
             foreach ($row as $j => $value) {
                 if ($value !== null) $sheet->setCellValueExplicit([$j+1,$i+2], (string)$value,
@@ -151,6 +151,7 @@ class RkaPlatformBudgetImportTest extends TestCase
             $sheet = $book->getSheetByName('Anggaran');
             $this->assertSame('2037-01',$sheet->getCell('J1')->getValue());
             $this->assertSame('2037-12',$sheet->getCell('U1')->getValue());
+            $this->assertSame('Jadwal kegiatan',$sheet->getCell('V1')->getValue());
             $this->assertNotNull($book->getSheetByName('Panduan'));
             $sheet->setCellValue('A2','COST')->setCellValue('B2','Template row')->setCellValueExplicit('C2','0001',DataType::TYPE_STRING)->setCellValue('I2',10);
             (new XlsxWriter($book))->save($path);
@@ -236,6 +237,48 @@ class RkaPlatformBudgetImportTest extends TestCase
         $this->invalid(fn () => $review->approve($cycle,$finance->id,$a->id,$next['fingerprint']));
         $this->assertSame(500,BudgetLine::where('status','approved')->count());
         $this->assertSame(500,DB::table('rka_audit_events')->where('action','budget.approved')->count());
+    }
+
+
+    public function test_optional_activity_import_is_independent_of_cash_schedule_and_keeps_duplicate_protection(): void
+    {
+        extract($this->fixture());
+        $svc=app(BudgetSpreadsheetImporter::class);
+        $row=fn ($name,$amount,$months,$activity)=>[
+            'COST',$name,'0042','','','','','',$amount,...array_pad($months,12,''),$activity,
+        ];
+        $rows=[
+            $row('Market Day','100',['100'],'2037-03,2037-07'),
+            $row('Rapat','50',['0','50'],'ANGGARAN'),
+            $row('Program sukarela','0',[],'2037-05'),
+        ];
+        $file=$this->file($rows,true);
+        $preview=$svc->preview($cycle,$manager->id,null,$file);
+        $this->assertSame(['2037-03','2037-07'],$preview['sample'][0]['activity_months']);
+        $this->assertSame(['2037-02'],$preview['sample'][1]['activity_months']);
+        $this->assertSame(['2037-05'],$preview['sample'][2]['activity_months']);
+        foreach (['2038-01','2037-03,2037-03','2037-13','ANGGARAN'] as $bad) {
+            $this->invalid(fn()=>$svc->preview($cycle,$manager->id,null,$this->file([$row('Salah','10',[],$bad)],true)));
+        }
+        $changed=$rows;
+        $changed[0][21]='2037-04';
+        $this->invalid(fn()=>$svc->commit($cycle,$manager->id,null,$this->file($changed,true),$preview['fingerprint']));
+        $this->assertSame(0,BudgetLine::count());
+        $this->assertSame(3,$svc->commit($cycle,$manager->id,null,$file,$preview['fingerprint']));
+        $market=BudgetLine::where('name','Market Day')->sole();
+        $this->assertSame('100.00',$market->period_amounts['2037-01']);
+        $this->assertSame('0.00',$market->period_amounts['2037-03']);
+        $this->assertSame(['2037-03','2037-07'],$market->metadata['activity_months']);
+        $this->assertSame('0.00',BudgetLine::where('name','Program sukarela')->sole()->amount);
+        // Timeline is not a reason to add the same financial leaf again.
+        $this->invalid(fn()=>$svc->preview($cycle,$manager->id,null,$this->file($changed,true)));
+        $review=app(\App\Services\RkaPlatform\BudgetImportReview::class);
+        $pending=$review->preview($cycle,$finance->id,$a->id);
+        Livewire::actingAs($finance)->test(RkaPlatformWorkspace::class)->call('focusBudgetImportReview',$a->id)
+            ->assertSee('Pelaksanaan: 2037-03, 2037-07');
+        $this->assertSame(3,$review->approve($cycle,$finance->id,$a->id,$pending['fingerprint']));
+        $this->assertSame(['2037-03','2037-07'],$market->fresh()->metadata['activity_months']);
+        $this->assertSame(3,BudgetLine::where('status','approved')->count());
     }
 
 }
