@@ -32,7 +32,27 @@ npm ci
 npm run build
 ```
 
-`rka:install` meminta nama, email, dan kata sandi administrator minimal 12 karakter. Perintah menyiapkan dua pengaturan teknis bernilai false, tanpa organisasi atau akun contoh. Pengulangan tidak mengubah administrator yang sudah ada dan tidak menaikkan hak akses akun biasa.
+`rka:install` meminta nama, email, dan kata sandi administrator minimal 12 karakter serta menyiapkan pengaturan teknis dan permission. Pengulangan tidak mengubah administrator yang sudah ada dan tidak menaikkan hak akses akun biasa.
+
+### Data demo untuk latihan/UAT
+
+Pada instalasi interaktif di environment `local`, `testing`, atau `staging`, perintah yang sama menanyakan **Isi data demo lengkap untuk UAT?** Pilih yes untuk mengisi data sintetis, atau no (default) untuk instalasi tanpa contoh. Pilih kata sandi demo bersama minimal 12 karakter, sebaiknya berbeda dari kata sandi superadmin. Tidak ada kata sandi bawaan atau akun demo pada instalasi produksi. Opsi `php artisan rka:install --demo` memilih mode demo secara eksplisit, tetapi bukan perintah baru.
+
+Gunakan database baru yang benar-benar terpisah. Installer menolak mode demo di produksi atau pada database yang sudah memiliki data bisnis/pengguna selain administrator instalasi. Pengulangan demo tidak menambah, mengatur ulang, atau mengganti data yang sudah dibuat.
+
+Data contoh berlabel DEMO: Yayasan, TK, SD, SMP, SMA, Universitas; satu siklus historis closed dan satu siklus aktif; kategori/akun, anggaran bulanan, sharing dan persetujuan unit, revisi kegiatan, jurnal seimbang, rekonsiliasi, Monev, narasi dan Buku RKA. Angka sepenuhnya sintetis dan bukan anggaran/jurnal resmi YTB. Master unit dan akun legacy tersedia; nominal anggaran tidak disalin lagi ke modul legacy. Publikasi resmi tetap memakai pengaturan existing; installer tidak mengaktifkan flag publikasi atau pengiriman email.
+
+Akun demo menggunakan domain `@rka-demo.example.test`. Masuk ke `/admin/login` dengan kata sandi demo yang Anda pilih:
+
+| Role | Awalan email |
+|---|---|
+| Pemilik organisasi / admin organisasi | owner / admin |
+| Penyusun / pemeriksa keuangan | finance / finance-review |
+| Pemeriksa narasi / editor / penerbit | reviewer / editor / publisher |
+| Kontributor | contributor |
+| Penanggung jawab unit | unit-yayasan, unit-tk, unit-sd, unit-smp, unit-sma, unit-univ |
+
+Contoh: `finance-review@rka-demo.example.test`. Superadmin menggunakan email dan kata sandi instalasi sendiri. Buka Workspace RKA, pilih siklus aktif dan gunakan Tugas Saya sesuai role. Untuk memeriksa snapshot historis dan Monev closed, pilih tahun sebelumnya. Akun demo bukan akun fixture browser.
 
 Buka `/admin/login` pada alamat Herd, atau jalankan `php artisan serve`. Administrator dapat membuat unit lama untuk modul legacy dan membuat organisasi serta membership sendiri melalui Workspace RKA. Anggota Workspace tidak wajib memiliki unit legacy.
 
@@ -47,7 +67,7 @@ npm run test:browser
 
 PHPUnit memakai SQLite memory secara default. Untuk MySQL, gunakan database **khusus tes** bernama `rka_test`, lalu set `DB_CONNECTION=mysql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE=rka_test`, `DB_USERNAME`, dan `DB_PASSWORD` pada environment proses pengujian. Suite migrasi memang menghapus dan membangun ulang database tes yang dibatasi tersebut.
 
-Pengujian browser memakai `.tools/rka_browser.sqlite`, cache file persisten, environment `browser-testing`, dan server sementara port 8771. Runner membangun ulang hanya database browser ini. Akun contoh dibuat hanya oleh `BrowserTestSeeder` yang menolak database dan environment lain. Jangan gunakan akun fixture pada instalasi aplikasi.
+Pengujian browser memakai `.tools/rka_browser.sqlite`, cache file persisten, environment `browser-testing`, dan server sementara port 8771. Runner membangun ulang hanya database browser ini. Akun fixture pengujian otomatis dibuat oleh `BrowserTestSeeder` yang menolak database dan environment lain. Jangan gunakan akun fixture pada instalasi aplikasi; gunakan mode demo `rka:install` di database non-produksi terpisah untuk UAT.
 
 Untuk menyimpan contoh ekspor panjang bagi QA:
 

@@ -40,7 +40,7 @@ cd "$RKA_ROOT"
 "$RKA_PHP" "$RKA_COMPOSER" check-platform-reqs --no-dev
 ```
 
-Hanya pada instalasi pertama dengan key kosong, jalankan `php artisan key:generate` memakai PHP 8.4 di atas. Akun administrator dibuat melalui `php artisan rka:install` sesudah migrasi, dengan kata sandi pilihan sendiri. Jangan membuat key baru ketika upgrade.
+Hanya pada instalasi pertama dengan key kosong, jalankan `php artisan key:generate` memakai PHP 8.4 di atas. Akun administrator dibuat melalui `php artisan rka:install` sesudah migrasi, dengan kata sandi pilihan sendiri. Jangan membuat key baru ketika upgrade. Mode demo pada `rka:install` ditolak di production; jalankan UAT demo pada database dan environment staging yang terisolasi, bukan dengan mengubah APP_ENV situs produksi.
 
 Dalam jendela pemeliharaan, arahkan situs ke release baru setelah kode, dependensi, konfigurasi, dan aset siap. Jika situs lama sudah berjalan, aktifkan maintenance mode sebelum perpindahan. Gunakan PHP yang sama untuk seluruh perintah:
 
