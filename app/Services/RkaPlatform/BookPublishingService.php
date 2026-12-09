@@ -133,7 +133,7 @@ class BookPublishingService
                     ->where('kind', 'planning')->where('status', 'published')->orderByDesc('id')->get()
                     ->sortByDesc(fn ($item) => (int) ($item->snapshot['planning_version'] ?? 0))->first();
                 $snapshot = $plan + [
-                    'reporting_schema_version' => 13, 'document_kind' => 'planning',
+                    'reporting_schema_version' => 14, 'document_kind' => 'planning',
                     'planning_version' => (int) ($prior?->snapshot['planning_version'] ?? 0) + 1,
                     'supersedes_book_id' => $prior?->id, 'template_id' => $book->template_id, 'title' => $book->title,
                     'sections' => $this->sectionSnapshot($sections),
@@ -222,8 +222,12 @@ class BookPublishingService
 
     private function freeze(Book $book, int $actor, array $snapshot): Book
     {
+        $issued = now();
+        if (($snapshot['document_kind'] ?? '') === 'planning' && ($snapshot['reporting_schema_version'] ?? 0)>=14) {
+            $snapshot['publication_record'] = ['issued_at'=>$issued->toIso8601String(),'book_id'=>$book->id];
+        }
         $snapshot['sha256'] = self::snapshotHash($snapshot);
-        $book->update(['snapshot' => $snapshot, 'status' => 'published', 'published_at' => now(), 'approved_by' => $actor]);
+        $book->update(['snapshot' => $snapshot, 'status' => 'published', 'published_at' => $issued, 'approved_by' => $actor]);
         $this->audit->record($book->organization_id, $actor, 'book.published', 'book', $book->id,
             ['sha256' => $snapshot['sha256'], 'kind' => $book->kind]);
         return $book;

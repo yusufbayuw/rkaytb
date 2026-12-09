@@ -116,6 +116,50 @@ class BookAutoContentService
         return null;
     }
 
+    /** Presentation-only executive summary; use the same frozen financial facts as the detailed tables. */
+    public function executiveSummary(array $snapshot): ?array
+    {
+        if (($snapshot['document_kind'] ?? '') !== 'planning' || ($snapshot['reporting_schema_version'] ?? 0)<14) return null;
+        $report = $snapshot['financial_report'];
+        $con = $report['consolidated'];
+        $split = array_key_exists('investment',$con);
+        $cash = $report['cash_projection'];
+        $hasBudget = $report['budget_count']>0;
+        $amount = fn ($key) => $hasBudget ? $con[$key] : '';
+        $rows = [
+            ['Pendapatan anggaran',$amount('income')],
+            ['Beban rencana (sharing sesuai kebijakan)',$amount('expense')],
+            [$split ? 'Surplus/(Defisit) sebelum investasi' : 'Surplus/(Defisit) rencana',$amount('surplus')],
+            ['Surplus tanpa kategori pendapatan pengecualian',$amount('surplus_without_excluded_income')],
+            ...($split ? [
+                ['Anggaran investasi',$amount('investment')],
+                ['Selisih setelah investasi (bukan saldo kas)',$amount('balance_after_investment')],
+            ] : []),
+            ...(($cash['status'] ?? '')==='available' ? [['Proyeksi saldo akhir kas',$cash['closing_balance']]] : []),
+        ];
+        return [
+            'title'=>'Ringkasan eksekutif keuangan','headers'=>['Indikator rencana','Nominal ('.$snapshot['currency'].')'],
+            'rows'=>$rows,'money_columns'=>[1],'subtotal_rows'=>$split ? [2,5] : [2],'widths'=>[68,32],
+            'notice'=>!empty($snapshot['is_draft'])
+                ? 'DRAF - BELUM DISAHKAN. Ringkasan dari anggaran tersimpan, termasuk draf; bukan realisasi.'
+                : 'Ringkasan dari anggaran perencanaan yang diterbitkan, bukan realisasi atau laporan konsolidasi akuntansi.',
+            'coverage'=>[
+                ($hasBudget ? $report['budget_count'].' rincian anggaran; '.$report['missing_schedule_count'].' tanpa alokasi bulanan.'
+                    : 'Belum ada rincian anggaran; nominal tidak ditampilkan.'),
+                $split ? 'Investasi disajikan terpisah dari biaya.' : 'Investasi belum dipisahkan dalam profil anggaran.',
+                'Proyeksi kas: '.(($cash['status'] ?? '')==='available'
+                    ? $cash['deficit_months'].' bulan dengan saldo akhir negatif; skenario kas berbasis anggaran.'
+                    : ($cash['message'] ?? 'Belum tersedia.')),
+                'Timeline: '.$report['program_timeline']['counts']['scheduled'].' rincian dengan jadwal kegiatan.',
+                'Narasi: '.$snapshot['verified_narratives']['counts']['included'].' dari '.$snapshot['verified_narratives']['counts']['instances'].
+                    ' pertanyaan terverifikasi; '.$snapshot['verified_narratives']['counts']['unavailable'].' belum tersedia/berkonflik; '.
+                    $snapshot['verified_narratives']['counts']['invalid'].' sumber tidak valid.',
+                'Ringkasan ini tidak menggantikan narasi kebijakan, keputusan organ, atau laporan realisasi.',
+            ],
+            'scope'=>$report['note'],
+        ];
+    }
+
     /** Print the wide financial report in readable groups; the workbook keeps all columns. */
     public function printTables(string $type, array $snapshot): array
     {

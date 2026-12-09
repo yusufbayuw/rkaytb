@@ -147,7 +147,7 @@ class PlanningBookReport
         $narratives = app(VerifiedBookNarratives::class)->capture($cycle,$units,$syntheses,$lock);
         $included = array_column($narratives['rows'],'synthesis_id');
         $data = [
-            'document_kind'=>'planning', 'reporting_schema_version'=>13,
+            'document_kind'=>'planning', 'reporting_schema_version'=>14,
             'organization_name'=>$org->name, 'brand_name'=>$org->brand_name ?: $org->name,
             'cycle_name'=>$cycle->name, 'organization_id'=>$org->id, 'cycle_id'=>$cycle->id,
             'currency'=>$org->currency, 'brand_color'=>$org->primary_color,
