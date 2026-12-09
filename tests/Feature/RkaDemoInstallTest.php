@@ -66,6 +66,8 @@ class RkaDemoInstallTest extends TestCase
             $this->assertTrue($user->canAccessPanel(\Filament\Facades\Filament::getPanel('admin')));
             $this->assertNotEmpty($inbox->forCycle($org->id,$current->id,$user->id),$login.' must have a task');
         }
+        // Backend MySQL jobs do not build Vite assets; the browser job still does.
+        $this->withoutVite();
         // Verify the chosen password and Workspace access for every seeded role/account.
         foreach (User::where('email','like','%'.DemoSeeder::DOMAIN)->get() as $user) {
             $this->assertTrue(Auth::guard('web')->attempt(['email'=>$user->email,'password'=>'demo-test-password']));
