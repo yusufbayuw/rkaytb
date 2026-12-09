@@ -1674,7 +1674,13 @@
             <div class="rounded-lg border border-red-400 p-4 text-sm text-red-700 dark:text-red-300">
                 <strong>Periksa isian:</strong>
                 <ul class="list-disc ml-5">
-                    @foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach
+                    @foreach($errors->getMessages() as $field => $messages)
+                        @if($field === 'budgetFile' && count($messages) > 1)
+                            <li>{{ count($messages) }} baris impor perlu diperbaiki. Lihat daftar di bagian Impor anggaran dari Excel.</li>
+                        @else
+                            @foreach($messages as $error)<li>{{ $error }}</li>@endforeach
+                        @endif
+                    @endforeach
                 </ul>
             </div>
         @endif

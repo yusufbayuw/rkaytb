@@ -147,29 +147,30 @@ class BudgetSpreadsheetImporter
             if ($optional === self::ACTIVITY_HEADER) $headers[] = self::ACTIVITY_HEADER;
             elseif ($info['totalColumns'] > count($headers)) $this->fail('Kolom tambahan tanpa header tidak didukung.');
             $rows = [];
+            $rowErrors = [];
             for ($row = 2; $row <= $sheet->getHighestDataRow(); $row++) {
-                $values = [];
-                foreach ($headers as $i => $header) {
-                    $cell = $sheet->getCell([$i + 1, $row]);
-                    if ($cell->getDataType() === DataType::TYPE_FORMULA || $cell->getDataType() === DataType::TYPE_ERROR) {
-                        $this->fail('Baris '.$row.': gunakan nilai, bukan rumus/error Excel.');
-                    }
-                    $value = $cell->getValue();
-                    if ($value !== null && !is_scalar($value)) $this->fail('Baris '.$row.': nilai sel tidak didukung.');
-                    if ($i === 2 && $value !== null && !is_string($value)) $this->fail('Baris '.$row.': kode akun harus berupa teks.');
-                    if (is_float($value) || is_int($value)) {
-                        // XLSX numeric cells cannot reliably preserve more than 15 significant digits.
-                        $value = json_encode($value, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
-                        if (strlen(ltrim(str_replace(['.', '-'], '', $value), '0')) > 15) {
-                            $this->fail('Baris '.$row.': angka presisi tinggi harus ditulis sebagai teks desimal.');
-                        }
-                    }
-                    $values[] = trim((string) ($value ?? ''));
-                }
-                if (!array_filter($values, fn ($value) => $value !== '')) continue;
-                [$category, $name, $account, $group, $subgroup, $measure, $quantity, $price, $manual] = $values;
-                $mode = $quantity !== '' || $price !== '' ? 'quantity_price' : 'manual';
                 try {
+                    $values = [];
+                    foreach ($headers as $i => $header) {
+                        $cell = $sheet->getCell([$i + 1, $row]);
+                        if ($cell->getDataType() === DataType::TYPE_FORMULA || $cell->getDataType() === DataType::TYPE_ERROR) {
+                            $this->fail('Gunakan nilai, bukan rumus/error Excel.');
+                        }
+                        $value = $cell->getValue();
+                        if ($value !== null && !is_scalar($value)) $this->fail('Nilai sel tidak didukung.');
+                        if ($i === 2 && $value !== null && !is_string($value)) $this->fail('Kode akun harus berupa teks.');
+                        if (is_float($value) || is_int($value)) {
+                            // XLSX numeric cells cannot reliably preserve more than 15 significant digits.
+                            $value = json_encode($value, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+                            if (strlen(ltrim(str_replace(['.', '-'], '', $value), '0')) > 15) {
+                                $this->fail('Angka presisi tinggi harus ditulis sebagai teks desimal.');
+                            }
+                        }
+                        $values[] = trim((string) ($value ?? ''));
+                    }
+                    if (!array_filter($values, fn ($value) => $value !== '')) continue;
+                    [$category, $name, $account, $group, $subgroup, $measure, $quantity, $price, $manual] = $values;
+                    $mode = $quantity !== '' || $price !== '' ? 'quantity_price' : 'manual';
                     $attrs = $this->drafts->normalize($cycle, $scope, [
                         'lineName' => $name, 'lineCategory' => $category, 'lineAccountCode' => $account,
                         'lineGroup' => $group, 'lineSubgroup' => $subgroup, 'lineMeasure' => $measure,
@@ -180,10 +181,13 @@ class BudgetSpreadsheetImporter
                     if ($mode === 'quantity_price' && $manual !== '' && bccomp(RkaDecimal::input($manual, 'lineAmount'), $attrs['amount'], 2) !== 0) {
                         $this->fail('Nominal tidak sama dengan volume × harga satuan.');
                     }
+                    $rows[] = $attrs;
                 } catch (ValidationException $e) {
-                    $this->fail('Baris '.$row.': '.collect($e->errors())->flatten()->first());
+                    $rowErrors[] = 'Baris '.$row.': '.collect($e->errors())->flatten()->first();
                 }
-                $rows[] = $attrs;
+            }
+            if ($rowErrors) {
+                throw ValidationException::withMessages(['budgetFile' => $rowErrors]);
             }
             if (!$rows) $this->fail('Belum ada rincian anggaran pada lembar Anggaran.');
             return $rows;

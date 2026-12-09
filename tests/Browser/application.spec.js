@@ -894,8 +894,21 @@ test('budget XLSX template previews and imports only confirmed drafts', async ({
     execFileSync(process.env.PHP_BINARY || 'php', ['-r',
         'require "vendor/autoload.php"; $w=(new PhpOffice\\PhpSpreadsheet\\Reader\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("A2","operasional")->setCellValue("B2",$argv[2])->setCellValue("G2",2)->setCellValue("H2",617.28)->setCellValue("J2",1234.56)->setCellValue("V2","2022-03,2022-07"); $s->setCellValue("A3","operasional")->setCellValue("B3",$argv[2]." kedua")->setCellValue("I3",10); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
         file, name]);
+    const invalidFile = info.outputPath('anggaran-import-invalid.xlsx');
+    fs.copyFileSync(file, invalidFile);
+    execFileSync(process.env.PHP_BINARY || 'php', ['-r',
+        'require "vendor/autoload.php"; $w=(new PhpOffice\\PhpSpreadsheet\\Reader\\Xlsx())->load($argv[1]); $s=$w->getSheetByName("Anggaran"); $s->setCellValue("J2",1); $s->setCellValue("A3","invalid-category"); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        invalidFile]);
+    await panel.getByLabel('File anggaran (XLSX, maksimal 5 MB)', { exact: true }).setInputFiles(invalidFile);
+    await panel.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
+    await expect(panel.getByText('2 baris perlu diperbaiki. Tidak ada rincian yang diimpor.', { exact: true })).toBeVisible();
+    const errors = panel.getByRole('list', { name: 'Daftar baris bermasalah', exact: true });
+    await expect(errors).toContainText('Baris 2: Total rencana bulanan harus sama dengan nominal anggaran.');
+    await expect(errors).toContainText('Baris 3: Pilih kategori anggaran yang telah ditetapkan keuangan.');
+    await expect(panel.getByRole('button', { name: 'Impor sebagai draf', exact: true })).toHaveCount(0);
     await panel.getByLabel('File anggaran (XLSX, maksimal 5 MB)', { exact: true }).setInputFiles(file);
     await panel.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
+    await expect(errors).toHaveCount(0);
     await expect(panel.getByText('2 rincian untuk Unit Inbox A', { exact: true })).toBeVisible();
     await expect(panel.getByRole('cell', { name: '1.234,56', exact: true })).toBeVisible();
     await expect(panel.getByText('Pelaksanaan: 2022-03, 2022-07', { exact: true })).toBeVisible();

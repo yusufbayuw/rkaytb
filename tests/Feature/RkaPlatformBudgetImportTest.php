@@ -138,6 +138,53 @@ class RkaPlatformBudgetImportTest extends TestCase
         $this->assertSame(0,BudgetLine::count());
     }
 
+    public function test_import_reports_all_invalid_rows_in_one_preview_without_partial_writes(): void
+    {
+        extract($this->fixture());
+        $svc = app(BudgetSpreadsheetImporter::class);
+        $valid = ['COST','Valid line','0001','','','','','','10'];
+        $clean = $this->file([$valid]);
+        $summary = $svc->preview($cycle,$manager->id,null,$clean);
+        $bad = $this->file([
+            $valid,
+            ['COST','Wrong monthly','','','','','','','10','9'],
+            ['UNKNOWN','Wrong category','','','','','','','10'],
+            ['COST','Formula','','','','','','','=1+1'],
+            ['COST','Mismatch','','','','','2','5','11'],
+        ]);
+        $expected = [
+            'Baris 3: Total rencana bulanan harus sama dengan nominal anggaran.',
+            'Baris 4: Pilih kategori anggaran yang telah ditetapkan keuangan.',
+            'Baris 5: Gunakan nilai, bukan rumus/error Excel.',
+            'Baris 6: Nominal tidak sama dengan volume × harga satuan.',
+        ];
+        $before = DB::table('rka_audit_events')->count();
+        foreach ([
+            fn () => $svc->preview($cycle,$manager->id,null,$bad),
+            fn () => $svc->commit($cycle,$manager->id,null,$bad,$summary['fingerprint']),
+            fn () => $svc->preview($cycle,$finance->id,$a->id,$bad),
+        ] as $operation) {
+            try {
+                $operation();
+                $this->fail('Invalid import must be rejected.');
+            } catch (ValidationException $e) {
+                $this->assertSame($expected,$e->errors()['budgetFile']);
+            }
+        }
+        $page = Livewire::actingAs($manager)->test(RkaPlatformWorkspace::class)
+            ->set('budgetFile',$clean)->call('previewBudgetImport')->assertHasNoErrors()
+            ->set('budgetFile',$bad)->call('previewBudgetImport')->assertHasErrors(['budgetFile'])
+            ->assertSet('budgetImportPreview',[])
+            ->assertSee('4 baris perlu diperbaiki. Tidak ada rincian yang diimpor.');
+        foreach ($expected as $message) $page->assertSee($message);
+        $this->assertSame(0,BudgetLine::count());
+        $this->assertSame($before,DB::table('rka_audit_events')->count());
+        $page->set('budgetFile',$clean)->call('previewBudgetImport')->assertHasNoErrors()
+            ->call('commitBudgetImport')->assertHasNoErrors();
+        $this->assertSame(1,BudgetLine::count());
+        $this->assertSame('draft',BudgetLine::sole()->status);
+    }
+
     public function test_generated_template_has_cycle_headers_and_is_readable_by_importer(): void
     {
         extract($this->fixture());
