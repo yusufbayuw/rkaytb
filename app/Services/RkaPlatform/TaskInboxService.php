@@ -2,13 +2,14 @@
 
 namespace App\Services\RkaPlatform;
 
-use App\Models\RkaPlatform\{Answer, ApprovalRequest, BookSection, BudgetLine, BudgetRevision, Cycle, EvidenceRecord, Invitation, Membership, QuestionInstance, SharedPool, Synthesis, Unit};
+use App\Models\RkaPlatform\{Answer, ApprovalRequest, Book, BudgetLine, BudgetRevision, Cycle, EvidenceRecord, Invitation, Membership, QuestionInstance, SharedPool, Synthesis, Unit};
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /** Read-only, tenant-scoped tasks. A task never grants a permission or an approval. */
 class TaskInboxService
 {
-    public function forCycle(int $org, int $cycle, int $user): array
+    public function forCycle(int $org, int $cycle, int $user, ?string $planningHash = null, bool $includeBookTasks = true): array
     {
         $member = Membership::where('organization_id', $org)->where('user_id', $user)
             ->where('active', true)->first();
@@ -120,13 +121,53 @@ class TaskInboxService
             }
         }
 
-        if ($reviewer) {
-            foreach (BookSection::where('status','review')->where('last_edited_by','!=',$user)
-                ->whereHas('book', fn ($q) => $q->where('organization_id',$org)
-                    ->where('cycle_id',$cycle)->where('status','draft'))
-                ->limit(25)->get() as $section) {
-                $add('book:'.$section->id, 'Periksa bagian Buku RKA', $section->title,
-                    'book', $section->id);
+        $editor = (bool)array_intersect($roles,['owner','admin','editor']);
+        $publisher = (bool)array_intersect($roles,['owner','publisher']);
+        if ($includeBookTasks && ($editor || $reviewer || $publisher)) {
+            // Only draft books; no loading published snapshots or unrelated tenant data.
+            $books = Book::where('organization_id',$org)->where('cycle_id',$cycle)
+                ->where('status','draft')->with('sections')->orderBy('id')->get();
+            // Null = not resolved by caller; empty string = source currently blocked.
+            // At most one strict capture per cycle/inbox, not one per section or book.
+            if ($planningHash === null && $books->contains(fn ($book) => $book->kind === 'planning') &&
+                ($reviewer || ($publisher && config('rka_platform.enable_official_publication',false)))) {
+                try {
+                    $planningHash = app(PlanningBookReport::class)->capture($currentCycle)['planning_source_hash'];
+                } catch (ValidationException) {
+                    $planningHash = '';
+                }
+            }
+            $bookTasks = 0;
+            foreach ($books as $book) {
+                foreach ($book->sections as $section) {
+                    if ($bookTasks >= 25) break 2;
+                    $narrative = ($section->block_type ?? 'narrative') === 'narrative';
+                    $blank = $narrative && trim((string)$section->content) === '';
+                    $plan = $book->kind === 'planning';
+                    $detail = $book->title.' · '.$section->title;
+                    // Existing draft narrative can be edited, even while finance is not ready.
+                    if ($editor && $narrative && ($section->status === 'draft' ||
+                        ($section->required && $blank && ($plan || $section->status !== 'approved')))) {
+                        $add('book-edit:'.$section->id,'Lengkapi narasi Buku RKA',$detail,'book_section',$section->id);
+                        $bookTasks++;
+                        continue;
+                    }
+                    if (!$reviewer || (int)$section->last_edited_by === $user ||
+                        ($section->required && $blank)) continue;
+                    if ($plan && !$planningHash) continue;
+                    if (!$plan && !$narrative && $currentCycle->status !== 'closed') continue;
+                    $stale = $plan && $section->status === 'approved' &&
+                        ($section->source_references['planning_source_hash'] ?? '') !== $planningHash;
+                    if ($section->status === 'review' || $stale) {
+                        $add('book:'.$section->id,$stale ? 'Tinjau ulang bagian Buku RKA' : 'Periksa bagian Buku RKA',
+                            $detail,'book_section',$section->id);
+                        $bookTasks++;
+                    }
+                }
+                if ($publisher && $bookTasks < 25 && BookPublishingService::planningReady($book,$book->sections,$planningHash ?? '',$user)) {
+                    $add('book-publish:'.$book->id,'Terbitkan RKA perencanaan',$book->title,'book_publish',$book->id);
+                    $bookTasks++;
+                }
             }
         }
         foreach (ApprovalRequest::where('organization_id',$org)->where('subject_type','cycle')

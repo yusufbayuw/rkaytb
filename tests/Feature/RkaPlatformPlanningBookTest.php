@@ -1328,4 +1328,81 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertStringNotContainsString('Changed live text',json_encode($published->fresh()->snapshot));
     }
 
+
+    public function test_book_task_handoff_is_actionable_scoped_read_only_and_refreshes_stale_reviews(): void
+    {
+        $f=$this->fixture(true,true);
+        extract($f);
+        $factory=app(\App\Services\RkaPlatform\BookDraftFactory::class);
+        $svc=app(BookPublishingService::class);
+        $inbox=app(\App\Services\RkaPlatform\TaskInboxService::class);
+        $tasks=fn ($role)=>collect($inbox->forCycle($org->id,$cycle->id,$users[$role]->id))
+            ->filter(fn ($t)=>str_starts_with($t['key'],'book'))->keyBy('key');
+        $book=$factory->standard($cycle,$users['editor']->id);
+        $intro=$book->sections()->where('code','intro')->sole();
+        $auto=$book->sections()->where('block_type','consolidated')->sole();
+        $audit=DB::table('rka_audit_events')->count();
+        $before=$book->sections()->get()->map->getAttributes()->all();
+        $this->assertSame(['book-edit:'.$intro->id],$tasks('editor')->keys()->all());
+        $this->assertCount(4,$tasks('reviewer'));
+        $this->assertSame($book->title.' · '.$auto->title,$tasks('reviewer')->get('book:'.$auto->id)['detail']);
+        $this->assertSame('book_section',$tasks('reviewer')->get('book:'.$auto->id)['action']);
+        $this->assertCount(0,$tasks('publisher'));
+        foreach (['unit_manager','finance'] as $role) $this->assertCount(0,$tasks($role));
+        $this->assertSame($audit,DB::table('rka_audit_events')->count());
+        $this->assertSame($before,$book->sections()->get()->map->getAttributes()->all());
+        $foreign=Organization::create(['name'=>'Foreign','slug'=>'foreign-handoff']);
+        $foreignCycle=Cycle::create(['organization_id'=>$foreign->id,'name'=>'Other','year'=>2037,'starts_on'=>'2037-01-01','ends_on'=>'2037-12-31']);
+        $foreignOwner=User::factory()->create();
+        Membership::create(['organization_id'=>$foreign->id,'user_id'=>$foreignOwner->id,'roles'=>['owner'],'active'=>true]);
+        $foreignBook=$factory->standard($foreignCycle,$foreignOwner->id);
+        $otherSection=$foreignBook->sections()->first();
+        $editor=Livewire::actingAs($users['editor'])->test(RkaPlatformWorkspace::class)
+            ->assertSee('Lengkapi narasi Buku RKA')
+            ->call('focusBookSection',$intro->id)->assertSet('bookId',$book->id)
+            ->assertSet('sectionId',$intro->id)->assertDispatched('rka-book-task-focused',id:'rka-book-section-'.$intro->id)
+            ->set('sectionContent','Narasi kebijakan dari editor.')->call('saveSection')->assertHasNoErrors()
+            ->assertDontSee('Lengkapi narasi Buku RKA');
+        $this->assertCount(0,$tasks('editor'));
+        $this->assertCount(5,$tasks('reviewer'));
+        Livewire::actingAs($users['editor'])->test(RkaPlatformWorkspace::class)->call('focusBookSection',$otherSection->id)->assertNotFound();
+        Livewire::actingAs($users['unit_manager'])->test(RkaPlatformWorkspace::class)->call('focusBookSection',$intro->id)->assertForbidden();
+        Livewire::actingAs($users['reviewer'])->test(RkaPlatformWorkspace::class)
+            ->call('focusBookSection',$auto->id)->assertSet('bookId',$book->id)
+            ->assertSet('sectionId',$auto->id)->assertDispatched('rka-book-task-focused',id:'rka-book-section-'.$auto->id);
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        $this->assertCount(0,$tasks('reviewer'));
+        $this->assertCount(0,$tasks('publisher'));
+        config()->set('rka_platform.enable_official_publication',true);
+        $this->assertSame(['book-publish:'.$book->id],$tasks('publisher')->keys()->all());
+        Livewire::actingAs($users['publisher'])->test(RkaPlatformWorkspace::class)
+            ->assertSee('Buka penerbitan')->call('focusBookPublication',$book->id)
+            ->assertSet('bookId',$book->id)->assertDispatched('rka-book-task-focused',id:'rka-book-publication')
+            ->assertSee('Terbitkan RKA Perencanaan');
+        // Source change invalidates review automatically without any status mutation.
+        $lines[2]->update(['period_amounts'=>['2037-02'=>'250.50']]);
+        $this->assertCount(5,$tasks('reviewer'));
+        $this->assertSame('Tinjau ulang bagian Buku RKA',$tasks('reviewer')->get('book:'.$auto->id)['title']);
+        $this->assertCount(0,$tasks('publisher'));
+        $this->assertSame(['approved'], $book->sections()->pluck('status')->unique()->values()->all());
+        $this->invalid(fn()=>$svc->publish($book,$users['publisher']->id,$expected));
+        // Blocked sources are not presented as actionable approvals.
+        $draftLine=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
+            'category'=>'COST','name'=>'Belum disetujui','amount'=>'1.00','created_by'=>$users['owner']->id]);
+        $this->assertCount(0,$tasks('reviewer'));
+        $this->assertCount(0,$tasks('publisher'));
+        $draftLine->delete();
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        $this->assertCount(0,$tasks('reviewer'));
+        $this->assertCount(1,$tasks('publisher'));
+        // Penerbit cannot publish a book last edited by themselves.
+        $intro->update(['last_edited_by'=>$users['owner']->id]);
+        $this->assertCount(0,$tasks('owner'));
+        $this->assertCount(1,$tasks('publisher'));
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        $svc->publish($book,$users['publisher']->id,$expected);
+        foreach (['editor','reviewer','publisher'] as $role) $this->assertCount(0,$tasks($role));
+        $this->assertSame('published',$book->fresh()->status);
+    }
+
 }

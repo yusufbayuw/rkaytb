@@ -84,6 +84,19 @@ class BookPublishingService
         return ['closing' => $closing, 'report' => $report];
     }
 
+    /** Readiness for the planning task and button; publish still revalidates under locks. */
+    public static function planningReady(Book $book, $sections, string $source, int $actor): bool
+    {
+        return config('rka_platform.enable_official_publication', false) &&
+            $book->kind === 'planning' && $book->status === 'draft' && $source !== '' &&
+            $sections->contains(fn ($s) => $s->block_type === 'consolidated') &&
+            $sections->contains(fn ($s) => in_array($s->block_type,['unit_budget','unit_kpi'],true)) &&
+            $sections->every(fn ($s) => $s->status === 'approved' &&
+                ($s->source_references['planning_source_hash'] ?? '') === $source &&
+                (int)$s->last_edited_by !== $actor &&
+                (!$s->required || ($s->block_type ?? 'narrative') !== 'narrative' || trim((string)$s->content) !== ''));
+    }
+
     public function publish(Book $book, int $actor, ?string $expected = null): Book
     {
         $this->access->requireRole($book->organization_id, $actor, ['owner', 'publisher']);
