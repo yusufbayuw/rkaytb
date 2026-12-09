@@ -1444,12 +1444,20 @@
                 @endif
 
                 @if($isManager || $canEditBook)
+                    @if($cycleCurrent?->status === 'draft' && $canEditBook)
+                        <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-2" aria-label="Buku RKA standar">
+                            <h3 class="font-semibold">Buku RKA Standar</h3>
+                            <p class="text-sm text-gray-600 dark:text-gray-300">Buka draf standar siklus ini tanpa membuat template. Rekap, tabel, grafik surplus, proyeksi kas, timeline dan lampiran diambil dari data yang tersedia; narasi kebijakan tetap diperiksa manusia. Draf yang sudah ada dibuka kembali tanpa ditimpa.</p>
+                            <x-filament::button type="button" wire:click="createStandardPlanningBook" wire:loading.attr="disabled" wire:target="createStandardPlanningBook">Buka atau buat draf standar</x-filament::button>
+                            @error('book')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                        </div>
+                    @endif
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Template Buku RKA Dinamis</summary>
                         <div class="grid lg:grid-cols-2 gap-5 mt-4">
                             @if($isManager)
                             <form wire:submit.prevent="createTemplate" class="space-y-2">
-                                <h3 class="font-medium">Template Baru</h3>
+                                <h3 class="font-medium">Template khusus (opsional)</h3>
                                 <input wire:model="templateName" placeholder="Nama template" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
                                 <textarea wire:model="templateSections" rows="5" placeholder="Satu judul per baris. Contoh: ANGGARAN|Ringkasan Anggaran dan Realisasi" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
                                 <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Template</button>
@@ -1483,7 +1491,7 @@
                             @foreach($books as $book)
                                 <button wire:click="selectBook({{ $book->id }})"
                                     class="w-full text-left border dark:border-gray-600 rounded-lg p-3 mt-2 text-sm {{ $bookId === $book->id ? 'border-primary-500' : '' }}">
-                                    {{ $book->title }} · {{ $book->kind === 'planning' ? 'Perencanaan' : 'Laporan akhir tahun' }} · {{ $book->status === 'published' ? 'Terbit' : 'Draf' }}
+                                    {{ $book->title }} · {{ $book->kind === 'planning' ? 'Perencanaan' : 'Laporan akhir tahun' }} · {{ $book->status === 'published' ? 'Terbit' : 'Draf' }}@if($book->status === 'published' && $book->kind === 'planning' && !empty($book->snapshot['planning_version'])) · v{{ $book->snapshot['planning_version'] }}@endif
                                 </button>
                             @endforeach
                         </div>
