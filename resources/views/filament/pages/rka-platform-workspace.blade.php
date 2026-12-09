@@ -75,6 +75,10 @@
                                 <x-filament::button type="button" color="gray" wire:click="focusBudgetRevision({{ $task['id'] }})">Tinjau revisi</x-filament::button>
                             @elseif($task['action'] === 'review_sharing_pool')
                                 <x-filament::button type="button" color="gray" wire:click="focusSharingPool({{ $task['id'] }})">Tinjau alokasi</x-filament::button>
+                            @elseif($task['action'] === 'book_section')
+                                <x-filament::button type="button" color="gray" wire:click="focusBookSection({{ $task['id'] }})">Buka bagian buku</x-filament::button>
+                            @elseif($task['action'] === 'book_publish')
+                                <x-filament::button type="button" color="gray" wire:click="focusBookPublication({{ $task['id'] }})">Buka penerbitan</x-filament::button>
                             @elseif($task['action'] === 'accept_invite')
                                 <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
                             @else
@@ -1485,7 +1489,13 @@
                 @endif
 
                 @if($books->count())
-                    <div id="rka-book-workflow" class="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-5">
+                    <div id="rka-book-workflow" x-data x-on:rka-book-task-focused.window="
+                        const id = $event.detail.id;
+                        $nextTick(() => {
+                            const target = document.getElementById(id);
+                            if (target) { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center' }); }
+                        });
+                    " class="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-5">
                         <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             <h3 class="font-semibold">Buku RKA</h3>
                             @foreach($books as $book)
@@ -1512,7 +1522,8 @@
                                 @endif
                                 <div class="space-y-2 mt-3">
                                     @foreach($bookSections as $section)
-                                        <div class="flex flex-wrap items-center justify-between gap-2 border-b dark:border-gray-600 py-2 text-sm">
+                                        <div id="rka-book-section-{{ $section->id }}" tabindex="-1" wire:key="book-section-{{ $section->id }}"
+                                            class="flex flex-wrap items-center justify-between gap-2 border-b dark:border-gray-600 py-2 text-sm {{ $sectionId === $section->id ? 'bg-gray-50 dark:bg-gray-900' : '' }}">
                                             <button wire:click="selectSection({{ $section->id }})" class="text-left underline">{{ $section->title }}</button>
                                             @php
                                                 $stalePlanSection = $isPlan && $section->status === 'approved' &&
@@ -1592,13 +1603,12 @@
                                     @if(!config('rka_platform.enable_official_publication', false))
                                         <p class="mt-4 text-xs text-amber-700">Penerbitan resmi belum diaktifkan oleh pengelola sistem.</p>
                                     @elseif($canPublishBook)
-                                        @if(!$isPlan || ($planHash && $bookSections->every(fn ($s) => $s->status === 'approved' &&
-                                            ($s->source_references['planning_source_hash'] ?? '') === $planHash)))
-                                            <button wire:click="publishBook({{ $isPlan ? '\''.\App\Services\RkaPlatform\BookPublishingService::publicationFingerprint($selectedBook, $bookSections, $planHash).'\'' : '' }})"
+                                        @if(!$isPlan || \App\Services\RkaPlatform\BookPublishingService::planningReady($selectedBook,$bookSections,$planHash,(int)auth()->id()))
+                                            <button id="rka-book-publication" wire:click="publishBook({{ $isPlan ? '\''.\App\Services\RkaPlatform\BookPublishingService::publicationFingerprint($selectedBook, $bookSections, $planHash).'\'' : '' }})"
                                                 wire:confirm="Terbitkan snapshot resmi? Dokumen yang sudah terbit tidak dapat ditimpa."
                                                 class="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg">{{ $isPlan ? 'Terbitkan RKA Perencanaan' : 'Validasi dan Terbitkan Snapshot' }}</button>
                                         @elseif($isPlan)
-                                            <p class="mt-4 text-sm">Selesaikan review bagian pada versi data anggaran saat ini.</p>
+                                            <p class="mt-4 text-sm">{{ $bookSections->contains(fn ($s) => (int)$s->last_edited_by === (int)auth()->id()) ? 'Penerbit harus independen dari penulis terakhir bagian buku.' : 'Lengkapi narasi wajib dan selesaikan review bagian pada versi data anggaran saat ini.' }}</p>
                                         @endif
                                     @endif
                                 @endif

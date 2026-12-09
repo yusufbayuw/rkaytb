@@ -1000,7 +1000,9 @@ test('planning book reviews approved budget without closing or journal data', as
     const workspace = page.locator('#rka-book-workflow');
     await expect(workspace.getByText('Pratinjau RKA perencanaan', { exact: true })).toBeVisible();
     await expect(workspace.getByText('Surplus sebelum investasi', { exact: true }).locator('..').locator('dd')).toHaveText('749,50');
-    await workspace.getByRole('button', { name: 'Pengantar', exact: true }).click();
+    const editorTask = page.locator('#rka-my-tasks').getByText(title + ' · Pengantar', { exact: true }).locator('../..');
+    await editorTask.getByRole('button', { name: 'Buka bagian buku', exact: true }).click();
+    await expect(workspace.getByRole('button', { name: 'Pengantar', exact: true }).locator('..')).toBeFocused();
     await workspace.getByPlaceholder('Narasi bagian buku').fill('Narasi kegiatan untuk pengujian.');
     await workspace.getByRole('button', { name: 'Ajukan Review Bagian', exact: true }).click();
     const previewDownload = page.waitForEvent('download');
@@ -1012,8 +1014,9 @@ test('planning book reviews approved budget without closing or journal data', as
     await page.goto('/admin/rka-platform-workspace');
     await expect(page.getByRole('combobox', { name: 'Siklus RKA' }).locator('option:checked')).toHaveText('RKA Perencanaan Uji — 2037');
     await expect(page.getByRole('button', { name: 'Buka atau buat draf standar', exact: true })).toHaveCount(0);
-    await workspace.getByRole('button', { name: title + ' · Perencanaan · Draf', exact: true }).click();
-    await workspace.getByRole('button', { name: 'Rekap Anggaran Organisasi', exact: true }).click();
+    const reviewTask = page.locator('#rka-my-tasks').getByText(title + ' · Rekap Anggaran Organisasi', { exact: true }).locator('../..');
+    await reviewTask.getByRole('button', { name: 'Buka bagian buku', exact: true }).click();
+    await expect(workspace.getByRole('button', { name: 'Rekap Anggaran Organisasi', exact: true }).locator('..')).toBeFocused();
     await expect(workspace.getByText('Surplus/(Defisit) sebelum investasi', { exact: true })).toBeVisible();
     await expect(workspace.getByRole('heading', { name: 'Pendapatan per komponen', exact: true })).toBeVisible();
     await expect(workspace.getByRole('heading', { name: 'Perbandingan anggaran 2036 dengan 2037', exact: true })).toBeVisible();
@@ -1092,6 +1095,8 @@ test('planning book reviews approved budget without closing or journal data', as
         await expect(section.getByText('approved', { exact: true })).toBeVisible();
     }
     await expect(workspace.getByRole('button', { name: 'Setujui', exact: true })).toHaveCount(0);
+    await expect(reviewTask).toHaveCount(0);
+    await expect(page.locator('#rka-my-tasks').getByRole('button', { name: 'Buka penerbitan', exact: true })).toHaveCount(0);
     await expect(workspace.getByText('Penerbitan resmi belum diaktifkan oleh pengelola sistem.', { exact: true })).toBeVisible();
     await expect(workspace.getByRole('button', { name: 'Terbitkan RKA Perencanaan', exact: true })).toHaveCount(0);
 });

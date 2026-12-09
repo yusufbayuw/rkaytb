@@ -1525,6 +1525,27 @@ class RkaPlatformWorkspace extends Page
         $this->access()->requireRole($book->organization_id, (int)auth()->id(),
             ['owner','admin','editor','reviewer','publisher']);
         $this->bookId = $id; $this->sectionId = null;
+        $this->sectionContent = '';
+        $this->resetValidation();
+    }
+
+    public function focusBookSection(int $id): void
+    {
+        $org = $this->orgId();
+        $cycle = $this->cycle();
+        $this->access()->requireRole($org,(int)auth()->id(),['owner','admin','editor','reviewer']);
+        $section = \App\Models\RkaPlatform\BookSection::whereHas('book',fn ($q) => $q->where('organization_id',$org)
+            ->where('cycle_id',$cycle->id)->where('status','draft'))->findOrFail($id);
+        $this->selectBook($section->book_id);
+        $this->selectSection($section->id);
+        $this->dispatch('rka-book-task-focused',id:'rka-book-section-'.$section->id);
+    }
+
+    public function focusBookPublication(int $id): void
+    {
+        $this->access()->requireRole($this->orgId(),(int)auth()->id(),['owner','publisher']);
+        $this->selectBook($id);
+        $this->dispatch('rka-book-task-focused',id:'rka-book-publication');
     }
 
     public function selectSection(int $id): void
@@ -1613,8 +1634,22 @@ class RkaPlatformWorkspace extends Page
         if ($this->cycleId) {
             $cycle = $this->cycle();
             $data['cycleCurrent'] = $cycle;
+            $planningHash = null;
+            if ($this->bookId) {
+                $book = $this->book();
+                $data['bookSections'] = $book->sections()->get();
+                if ($book->kind === 'planning' && $book->status === 'draft') {
+                    try {
+                        $data['planningBookPreview'] = app(\App\Services\RkaPlatform\PlanningBookReport::class)->capture($cycle);
+                        $planningHash = $data['planningBookPreview']['planning_source_hash'];
+                    } catch (ValidationException $e) {
+                        $data['planningBookError'] = collect($e->errors())->flatten()->first();
+                        $planningHash = '';
+                    }
+                }
+            }
             $data['myTasks'] = app(\App\Services\RkaPlatform\TaskInboxService::class)
-                ->forCycle($orgId, (int)$cycle->id, (int)auth()->id());
+                ->forCycle($orgId, (int)$cycle->id, (int)auth()->id(),$planningHash);
             $consentSvc = app(\App\Services\RkaPlatform\SharedPoolUnitConsentService::class);
             $data['requiresUnitConsent'] = $consentSvc->isRequired($cycle);
             if (($cycle->settings['sharing_unit_approval_policy'] ?? '') === 'impact_based' &&
@@ -1841,17 +1876,6 @@ class RkaPlatformWorkspace extends Page
                 ->where('instance_id', $instance->id);
             if (!$privileged) $evidenceQuery->where('uploaded_by', auth()->id());
             $data['evidence'] = $evidenceQuery->orderByDesc('id')->get();
-        }
-        if ($this->bookId) {
-            $book = $this->book();
-            $data['bookSections'] = $book->sections()->get();
-            if ($book->kind === 'planning' && $book->status === 'draft') {
-                try {
-                    $data['planningBookPreview'] = app(\App\Services\RkaPlatform\PlanningBookReport::class)->capture($this->cycle());
-                } catch (ValidationException $e) {
-                    $data['planningBookError'] = collect($e->errors())->flatten()->first();
-                }
-            }
         }
         return $data;
     }
