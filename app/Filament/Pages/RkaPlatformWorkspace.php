@@ -1724,6 +1724,7 @@ class RkaPlatformWorkspace extends Page
                 }
                 $data['accountMappings'] = DB::table('rka_journal_account_mappings')
                     ->where('organization_id', $orgId)->where('cycle_id',$cycle->id)
+                    ->orderByRaw('CASE WHEN active = ? AND created_by <> ? THEN 0 ELSE 1 END', [false, (int)auth()->id()])
                     ->orderByDesc('id')->limit(30)->get();
                 $data['materialityPolicies'] = DB::table('rka_materiality_policies')
                     ->where('organization_id',$orgId)->where('cycle_id',$cycle->id)
@@ -1761,7 +1762,8 @@ class RkaPlatformWorkspace extends Page
             if ($data['canControlClose']) {
                 $data['cycleApprovals'] = ApprovalRequest::where('organization_id', $orgId)
                     ->where('subject_type','cycle')->where('subject_id',$cycle->id)
-                    ->latest()->limit(15)->get()->map(function ($approval) use ($myWorkflowRoles) {
+                    ->orderByRaw('CASE WHEN status = ? THEN 0 ELSE 1 END', ['pending'])
+                    ->orderByDesc('id')->limit(15)->get()->map(function ($approval) use ($myWorkflowRoles) {
                         $required = $approval->steps_snapshot['steps'][$approval->current_step]['roles'] ?? [];
                         $approval->can_decide = $approval->status === 'pending' &&
                             $approval->requested_by !== (int)auth()->id() &&

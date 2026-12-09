@@ -162,6 +162,72 @@ class RkaPlatformAccountingCloseTest extends TestCase
         ]);
     }
 
+    public function test_financial_tasks_link_to_actionable_records_for_each_role(): void
+    {
+        $f = $this->fixture();
+        $cycle = $f['cycle'];
+        $service = app(FinancialReconciliationService::class);
+        $inbox = app(\App\Services\RkaPlatform\TaskInboxService::class);
+        $tasks = fn ($actor) => collect($inbox->forCycle($f['org']->id, $cycle->id, $actor->id))->keyBy('key');
+        $mapping = $service->createMapping($cycle, $f['author']->id, 'ledger', 'OLDER', 'non_pnl');
+        for ($i = 0; $i < 31; $i++) {
+            $service->createMapping($cycle, $f['checker']->id, 'ledger', 'OTHER-'.$i, 'non_pnl');
+        }
+        $this->assertSame('review_mapping', $tasks($f['checker'])['mapping:'.$mapping]['action']);
+        $this->assertFalse($tasks($f['author'])->has('mapping:'.$mapping));
+        Livewire::actingAs($f['checker'])->test(RkaPlatformWorkspace::class)
+            ->assertSeeHtml('href="#rka-review_mapping-'.$mapping.'"')
+            ->assertSeeHtml('id="rka-review_mapping-'.$mapping.'"')
+            ->call('approveJournalMapping', $mapping)
+            ->assertDontSeeHtml('href="#rka-review_mapping-'.$mapping.'"');
+        $this->assertDatabaseHas('rka_journal_account_mappings', ['id'=>$mapping, 'active'=>true]);
+
+        $run = $service->prepare($cycle, $f['author']->id);
+        $this->assertSame('review_reconciliation', $tasks($f['checker'])['recon:'.$run]['action']);
+        $this->assertFalse($tasks($f['author'])->has('recon:'.$run));
+        Livewire::actingAs($f['checker'])->test(RkaPlatformWorkspace::class)
+            ->assertSeeHtml('href="#rka-review_reconciliation-'.$run.'"')
+            ->assertSeeHtml('id="rka-review_reconciliation-'.$run.'"')
+            ->call('verifyReconciliation', $run)
+            ->assertDontSeeHtml('href="#rka-review_reconciliation-'.$run.'"');
+
+        // A decision-only reviewer has no finance panel; the task must still have a target.
+        $reviewer = $this->actor($f['org']->id, ['reviewer']);
+        $close = app(FinancialClosingService::class);
+        $policy = $close->proposePolicy($f['org']->id, $f['owner']->id, 'cycle.close', [
+            ['label'=>'Pemeriksaan', 'roles'=>['reviewer']],
+            ['label'=>'Pengesahan', 'roles'=>['owner']],
+        ]);
+        $close->activatePolicy($policy, $f['admin']->id);
+        $request = $close->request($cycle, $f['submitter']->id, 'cycle.close', 'Keputusan closing siklus pengujian');
+        $this->assertFalse($tasks($f['submitter'])->has('approval:'.$request->id));
+        $this->assertFalse($tasks($f['owner'])->has('approval:'.$request->id));
+        $this->assertTrue($tasks($reviewer)->has('approval:'.$request->id));
+        $this->assertSame('Pemeriksaan', $request->currentStepLabel());
+        $invalidLabel = clone $request;
+        $steps = $invalidLabel->steps_snapshot;
+        $steps['steps'][0]['label'] = ['legacy' => true];
+        $invalidLabel->steps_snapshot = $steps;
+        $this->assertSame('Tahap 1', $invalidLabel->currentStepLabel());
+        Livewire::actingAs($reviewer)->test(RkaPlatformWorkspace::class)
+            ->assertSeeHtml('href="#rka-approval-'.$request->id.'"')
+            ->assertSeeHtml('id="rka-approval-'.$request->id.'"')
+            ->assertDontSeeHtml('id="rka-finance-workflow"')
+            ->assertDontSeeHtml('wire:model="cycleApprovalReason"')
+            ->call('decideCycleApproval', $request->id, true)
+            ->assertDontSeeHtml('href="#rka-approval-'.$request->id.'"');
+        $this->assertTrue($tasks($f['owner'])->has('approval:'.$request->id));
+        Livewire::actingAs($f['owner'])->test(RkaPlatformWorkspace::class)
+            ->assertSeeHtml('href="#rka-approval-'.$request->id.'"')
+            ->call('decideCycleApproval', $request->id, true)
+            ->assertDontSee('Tahap 3');
+        $this->assertSame('closed', $cycle->fresh()->status);
+        $this->assertFalse($tasks($f['author'])->contains(fn ($task) => $task['action'] === 'review_mapping'));
+        Livewire::actingAs($f['author'])->test(RkaPlatformWorkspace::class)
+            ->assertDontSeeHtml('wire:submit.prevent="draftJournalMapping"')
+            ->assertDontSeeHtml('wire:click="approveJournalMapping(');
+    }
+
     public function test_legacy_and_current_budget_profiles_preserve_financial_totals(): void
     {
         $data = $this->fixture();

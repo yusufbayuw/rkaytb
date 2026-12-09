@@ -119,18 +119,21 @@ class TaskInboxService
                 ->where('status','draft')->where('created_by','!=',$user)->limit(25)->get() as $pool) {
                 $add('pool:'.$pool->id, 'Periksa Sharing Budget', $pool->name, 'review_sharing_pool', $pool->id);
             }
-            foreach (DB::table('rka_journal_account_mappings')->where('organization_id', $org)
-                ->where('cycle_id', $cycle)->where('active', false)->where('created_by','!=',$user)
-                ->limit(25)->get() as $mapping) {
+            $mappings = $currentCycle->status === 'draft'
+                ? DB::table('rka_journal_account_mappings')->where('organization_id', $org)
+                    ->where('cycle_id', $cycle)->where('active', false)->where('created_by','!=',$user)
+                    ->orderByDesc('id')->limit(25)->get()
+                : collect();
+            foreach ($mappings as $mapping) {
                 $add('mapping:'.$mapping->id, 'Periksa mapping jurnal',
-                    $mapping->source.' / '.$mapping->account_code, 'finance', (int)$mapping->id);
+                    $mapping->source.' / '.$mapping->account_code, 'review_mapping', (int)$mapping->id);
             }
             $last = DB::table('rka_reconciliation_runs')->where('organization_id', $org)
                 ->where('cycle_id', $cycle)->orderByDesc('version')->first();
-            if ($last && $last->status === 'draft' && (int)$last->prepared_by !== $user &&
+            if ($currentCycle->status === 'draft' && $last && $last->status === 'draft' && (int)$last->prepared_by !== $user &&
                 (json_decode($last->report, true)['blocker_count'] ?? 1) === 0) {
                 $add('recon:'.$last->id, 'Sahkan rekonsiliasi',
-                    'Versi '.$last->version.' siap diperiksa.', 'finance', (int)$last->id);
+                    'Versi '.$last->version.' siap diperiksa.', 'review_reconciliation', (int)$last->id);
             }
         }
 
@@ -185,11 +188,12 @@ class TaskInboxService
         }
         foreach (ApprovalRequest::where('organization_id',$org)->where('subject_type','cycle')
             ->where('subject_id',$cycle)->where('status','pending')->where('requested_by','!=',$user)
-            ->limit(20)->get() as $request) {
+            ->orderByDesc('id')->limit(15)->get() as $request) {
             $required = $request->steps_snapshot['steps'][$request->current_step]['roles'] ?? [];
             if (array_intersect($roles, $required) && !$request->decisions()->where('actor_id', $user)->exists()) {
-                $add('approval:'.$request->id, 'Keputusan closing / reopen',
-                    'Persetujuan tahap '.($request->current_step + 1).' memerlukan keputusan Anda.',
+                $add('approval:'.$request->id, $request->action === 'cycle.reopen' ? 'Keputusan pembukaan kembali' : 'Keputusan closing',
+                    $request->currentStepLabel().
+                    ' · '.$request->reason,
                     'approval', $request->id);
             }
         }
