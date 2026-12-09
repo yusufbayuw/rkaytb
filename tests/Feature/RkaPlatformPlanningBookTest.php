@@ -1141,7 +1141,29 @@ class RkaPlatformPlanningBookTest extends TestCase
             $this->assertStringNotContainsString('>Narasi unit terverifikasi<',$xml);
             $this->assertStringContainsString('Narasi: 0 dari 0 pertanyaan terverifikasi',$xml);
             $this->assertNotFalse($zip->getFromName('word/media/kpi-chart.png'));
-            $this->assertTrue((new \DOMDocument())->loadXML($xml));
+            $document = new \DOMDocument();
+            $this->assertTrue($document->loadXML($xml));
+            $xpath = new \DOMXPath($document);
+            $xpath->registerNamespace('w','http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+            $landscape = false;
+            $portraitTables = $landscapeTables = 0;
+            foreach ($xpath->query('/w:document/w:body/*') as $element) {
+                if ($xpath->query('w:pPr/w:sectPr',$element)->length) $landscape = true;
+                if ($element->localName !== 'tbl') continue;
+                $expectedWidth = $landscape ? 22228 : 9638;
+                $this->assertSame((string)$expectedWidth,$xpath->query('w:tblPr/w:tblW',$element)->item(0)->getAttribute('w:w'));
+                $widths = [];
+                foreach ($xpath->query('w:tblGrid/w:gridCol',$element) as $column) $widths[] = (int)$column->getAttribute('w:w');
+                $this->assertSame($expectedWidth,array_sum($widths));
+                if ($landscape) $landscapeTables++;
+                else $portraitTables++;
+                if ($xpath->query('w:tr[1]//w:t[text()="Indikator rencana"]',$element)->length) {
+                    $this->assertFalse($landscape);
+                    $this->assertSame([6553,3085],$widths);
+                }
+            }
+            $this->assertGreaterThan(0,$portraitTables);
+            $this->assertGreaterThan(0,$landscapeTables);
             $zip->close();
             file_put_contents($path,$this->bytes($published,'xlsx'));
             $reader=new Xlsx();

@@ -399,3 +399,9 @@ Ditemukan dan direproduksi bug batas akhir siklus SQLite: timestamp tengah malam
 QA lokal: tes fokus batas periode dan task routing semula gagal, lalu lulus 2/27. Impor jurnal 4/28 (termasuk penolakan format rekap yang tidak mempunyai header transaksi). Regresi 56/2164 mencakup akuntansi, Monev, impor, penerbitan dan snapshot. Penerimaan bisnis tetap terbuka: versi dan mapping anggaran harus disetujui, ekspor transaksi jurnal resmi belum tersedia, UAT dengan data aktual, rendering Word dan pemulihan cadangan produksi lengkap belum dibuktikan.
 
 Browser rehearsal finance handoff desktop/mobile lulus 2/2 tanpa retry, mencakup verifikasi batch, mapping, rekonsiliasi, Monev dan closing lintas role.
+
+## G6.3d — Validasi visual DOCX
+
+Sampel sintetis Buku RKA standar berhasil disalin dari VM02 melalui SFTP (SHA-256 sesuai sumber) dan dirender secara lokal menggunakan LibreOffice, tanpa instalasi paket pada server. Ditemukan lebar tabel Ringkasan Eksekutif memakai 22.228 twip (landscape), padahal berada pada halaman portrait dengan area isi 9.638 twip. Kolom nominal tidak terlihat. Exporter sekarang menentukan lebar tabel berdasarkan orientasi bagian dokumen, terpisah dari persentase kolom. Lampiran landscape mempertahankan lebar existing; ringkasan portrait menggunakan proporsi 68/32. Tidak mengubah snapshot, kalkulasi, role, menu, database, konfigurasi, atau persetujuan.
+
+Verifikasi visual: pada sampel asli 11 halaman, koreksi atribut lebar tabel menghasilkan seluruh angka terlihat; halaman ketiga berubah, sepuluh halaman lain identik pada perbandingan piksel. Pengujian generator menambahkan pemeriksaan lebar tabel dan jumlah grid per orientasi pada tes buku standar existing. Ini pengujian LibreOffice untuk sampel sintetis, bukan sertifikasi kompatibilitas Microsoft Word atau UAT bisnis. Data aktual, angka kontrol yang disetujui, sumber jurnal resmi dan pemulihan cadangan produksi lengkap tetap menjadi gate penerimaan.
