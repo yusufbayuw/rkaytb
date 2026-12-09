@@ -37,7 +37,7 @@ class RemindRkaTasks extends Command
                         $user = User::find($member->user_id);
                         if (!$user || !filter_var($user->email, FILTER_VALIDATE_EMAIL)) continue;
                         $due = array_values(array_filter(
-                            $inbox->forCycle((int)$organization->id, (int)$cycle->id, (int)$user->id),
+                            $inbox->forCycle((int)$organization->id, (int)$cycle->id, (int)$user->id, includeBookTasks: false),
                             static fn ($t) => $t['due'] !== null &&
                                 Carbon::parse($t['due'])->lessThanOrEqualTo(now()->addDays($days))
                         ));

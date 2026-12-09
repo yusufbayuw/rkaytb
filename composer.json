@@ -22,6 +22,8 @@
         "majid-shafik/filament-table-sticky-header": "^1.0.1",
         "mradder/filament-logger": "^1.7.1",
         "phpoffice/phpspreadsheet": "^5.0",
+        "setasign/fpdf": "^1.8",
+        "setasign/fpdi": "^2.6",
         "shuvroroy/filament-spatie-laravel-health": "^3.3.3",
         "spatie/laravel-activitylog": "^5.1",
         "spatie/laravel-health": "^1.41",

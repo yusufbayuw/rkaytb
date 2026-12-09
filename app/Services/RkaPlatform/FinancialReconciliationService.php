@@ -53,6 +53,7 @@ class FinancialReconciliationService
         return DB::transaction(function () use ($cycle, $actor, $source, $account, $classification, $unitId, $from, $until, $category) {
             $locked = Cycle::whereKey($cycle->id)->lockForUpdate()->firstOrFail();
             $this->assertMutable($locked);
+            $this->assertInvestmentMapping(BudgetSummaryService::profileFor($locked),$category,$classification);
             $conflict = DB::table('rka_journal_account_mappings')
                 ->where('organization_id', $cycle->organization_id)->where('cycle_id', $cycle->id)
                 ->where('source', $source)->where('account_code', $account)
@@ -85,6 +86,7 @@ class FinancialReconciliationService
                 throw new AuthorizationException('Pembuat mapping tidak boleh menyetujui mapping sendiri.');
             }
             if ($mapping->active) throw ValidationException::withMessages(['mapping' => 'Mapping sudah aktif.']);
+            $this->assertInvestmentMapping(BudgetSummaryService::profileFor($cycle),$mapping->category,$mapping->classification);
             $overlap = DB::table('rka_journal_account_mappings')
                 ->where('organization_id', $organizationId)->where('cycle_id', $mapping->cycle_id)
                 ->where('source', $mapping->source)->where('account_code', $mapping->account_code)
@@ -126,12 +128,24 @@ class FinancialReconciliationService
         });
     }
 
+    private function isInvestmentPnlMapping(mixed $profile, ?string $category, string $classification): bool
+    {
+        return BudgetSummaryService::isInvestment($profile,$category) &&
+            in_array($classification,['income','expense','internal_income','internal_expense'],true);
+    }
+
+    private function assertInvestmentMapping(mixed $profile, ?string $category, string $classification): void
+    {
+        if ($this->isInvestmentPnlMapping($profile,$category,$classification)) {
+            throw ValidationException::withMessages(['mapping'=>'Kategori investasi tidak boleh dipetakan sebagai pendapatan/beban laba rugi. Periksa akun neraca atau clearing.']);
+        }
+    }
+
     public function calculate(Cycle $cycle, bool $withMonitoring = false): array
     {
         $org = (int)$cycle->organization_id;
         $from = $cycle->starts_on->format('Y-m-d'); $until = $cycle->ends_on->format('Y-m-d');
-        $journal = JournalLine::where('organization_id', $org)->whereBetween('posted_on', [$from,$until])
-            ->orderBy('id')->get();
+        $journal = JournalLine::withinCycle($cycle)->orderBy('id')->get();
         $batchIds = $journal->pluck('batch_id')->unique()->all();
         $batches = JournalBatch::where('organization_id', $org)
             ->whereIn('id', $batchIds)->orderBy('id')->get();
@@ -154,8 +168,12 @@ class FinancialReconciliationService
         $activeMateriality = $materialityPolicies->firstWhere('status', 'active');
         $units = Unit::where('organization_id', $org)->orderBy('id')->get();
         $profile = BudgetSummaryService::profileFor($cycle);
+        $split = BudgetSummaryService::separatesInvestment($profile);
+        $financialCycle = $cycle->only(['id','organization_id','starts_on','ends_on','settings']);
+        // Cash assumptions belong to the planning book, not the journal/closing basis.
+        unset($financialCycle['settings'][PlanningCashProjection::KEY]);
         $sourceHash = hash('sha256', json_encode([
-            'cycle' => $cycle->only(['id','organization_id','starts_on','ends_on','settings']),
+            'cycle' => $financialCycle,
             'journal' => $journal->toArray(), 'batches' => $batches->toArray(),
             'mappings' => $maps->toArray(), 'budgets' => $budgets->toArray(),
             'pools' => $pools->toArray(), 'unit_consents' => $unitConsents->toArray(),
@@ -172,12 +190,15 @@ class FinancialReconciliationService
         };
         $money = fn ($number) => $this->money->toMinor((string)$number);
         $fmt = fn ($minor) => $this->money->fromMinor((int)$minor);
-        $unitNames = $units->pluck('name','id')->all();
         $perUnit = [];
-        foreach ($unitNames as $unitId => $name) {
-            $perUnit[$unitId] = $this->emptyUnit($name);
+        foreach ($units as $unit) {
+            $perUnit[$unit->id] = $this->emptyUnit($unit->name) +
+                ['unit_id'=>$unit->id,'unit_code'=>$unit->code,'plan_rows'=>0,'pnl_rows'=>0];
         }
-        $perUnit['unassigned'] = $this->emptyUnit('Tanpa unit');
+        $perUnit['unassigned'] = $this->emptyUnit('Tanpa unit') +
+            ['unit_id'=>null,'unit_code'=>'','plan_rows'=>0,'pnl_rows'=>0];
+        if ($split) foreach ($perUnit as &$row) $row['plan_investment'] = 0;
+        unset($row);
         $groupBalances = []; $internal = []; $clearing = [];
         $grossIncome = 0; $grossExpense = 0; $internalIncome = 0; $internalExpense = 0;
         $excludedActualIncome = 0; $postedCount = 0;
@@ -210,6 +231,10 @@ class FinancialReconciliationService
             $key = $unitId ?? 'unassigned';
             if (!isset($perUnit[$key])) { $block('UNKNOWN_UNIT', (string)$line->id); continue; }
             $type = $map->classification;
+            if ($this->isInvestmentPnlMapping($profile,$map->category,$type)) {
+                $block('INVESTMENT_PNL_MAPPING',(string)$map->id);
+                continue;
+            }
             if ($line->entry_kind === 'clearing' && $type !== 'clearing') $block('CLEARING_KIND_MISMATCH', (string)$line->id);
             if ($line->entry_kind === 'internal_charge' && !in_array($type, ['internal_income','internal_expense'], true)) {
                 $block('INTERNAL_KIND_MISMATCH', (string)$line->id);
@@ -225,6 +250,7 @@ class FinancialReconciliationService
             if ($type === 'non_pnl') continue;
             $value = in_array($type, ['income','internal_income'], true) ? $credit - $debit : $debit - $credit;
             $perUnit[$key][$type] += $value;
+            $perUnit[$key]['pnl_rows']++;
             // Monitoring is a read-only projection, not a change to the stored report or its hash.
             // Use the same mapping and debit/credit calculation, but exclude unverified batches.
             if ($withMonitoring && $batchVerified &&
@@ -296,13 +322,14 @@ class FinancialReconciliationService
             if (!$profileValid) continue;
             $amount = $money($budget->amount);
             $approvedBudgetMinor += $amount;
+            $perUnit[$key]['plan_rows']++;
             if (in_array($budget->category, $profile['income_categories'], true)) {
                 $perUnit[$key]['plan_income'] += $amount;
                 if (in_array($budget->category, $profile['excluded_income_categories'] ?? [], true)) {
                     $perUnit[$key]['plan_excluded_income'] += $amount;
                 }
             } elseif (in_array($budget->category, $profile['expense_categories'], true)) {
-                $perUnit[$key]['plan_expense'] += $amount;
+                $perUnit[$key][BudgetSummaryService::isInvestment($profile,$budget->category) ? 'plan_investment' : 'plan_expense'] += $amount;
             } else {
                 $approved = $exceptions->first(fn ($e) => (int)$e->budget_line_id === (int)$budget->id &&
                     $e->code === 'UNMAPPED_BUDGET_CATEGORY' && $e->status === 'approved' &&
@@ -345,6 +372,7 @@ class FinancialReconciliationService
                 $allocated = $money($amount);
                 $sum += $allocated;
                 $perUnit[(int)$unitId]['plan_sharing'] += $allocated;
+                $perUnit[(int)$unitId]['plan_rows']++;
             }
             if ($sum !== $money($pool->amount)) $block('POOL_SUM_MISMATCH', (string)$pool->id);
             try {
@@ -359,6 +387,11 @@ class FinancialReconciliationService
         foreach ($perUnit as $key => &$row) {
             $row['plan_surplus'] = $row['plan_income'] - $row['plan_expense']
                 - ($profileValid && $profile['sharing_already_in_expense'] ? 0 : $row['plan_sharing']);
+            if ($split) {
+                $row['plan_total_spending'] = $row['plan_expense'] + $row['plan_investment']
+                    + ($profileValid && $profile['sharing_already_in_expense'] ? 0 : $row['plan_sharing']);
+                $row['plan_balance_after_investment'] = $row['plan_surplus'] - $row['plan_investment'];
+            }
             $row['actual_surplus'] = $row['income'] + $row['internal_income']
                 - $row['expense'] - $row['internal_expense'];
             $row['variance'] = $row['actual_surplus'] - $row['plan_surplus'];
@@ -367,7 +400,8 @@ class FinancialReconciliationService
             foreach (['plan_income','plan_expense','plan_sharing','plan_surplus','actual_surplus',
                 'variance','income','expense','internal_income','internal_expense',
                 'plan_excluded_income','actual_excluded_income',
-                'plan_surplus_without_excluded_income','actual_surplus_without_excluded_income'] as $field) {
+                'plan_surplus_without_excluded_income','actual_surplus_without_excluded_income',
+                ...($split ? ['plan_investment','plan_total_spending','plan_balance_after_investment'] : [])] as $field) {
                 $row[$field] = $fmt($row[$field]);
             }
         }
@@ -401,7 +435,8 @@ class FinancialReconciliationService
                     'internal_expense_before_elimination' => $fmt($internalExpense),
                 ],
                 'profile' => $profile,
-                'reconciliation_view_note' => 'Managerial unit includes internal charging. Consolidation eliminates only matching internal transfers; never add plan sharing again to actual expense.',
+                'reconciliation_view_note' => 'Managerial unit includes internal charging. Consolidation eliminates only matching internal transfers; never add plan sharing again to actual expense.'.
+                    ($split ? ' Pagu beban rencana tidak mencakup kategori investasi terkonfirmasi. Realisasi investasi tidak dihitung dari laporan laba rugi; selisih setelah investasi bukan saldo kas.' : ''),
             ],
         ];
         if ($withMonitoring) {

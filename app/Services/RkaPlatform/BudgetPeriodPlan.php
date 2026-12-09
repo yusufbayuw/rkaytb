@@ -110,6 +110,8 @@ class BudgetPeriodPlan
         foreach ($budgets as $budget) {
             $key = $budget->unit_id ?? 'unassigned';
             if ($budget->status !== 'approved' || !isset($plans[$key])) continue;
+            // Expense monitoring compares the P&L budget, not purchases of capital assets.
+            if (BudgetSummaryService::isInvestment($profile,$budget->category)) continue;
             $kind = in_array($budget->category, $profile['income_categories'], true) ? 'income'
                 : (in_array($budget->category, $profile['expense_categories'], true) ? 'expense' : null);
             if ($kind === null) continue;

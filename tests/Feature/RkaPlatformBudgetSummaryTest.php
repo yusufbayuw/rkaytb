@@ -78,4 +78,29 @@ class RkaPlatformBudgetSummaryTest extends TestCase
             'expense_categories' => ['CATEGORY-A'],
         ]);
     }
+
+    public function test_investment_classification_is_optional_or_an_explicit_unique_subset_of_expense_categories(): void
+    {
+        $service=app(BudgetSummaryService::class);
+        $base=['income_categories'=>['REV'],'expense_categories'=>['COST','CAPEX']];
+        $service->validateProfile($base);
+        $this->assertFalse($service::separatesInvestment($base));
+        $none=$base+['investment_categories'=>[]];
+        $service->validateProfile($none);
+        $this->assertTrue($service::separatesInvestment($none));
+        $this->assertFalse($service::isInvestment($none,'CAPEX'));
+        $split=$base+['investment_categories'=>['CAPEX']];
+        $service->validateProfile($split);
+        $this->assertTrue($service::isInvestment($split,'CAPEX'));
+        $this->assertFalse($service::isInvestment($split,'COST'));
+        foreach ([null,['REV'],['CAPEX','CAPEX'],['UNKNOWN'],['code'=>'CAPEX'],[1],[['CAPEX']]] as $invalid) {
+            try {
+                $service->validateProfile($base+['investment_categories'=>$invalid]);
+                $this->fail('Invalid investment classification accepted.');
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('budgetProfileJson',$e->errors());
+            }
+        }
+    }
+
 }

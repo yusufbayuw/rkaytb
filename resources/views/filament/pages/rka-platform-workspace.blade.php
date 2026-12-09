@@ -44,14 +44,32 @@
                 </div>
             </div>
 
+            @if($cycleId && $isFinance)
+                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-2" id="rka-monev-panel" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="font-semibold">Monev Anggaran</h3>
+                            <p class="text-xs text-gray-500">Bandingkan pagu dan realisasi siklus aktif.</p>
+                        </div>
+                        <x-filament::button type="button" color="gray" wire:click="toggleMonev" wire:loading.attr="disabled" wire:target="toggleMonev" aria-expanded="{{ $monevOpen ? 'true' : 'false' }}">
+                            {{ $monevOpen ? 'Tutup Monev' : 'Lihat Monev anggaran' }}
+                        </x-filament::button>
+                    </div>
+                    <span wire:loading wire:target="toggleMonev" class="text-xs text-gray-500">Memuat realisasi...</span>
+                    @if($monev)
+                        @include('filament.pages.partials.rka-monev', ['monitoring' => $monev])
+                    @endif
+                </div>
+            @endif
+
             @if($cycleId)
-                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-3" id="rka-my-tasks">
+                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-3" id="rka-my-tasks" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
                     <div class="flex items-center justify-between gap-3">
                         <h3 class="text-lg font-semibold">Tugas Saya <span class="text-sm font-normal text-gray-500">({{ count($myTasks) }})</span></h3>
                         <span class="text-xs text-gray-500">Diperbarui otomatis dari status pekerjaan</span>
                     </div>
                     @forelse($myTasks as $task)
-                        <div class="flex flex-wrap items-center justify-between gap-3 border dark:border-gray-600 rounded-lg p-3 text-sm">
+                        <div wire:key="task-{{ $cycleId }}-{{ $task['key'] }}" class="flex flex-wrap items-center justify-between gap-3 border dark:border-gray-600 rounded-lg p-3 text-sm">
                             <div class="min-w-0 flex-1">
                                 <div class="font-medium">{{ $task['title'] }}</div>
                                 <p class="text-xs text-gray-500 mt-1">{{ \Illuminate\Support\Str::limit($task['detail'], 160) }}</p>
@@ -69,15 +87,38 @@
                                 <button type="button" wire:click="selectInstance({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Buka tugas</button>
                             @elseif($task['action'] === 'review_budget')
                                 <button type="button" wire:click="focusBudgetReview({{ $task['id'] }})" class="min-h-11 rounded-lg border px-3 py-2 font-medium">Tinjau anggaran</button>
+                            @elseif($task['action'] === 'review_budget_import')
+                                <x-filament::button type="button" color="gray" wire:click="focusBudgetImportReview({{ $task['id'] }})">Tinjau impor</x-filament::button>
                             @elseif($task['action'] === 'review_budget_revision')
                                 <x-filament::button type="button" color="gray" wire:click="focusBudgetRevision({{ $task['id'] }})">Tinjau revisi</x-filament::button>
                             @elseif($task['action'] === 'review_sharing_pool')
                                 <x-filament::button type="button" color="gray" wire:click="focusSharingPool({{ $task['id'] }})">Tinjau alokasi</x-filament::button>
+                            @elseif($task['action'] === 'book_section')
+                                <x-filament::button type="button" color="gray" wire:click="focusBookSection({{ $task['id'] }})">Buka bagian buku</x-filament::button>
+                            @elseif($task['action'] === 'book_publish')
+                                <x-filament::button type="button" color="gray" wire:click="focusBookPublication({{ $task['id'] }})">Buka penerbitan</x-filament::button>
                             @elseif($task['action'] === 'accept_invite')
                                 <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
-                            @else
-                                <a href="{{ in_array($task['action'], ['finance', 'approval']) ? '#rka-finance-workflow' : '#rka-book-workflow' }}"
-                                   class="border rounded-lg px-3 py-2 text-primary-600">Lihat pekerjaan</a>
+                            @elseif(in_array($task['action'], ['review_journal_batch', 'review_mapping', 'review_reconciliation', 'approval'], true))
+                                @php
+                                    $target = 'rka-'.$task['action'].'-'.$task['id'];
+                                    $label = match($task['action']) {
+                                        'review_journal_batch' => 'Tinjau sumber jurnal',
+                                        'review_mapping' => 'Tinjau mapping',
+                                        'review_reconciliation' => 'Tinjau rekonsiliasi',
+                                        'approval' => 'Buka keputusan',
+                                    };
+                                @endphp
+                                <a href="#{{ $target }}" x-data
+                                   x-on:click.prevent="
+                                       const target = document.getElementById($el.hash.slice(1));
+                                       if (target) {
+                                           const section = target.closest('details');
+                                           if (section) section.open = true;
+                                           $nextTick(() => { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center' }); });
+                                       }
+                                   "
+                                   class="border rounded-lg px-3 py-2 text-primary-600">{{ $label }}</a>
                             @endif
                         </div>
                     @empty
@@ -158,7 +199,7 @@
             @if($canPreviewLegacy)
                 <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                     <summary class="font-semibold cursor-pointer">Audit Referensi RKA Existing (Baca Saja)</summary>
-                    <p class="text-xs text-gray-500 mt-2">Data lama tidak memiliki pemetaan organisasi dan tahun yang terverifikasi. Pratinjau ini tidak mengimpor atau menghitung ulang RKA.</p>
+                    <p class="text-xs text-gray-500 mt-2">Bagian arsip ini hanya membaca tabel historis. Untuk memindahkan anggaran aktif, gunakan pemetaan di bawah jika tersedia.</p>
                     <form wire:submit.prevent="previewLegacy" class="flex gap-3 flex-wrap items-end mt-4">
                         <div><label class="block text-xs mb-1">Jenis sumber</label>
                             <select wire:model="legacySource" class="border rounded-lg p-2 dark:bg-gray-900">
@@ -191,6 +232,9 @@
                                 </tbody>
                             </table></div>
                         </div>
+                    @endif
+                    @if(isset($legacyCategories))
+                        @include('filament.pages.partials.rka-legacy-transfer')
                     @endif
                 </details>
             @endif
@@ -281,9 +325,16 @@
                             @endforelse
                         </div>
                     </div>
-                    <div class="lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <div id="rka-question-work" tabindex="-1" x-data x-on:rka-question-focused.window="
+                        $nextTick(() => { $el.focus({ preventScroll: true }); $el.scrollIntoView({ block: 'start' }); });
+                    " class="min-w-0 lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         @if($instanceId)
                             <h3 class="font-semibold">Jawaban dan Sintesis</h3>
+                            <p class="mt-3 font-medium whitespace-pre-wrap break-words" aria-label="Pertanyaan terpilih">{{ $selectedInstance->prompt_snapshot }}</p>
+                            <p class="text-xs text-gray-500 mt-1">{{ $selectedInstance->status === 'verified' ? 'Terverifikasi' : ($selectedInstance->status === 'open' ? 'Terbuka' : 'Ditutup') }} · #{{ $selectedInstance->id }}</p>
+                            @foreach(['answer','answerText','synthesis','synthesisText','synthesisAnswerIds','invitation','answerEvidenceFile'] as $field)
+                                @error($field)<p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p>@enderror
+                            @endforeach
                             <p class="text-xs text-gray-500 mt-1">Jawaban tiap kontributor disimpan sebagai versi tersendiri.</p>
                             @if($canAnswer)
                             <form wire:submit.prevent="submitAnswer" class="space-y-2 mt-4">
@@ -303,7 +354,7 @@
                                 <h4 class="font-medium text-sm">Jawaban terkumpul</h4>
                                 @forelse($answers as $answer)
                                     <label class="block border dark:border-gray-600 rounded-lg p-3 text-sm">
-                                        @if($isManager || $isInstanceOwner)
+                                        @if(($isManager || $isInstanceOwner) && $selectedInstance->status === 'open')
                                             <input type="checkbox" value="{{ $answer->id }}" wire:model.live="synthesisAnswerIds" class="mr-2" />
                                         @endif
                                         <span class="text-xs text-gray-500">Pengguna #{{ $answer->author_id }} · Rev {{ $answer->revision }}</span>
@@ -313,11 +364,17 @@
                                     <p class="text-sm text-gray-500">Belum ada jawaban.</p>
                                 @endforelse
                             </div>
-                            @if($isManager || $isInstanceOwner)
+                            @if(($isManager || $isInstanceOwner) && $selectedInstance->status === 'open')
                             <form wire:submit.prevent="synthesize" class="mt-4 space-y-2">
-                                <label class="text-sm font-medium">Draf sintesis dari jawaban terbaru (wajib diperiksa dan dapat diedit)</label>
-                                <textarea wire:model="synthesisText" rows="4" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Sintesis</button>
+                                <label class="text-sm font-medium" for="rka-synthesis-text">Draf sintesis dari jawaban terbaru (wajib diperiksa dan dapat diedit)</label>
+                                <textarea id="rka-synthesis-text" wire:model="synthesisText" rows="4" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
+                                @if($answers->isNotEmpty())
+                                    <x-filament::button type="button" color="gray" wire:click="refreshSynthesisDraft"
+                                        wire:confirm="Ganti draf sintesis yang belum disimpan dengan jawaban terbaru?">Muat draf dari jawaban terbaru</x-filament::button>
+                                    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Sintesis</button>
+                                @else
+                                    <p class="text-xs text-gray-500">Menunggu jawaban sebagai sumber sintesis.</p>
+                                @endif
                             </form>
                             @endif
                             <div class="mt-4 space-y-2">
@@ -341,8 +398,12 @@
                                 <div class="border dark:border-gray-600 rounded-lg p-3 my-2 text-sm">
                                     <div class="flex justify-between"><span>Versi {{ $synthesis->version }}</span><span>{{ $synthesis->status }}</span></div>
                                     <p class="whitespace-pre-wrap my-2">{{ $synthesis->content }}</p>
-                                    @if($canReview && $synthesis->status === 'pending_review' && $synthesis->author_id !== auth()->id())
-                                        <button wire:click="verifySynthesis({{ $synthesis->id }})" class="px-3 py-1 border rounded-lg">Verifikasi (jika berwenang)</button>
+                                    @if($synthesis->status === 'pending_review' && $selectedInstance->status === 'open')
+                                        @if(!\App\Services\RkaPlatform\SynthesisDraftService::sourcesCurrent($synthesis->source_answer_ids,$answers->pluck('id')->all()))
+                                            <p class="text-xs text-amber-700 dark:text-amber-300">Sumber jawaban sudah berubah. Penanggung jawab perlu menyusun ulang sintesis.</p>
+                                        @elseif($canReview && $synthesis->author_id !== auth()->id())
+                                            <button wire:click="verifySynthesis({{ $synthesis->id }})" class="px-3 py-1 border rounded-lg">Verifikasi (jika berwenang)</button>
+                                        @endif
                                     @endif
                                 </div>
                             @endforeach
@@ -383,17 +444,64 @@
                     </details>
                 @endif
 
+                @if($canPrepareUnitBudget ?? false)
+                    <details wire:ignore.self open x-data x-on:rka-budget-draft-editing.window="$el.open = true; $nextTick(() => document.getElementById('budget-draft-name')?.focus())" class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                        <summary class="font-semibold cursor-pointer">Anggaran unit saya</summary>
+                        @if($cycleCurrent?->status === 'draft')
+                            @if($budgetCategories)
+                                @include('filament.pages.partials.rka-budget-draft-form')
+                                @include('filament.pages.partials.rka-budget-import')
+                            @else
+                                <p class="mt-2 text-sm">Keuangan perlu menetapkan kategori sebelum unit menyusun anggaran.</p>
+                            @endif
+                        @endif
+                        <div class="mt-3 space-y-2">
+                            <label class="block text-sm">Cari anggaran<input wire:model.live.debounce.350ms="budgetDraftSearch" maxlength="180" placeholder="Uraian atau akun" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+                            <p class="text-xs text-gray-500">Maksimal 30 hasil terbaru</p>
+                            @forelse($unitBudgets as $line)
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <p class="text-sm">{{ $line->name }} · {{ \App\Support\RkaDecimal::display($line->amount) }} · {{ $line->status === 'approved' ? 'Disetujui' : 'Draf' }}</p>
+                                        @if($cycleCurrent && array_key_exists(\App\Services\RkaPlatform\BudgetActivityPlan::KEY,$line->metadata ?? []))
+                                            @php $activity = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycleCurrent,$line->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY]); @endphp
+                                            <p class="text-xs">Pelaksanaan: {{ $activity ? implode(', ',$activity) : 'Jadwal tidak valid' }}</p>
+                                        @endif
+                                    </div>
+                                    @if($line->status === 'draft' && $cycleCurrent?->status === 'draft' && $budgetCategories)
+                                        <x-filament::button type="button" color="gray" size="sm" wire:click="beginBudgetDraftEdit({{ $line->id }})">Koreksi draf</x-filament::button>
+                                    @endif
+                                </div>
+                            @empty
+                                <p class="text-sm text-gray-500">Belum ada anggaran unit.</p>
+                            @endforelse
+                        </div>
+                    </details>
+                @endif
+
                 @if($isFinance)
                     <details wire:ignore.self id="rka-finance-workflow" open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Ringkasan Anggaran — Pratinjau Sebelum Sharing Budget</summary>
                         <form wire:submit.prevent="saveBudgetProfile" class="space-y-2 mt-3">
-                            <label class="text-sm font-medium block">Kategori pendapatan dan biaya untuk siklus ini</label>
+                            <label class="text-sm font-medium block">Kategori pendapatan dan belanja untuk siklus ini</label>
                             <p class="text-xs text-gray-500">Gunakan kode kategori yang berlaku di organisasi Anda, pisahkan dengan koma. Profil baru dapat disimpan sebelum anggaran disetujui.</p>
                             <div class="grid md:grid-cols-2 gap-3">
                                 <div><label class="block text-xs mb-1">Kategori pendapatan</label><input wire:model="budgetIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: TUITION, GRANT" /></div>
-                                <div><label class="block text-xs mb-1">Kategori biaya</label><input wire:model="budgetExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
+                                <div><label class="block text-xs mb-1">Kategori belanja (biaya dan investasi)</label><input wire:model="budgetExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
                                 <div><label class="block text-xs mb-1">Pendapatan yang dikecualikan (opsional)</label><input wire:model="budgetExcludedIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Harus termasuk kategori pendapatan" /></div>
                                 <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="budgetSharingAlreadyInExpense" /> Biaya bersama sudah tercakup dalam kategori biaya</label>
+                                <div>
+                                    <label class="block text-xs mb-1">Klasifikasi investasi</label>
+                                    <select aria-label="Klasifikasi investasi" wire:model.live="budgetInvestmentMode" class="w-full border rounded-lg p-2 dark:bg-gray-900">
+                                        <option value="unclassified">Belum dipisahkan (kompatibilitas)</option>
+                                        <option value="none">Tidak ada kategori investasi</option>
+                                        <option value="split">Pisahkan investasi dari biaya</option>
+                                    </select>
+                                    @if($budgetInvestmentMode === 'split')
+                                        <label class="block text-xs mt-2 mb-1">Kode kategori investasi</label>
+                                        <input aria-label="Kode kategori investasi" wire:model="budgetInvestmentCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: INVESTMENT" />
+                                        <p class="text-xs text-gray-500">Harus termasuk kategori belanja. Hanya ditetapkan sekali sebelum anggaran disetujui.</p>
+                                    @endif
+                                </div>
                             </div>
                             <details wire:ignore.self class="border dark:border-gray-600 rounded-lg p-3">
                                 <summary class="cursor-pointer text-xs">Pengaturan lanjutan (JSON, opsional)</summary>
@@ -402,6 +510,7 @@
                                     <textarea wire:model="budgetProfileJson" rows="4" class="w-full border rounded-lg p-2 mt-3 font-mono text-xs dark:bg-gray-900"></textarea>
                                 @endif
                             </details>
+                            @error('budgetProfileJson')<p class="text-sm text-danger-600" role="alert">{{ $message }}</p>@enderror
                             <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Klasifikasi Anggaran</button>
                         </form>
                         @if($budgetPreview)
@@ -409,22 +518,105 @@
                                 <p class="text-xs text-amber-700 font-medium">{{ $budgetPreview['warning'] }}</p>
                                 <p class="text-xs text-gray-500">Draft: {{ $budgetPreview['pending_lines'] }} baris; kategori tidak dipetakan: {{ $budgetPreview['unmapped_lines'] }} baris; Cost Pool belum direkonsiliasi: {{ $budgetPreview['shared_pools'] }}.</p>
                                 <div class="overflow-x-auto"><table class="w-full text-sm">
-                                    <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan</th><th class="p-2">Biaya langsung</th><th class="p-2">Surplus sebelum sharing</th></tr></thead>
+                                    <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan</th><th class="p-2">Biaya langsung</th><th class="p-2">Surplus sebelum sharing</th>@if(isset($budgetPreview['investment']))<th class="p-2">Investasi</th><th class="p-2">Selisih setelah investasi</th>@endif</tr></thead>
                                     <tbody>
                                         @foreach($budgetPreview['rows'] as $budgetRow)
                                             <tr class="border-t dark:border-gray-700"><td class="p-2">{{ $budgetRow['unit'] }}</td>
                                                 <td class="p-2">{{ $budgetRow['income'] }}</td>
                                                 <td class="p-2">{{ $budgetRow['cost'] }}</td>
-                                                <td class="p-2">{{ $budgetRow['surplus_before_sharing'] }}</td></tr>
+                                                <td class="p-2">{{ $budgetRow['surplus_before_sharing'] }}</td>
+                                                @if(isset($budgetRow['investment']))<td class="p-2">{{ $budgetRow['investment'] }}</td><td class="p-2">{{ $budgetRow['balance_after_investment'] }}</td>@endif
+                                            </tr>
                                         @endforeach
                                     </tbody>
                                 </table></div>
                                 <p class="text-sm font-semibold">Total organisasi: {{ $budgetPreview['surplus_before_sharing'] }} (sebelum biaya bersama)</p>
+                                @if(isset($budgetPreview['investment']))
+                                    <p class="text-sm">Investasi: {{ $budgetPreview['investment'] }} · Selisih setelah investasi (sebelum sharing): {{ $budgetPreview['balance_after_investment'] }}</p>
+                                @endif
                             </div>
+                        @endif
+                        @if($cycleCurrent?->status === 'draft')
+                            <details wire:ignore.self class="mt-4 rounded-lg border p-3 dark:border-gray-600">
+                                <summary class="cursor-pointer text-sm font-medium">Asumsi proyeksi kas (opsional)</summary>
+                                <form wire:submit.prevent="saveCashProjection" class="mt-3 space-y-3">
+                                    <p class="text-xs text-gray-500">Gunakan jadwal anggaran yang sudah diisi. Tidak perlu memasukkan ulang nominal per bulan. Skenario proyeksi kas, bukan realisasi bank. Tambahkan hanya arus yang memang belum tercakup dalam anggaran.</p>
+                                    <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="cashProjectionConfirmed" /> Konfirmasi bahwa jadwal anggaran mencerminkan waktu penerimaan/pembayaran kas dan rincian tambahan tidak dihitung ganda</label>
+                                    @if($cashProjectionConfirmed)
+                                        <div class="grid gap-3 md:grid-cols-2">
+                                            <div><label class="block text-xs mb-1">Saldo awal kas ({{ $orgCurrency }})</label><input aria-label="Saldo awal kas" wire:model="cashOpeningBalance" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="0.00" /></div>
+                                            <div><label class="block text-xs mb-1">Referensi saldo awal</label><input aria-label="Referensi saldo awal" wire:model="cashOpeningReference" maxlength="180" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Contoh: posisi kas per 31 Desember" /></div>
+                                        </div>
+                                        <label class="block text-xs">Kode kategori nonkas (opsional, dipisah koma)<input wire:model="cashNoncashCategories" aria-label="Kategori nonkas" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Contoh: PENYUSUTAN" /></label>
+                                        <p class="text-xs text-gray-500">Gunakan kategori yang seluruhnya nonkas. Investasi harus terklasifikasi dan jadwal kas harus lengkap.</p>
+                                        @php
+                                            $sharingExtra = '0.00';
+                                            foreach ($pools as $cashPool) {
+                                                $cashPool = $pendingPoolRevisions->get($cashPool->id)?->baselinePool() ?? $cashPool;
+                                                $sharingExtra = bcadd($sharingExtra,$cashPool->amount,2);
+                                            }
+                                            $storedProfile = \App\Services\RkaPlatform\BudgetSummaryService::profileFor($cycleCurrent);
+                                            $sharingSeparate = !($storedProfile['sharing_already_in_expense'] ?? false) && bccomp($sharingExtra,'0',2)>0;
+                                        @endphp
+                                        @if($sharingSeparate || $cashSharingInternal)
+                                            <div class="rounded-lg border p-3 space-y-2 dark:border-gray-600">
+                                                <p class="text-sm font-medium">Sharing terpisah: {{ \App\Support\RkaDecimal::display($sharingExtra) }} {{ $orgCurrency }}</p>
+                                                <p class="text-xs text-gray-500">Jika merupakan pembayaran tambahan, jadwalkan seluruh nominal pada rincian arus kas di bawah. Jika hanya alokasi internal, konfirmasikan tidak ada kas tambahan.</p>
+                                                <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="cashSharingInternal" /> Sharing terpisah tidak memerlukan pembayaran kas tambahan</label>
+                                                @if($cashSharingInternal)
+                                                    <label class="block text-xs">Dasar perlakuan sharing<input wire:model="cashSharingReference" aria-label="Dasar perlakuan sharing" maxlength="180" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Contoh: alokasi internal, biaya sudah dibayar pusat" /></label>
+                                                @endif
+                                            </div>
+                                        @endif
+                                        <details wire:ignore.self class="rounded-lg border p-3 space-y-2 dark:border-gray-600">
+                                            <summary class="cursor-pointer text-sm font-medium">Arus kas tambahan ({{ count($cashAdditionalFlows) }} rincian, opsional)</summary>
+                                            <p class="text-xs text-gray-500">Hanya penerimaan/pembayaran yang tidak ada dalam jadwal anggaran langsung, dengan referensi yang dapat diperiksa. Nominal tahunan anggaran tidak berubah.</p>
+                                            @foreach($cashAdditionalFlows as $index => $flow)
+                                                <div wire:key="cash-flow-{{ $index }}" class="rounded-lg border p-2 space-y-2 dark:border-gray-600">
+                                                    <div class="grid gap-2 md:grid-cols-2">
+                                                        <label class="block text-xs">Jenis arus
+                                                            <select aria-label="Jenis arus tambahan {{ $index+1 }}" wire:model="cashAdditionalFlows.{{ $index }}.type" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                                <option value="">Pilih jenis</option>
+                                                                @foreach(\App\Services\RkaPlatform\PlanningCashProjection::FLOW_TYPES as $code => $definition)
+                                                                    @if($code !== 'sharing' || ($sharingSeparate && !$cashSharingInternal) || ($flow['type'] ?? '') === 'sharing')
+                                                                        <option value="{{ $code }}">{{ $definition[0] }}</option>
+                                                                    @endif
+                                                                @endforeach
+                                                            </select>
+                                                        </label>
+                                                        <label class="block text-xs">Bulan
+                                                            <select aria-label="Bulan arus tambahan {{ $index+1 }}" wire:model="cashAdditionalFlows.{{ $index }}.month" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                                <option value="">Pilih bulan</option>
+                                                                @foreach(\App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent) as $key => $label)
+                                                                    <option value="{{ $key }}">{{ $label }}</option>
+                                                                @endforeach
+                                                            </select>
+                                                        </label>
+                                                        <label class="block text-xs">Nominal<input wire:model="cashAdditionalFlows.{{ $index }}.amount" aria-label="Nominal arus tambahan {{ $index+1 }}" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+                                                        <label class="block text-xs">Referensi<input wire:model="cashAdditionalFlows.{{ $index }}.reference" aria-label="Referensi arus tambahan {{ $index+1 }}" maxlength="180" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
+                                                    </div>
+                                                    <button type="button" wire:click="removeCashFlow({{ $index }})" class="text-sm underline text-gray-600 dark:text-gray-300">Hapus rincian {{ $index+1 }}</button>
+                                                </div>
+                                            @endforeach
+                                            @if(count($cashAdditionalFlows) < \App\Services\RkaPlatform\PlanningCashProjection::MAX_FLOWS)
+                                                <button type="button" wire:click="addCashFlow" class="rounded-lg border px-3 py-2 text-sm">Tambah arus kas</button>
+                                            @endif
+                                        </details>
+                                    @endif
+                                    @error('cashProjection')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashOpeningBalance')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashOpeningReference')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashNoncashCategories')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashAdditionalFlows')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    @error('cashSharingReference')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                                    <button type="submit" class="rounded-lg bg-primary-600 px-4 py-2 text-white">Simpan Asumsi Kas</button>
+                                </form>
+                            </details>
                         @endif
                     </details>
                     <details wire:ignore.self x-data x-on:rka-budget-revision-focused.window="$el.open = true"
                         x-on:rka-sharing-pool-focused.window="$el.open = true"
+                        x-on:rka-budget-import-review-focused.window="$el.open = true; $nextTick(() => document.getElementById('rka-import-review')?.focus())"
                         x-on:rka-budget-review-focused.window="
                             const id = $event.detail.id;
                             $el.open = true;
@@ -434,12 +626,18 @@
                             });
                         " class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Anggaran dan Sharing Budget</summary>
+                        @if(isset($importReview))
+                            @include('filament.pages.partials.rka-budget-import-review')
+                        @endif
+                        <label class="mt-4 block text-sm">Cari anggaran<input wire:model.live.debounce.350ms="budgetDraftSearch" maxlength="180" placeholder="Uraian atau akun" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
                         <div class="mt-4 space-y-3" aria-label="Baris anggaran terakhir">
                             <h4 class="font-medium text-sm">Baris Anggaran Terakhir</h4>
+                            @error('budget') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                            @error('budgetDraft') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                             @forelse($budgets as $budget)
                                 @php
                                     $cycleAcceptsApproval = $cycleCurrent?->status === 'draft';
-                                    $isOwnDraft = $budget->created_by !== null && (int) $budget->created_by === (int) auth()->id();
+                                    $isOwnDraft = $budget->isMaker((int) auth()->id());
                                     $canApproveLine = $isFinance && $cycleAcceptsApproval && $budget->status === 'draft' && !$isOwnDraft;
                                 @endphp
                                 <article id="rka-budget-review-{{ $budget->id }}" tabindex="-1"
@@ -449,6 +647,10 @@
                                     <div class="min-w-0 space-y-1">
                                         <h5 id="rka-budget-title-{{ $budget->id }}" class="font-medium break-words">{{ $budget->name }}</h5>
                                         <p class="text-xs text-gray-700 dark:text-gray-200">Unit: {{ $budget->unit_id ? ($units->firstWhere('id', $budget->unit_id)?->name ?? 'Tidak tercatat') : 'Tanpa unit' }} · Kategori: {{ $budget->category }}</p>
+                                        @php $detail = \App\Services\RkaPlatform\BudgetDetail::effective($budget->metadata, $budget->amount); @endphp
+                                        @if($budget->account_code || $detail['group'] || $detail['quantity'] !== '' || $detail['calculation'] === 'Nominal revisi')
+                                            <p class="text-xs text-gray-600 dark:text-gray-300">{{ implode(' · ', array_filter([$budget->account_code, $detail['group'], $detail['subgroup']])) }} @if($detail['quantity'] !== '') · {{ \App\Support\RkaDecimal::display($detail['quantity'], 4) }} {{ $detail['measure'] }} × {{ \App\Support\RkaDecimal::display($detail['unit_price'], 4) }} @elseif($detail['calculation'] === 'Nominal revisi') · Nominal revisi @endif</p>
+                                        @endif
                                         <p>{{ $budget->amount }} ·
                                             @switch($budget->status)
                                                 @case('draft') Draf, belum disetujui @break
@@ -456,6 +658,10 @@
                                                 @default {{ $budget->status }}
                                             @endswitch
                                         </p>
+                                        @if($cycleCurrent && array_key_exists(\App\Services\RkaPlatform\BudgetActivityPlan::KEY,$budget->metadata ?? []))
+                                            @php $activity = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycleCurrent,$budget->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY]); @endphp
+                                            <p class="text-xs">Pelaksanaan: {{ $activity ? implode(', ',$activity) : 'Jadwal tidak valid' }}</p>
+                                        @endif
                                         @if($cycleCurrent && $budget->period_amounts)
                                             @php $plan = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycleCurrent, $budget->period_amounts, $budget->amount); @endphp
                                             <details class="text-xs">
@@ -485,8 +691,11 @@
                                             @endif
                                         </p>
                                     </div>
+                                    @if($cycleAcceptsApproval && $budget->status === 'draft')
+                                        <a href="#budget-draft-name" wire:click.prevent="beginBudgetDraftEdit({{ $budget->id }})" class="text-sm font-medium text-primary-600 underline">Koreksi draf</a>
+                                    @endif
                                     @if($canApproveLine)
-                                        <button type="button" wire:click="approveBudget({{ $budget->id }})" aria-describedby="budget-next-{{ $budget->id }}"
+                                        <button type="button" wire:click="approveBudget({{ $budget->id }}, '{{ \App\Services\RkaPlatform\FinancialApprovalService::reviewFingerprint($budget,$cycleCurrent) }}')" aria-describedby="budget-next-{{ $budget->id }}"
                                             class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Setujui anggaran</button>
                                     @endif
                                 </article>
@@ -518,7 +727,13 @@
                                                 @error('budgetSimulationUnit') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                             </div>
                                             @if($budgetSimulationUnit)
-                                                @if($units->where('active', true)->contains(fn ($unit) => (string) $unit->id !== $budgetSimulationUnit) || $budgetSimulationDestination !== '')
+                                                <label class="flex items-start gap-2 text-sm">
+                                                    <input type="checkbox" wire:model.live="budgetSimulationActivityOnly" /> Hanya koreksi jadwal kegiatan
+                                                </label>
+                                                @if($budgetSimulationActivityOnly)
+                                                    <p class="text-xs text-gray-600 dark:text-gray-300">Nominal dan alokasi pembayaran tetap. Pilih kegiatan dan bulan pelaksanaan baru.</p>
+                                                @endif
+                                                @if(!$budgetSimulationActivityOnly && ($units->where('active', true)->contains(fn ($unit) => (string) $unit->id !== $budgetSimulationUnit) || $budgetSimulationDestination !== ''))
                                                 <div>
                                                     <label class="block text-sm font-medium" for="budget-simulation-destination">Transfer ke unit lain (opsional)</label>
                                                     <select id="budget-simulation-destination" wire:model.live="budgetSimulationDestination"
@@ -571,7 +786,32 @@
                                                                 @endif
                                                             </p>
                                                         </div>
-                                                        @if(($transferMode && $index === 0) || (!$transferMode && !$hasSchedule))
+                                                        @if($budgetSimulationActivityOnly && $approvedLine)
+                                                            @php
+                                                                $activityRaw = $approvedLine->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY] ?? null;
+                                                                $activityCurrent = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycleCurrent,$activityRaw);
+                                                            @endphp
+                                                            <div class="space-y-2 sm:col-span-2" wire:key="revision-activity-{{ $index }}-{{ $selectedId }}">
+                                                                <p class="text-xs">Pelaksanaan saat ini: {{ $activityCurrent ? implode(', ',$activityCurrent) : ($activityRaw !== null ? 'Tidak valid' : 'Belum ditetapkan') }}</p>
+                                                                <label class="block text-sm">Jadwal kegiatan baru {{ $index+1 }}
+                                                                    <select aria-label="Jadwal kegiatan baru {{ $index+1 }}" wire:model.live="budgetSimulationLines.{{ $index }}.activity_mode" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                                        <option value="explicit">Pilih bulan pelaksanaan</option>
+                                                                        <option value="budget">Salin bulan alokasi anggaran</option>
+                                                                        <option value="none">Tidak ditetapkan</option>
+                                                                    </select>
+                                                                </label>
+                                                                @if(data_get($budgetSimulationLines,$index.'.activity_mode') === 'explicit')
+                                                                    <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                                                                        @foreach(\App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent) as $month=>$label)
+                                                                            <label class="flex items-center gap-2 text-xs">
+                                                                                <input type="checkbox" wire:model="budgetSimulationLines.{{ $index }}.activity_months" value="{{ $month }}" aria-label="Kegiatan {{ $index+1 }} {{ $month }}" /> {{ $label }}
+                                                                            </label>
+                                                                        @endforeach
+                                                                    </div>
+                                                                @endif
+                                                            </div>
+                                                        @endif
+                                                        @if(!$budgetSimulationActivityOnly && (($transferMode && $index === 0) || (!$transferMode && !$hasSchedule)))
                                                         <div>
                                                             <label class="block text-xs font-medium" for="budget-simulation-amount-{{ $index }}">{{ $transferMode ? 'Nominal transfer (IDR)' : 'Nilai baru setelah perubahan (IDR)' }}</label>
                                                             <input id="budget-simulation-amount-{{ $index }}" type="text" inputmode="decimal" maxlength="18"
@@ -579,7 +819,7 @@
                                                                 class="w-full rounded-lg border p-2 dark:bg-gray-900" />
                                                         </div>
                                                         @endif
-                                                        @if($hasSchedule)
+                                                        @if($hasSchedule && !$budgetSimulationActivityOnly)
                                                             @if($schedule === null)
                                                                 <p class="text-xs text-amber-700 dark:text-amber-300 sm:col-span-2">Rencana bulanan belum valid. Baris ini tidak dapat direvisi hingga sumber dikoreksi.</p>
                                                             @elseif($transferMode)
@@ -616,6 +856,7 @@
                                             @endif
                                             @error('budgetSimulation') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                             @error('linePeriods') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                            @error('lineActivityMonths') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                             @foreach($errors->getMessages() as $field => $messages)
                                                 @if(str_starts_with($field, 'budgetSimulationLines.'))
                                                     @foreach($messages as $message)<p class="text-sm text-danger-600" role="alert">{{ $message }}</p>@endforeach
@@ -653,7 +894,7 @@
                                                             <label for="budget-revision-reason" class="block text-sm font-medium">Alasan revisi (opsional bila hanya simulasi)</label>
                                                             <textarea id="budget-revision-reason" wire:model="budgetRevisionReason" rows="2" maxlength="1000" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Isi alasan hanya jika ingin mengajukan revisi"></textarea>
                                                             @error('budgetRevisionReason') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
-                                                            <p class="text-xs text-gray-600 dark:text-gray-300">Satu pemeriksa independen perlu menyetujui sebelum pagu berubah.</p>
+                                                            <p class="text-xs text-gray-600 dark:text-gray-300">Satu pemeriksa independen perlu menyetujui sebelum perubahan diterapkan.</p>
                                                             <x-filament::button type="submit" wire:loading.attr="disabled" wire:target="submitBudgetRevision">Ajukan revisi</x-filament::button>
                                                         </form>
                                                     @endif
@@ -705,7 +946,7 @@
                                                         <x-filament::button type="button" color="gray" wire:click="decideBudgetRevision({{ $revision->id }}, 'cancelled')" wire:confirm="Batalkan pengajuan ini?">Batalkan pengajuan</x-filament::button>
                                                     @else
                                                         @if($cycleCurrent?->status === 'draft')
-                                                            <x-filament::button type="button" wire:click="decideBudgetRevision({{ $revision->id }}, 'approved')" wire:confirm="Terapkan perubahan pagu ini?">Setujui dan terapkan</x-filament::button>
+                                                            <x-filament::button type="button" wire:click="decideBudgetRevision({{ $revision->id }}, 'approved')" wire:confirm="Terapkan perubahan yang ditinjau ini?">Setujui dan terapkan</x-filament::button>
                                                         @endif
                                                         <x-filament::button type="button" color="gray" wire:click="decideBudgetRevision({{ $revision->id }}, 'rejected')" wire:confirm="Tolak pengajuan revisi ini?">Tolak</x-filament::button>
                                                     @endif
@@ -721,35 +962,12 @@
                                 </div>
                             </details>
                             @endif
-                            <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+                            <details wire:ignore.self x-data x-on:rka-budget-draft-editing.window="$el.open = true; $nextTick(() => document.getElementById('budget-draft-name')?.focus())" class="rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="min-h-11 cursor-pointer py-2 font-medium">Siapkan draf anggaran</summary>
-                                <form wire:submit.prevent="addBudget" class="space-y-2">
-                                    <h3 class="font-medium">Baris Anggaran</h3>
-                                    <input wire:model="lineName" placeholder="Nama anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <input wire:model="lineCategory" placeholder="Kategori anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <input wire:model="lineAmount" type="number" min="0" step="0.01" placeholder="Nominal" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                    <select wire:model="lineUnitId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                        <option value="">Tanpa unit</option>
-                                        @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
-                                    </select>
-                                    @if($cycleCurrent?->status === 'draft' && ($planMonths = \App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent)))
-                                        <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
-                                            <summary class="cursor-pointer text-sm font-medium">Rencana bulanan (opsional)</summary>
-                                            <p class="mt-2 text-xs text-gray-500">Isi hanya bulan yang direncanakan. Jumlahnya harus sama dengan nominal anggaran; bulan kosong pada rencana yang lengkap dianggap tidak dialokasikan.</p>
-                                            <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                                                @foreach($planMonths as $month => $label)
-                                                    <div>
-                                                        <label for="line-period-{{ $month }}" class="block text-xs">{{ $label }}</label>
-                                                        <input id="line-period-{{ $month }}" wire:model="linePeriods.{{ $month }}" type="text" inputmode="decimal" maxlength="18" placeholder="0"
-                                                            class="w-full min-w-0 rounded-lg border p-2 dark:bg-gray-900" />
-                                                    </div>
-                                                @endforeach
-                                            </div>
-                                        </details>
-                                    @endif
-                                    @error('linePeriods') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
-                                    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan draf anggaran</button>
-                                </form>
+                                @include('filament.pages.partials.rka-budget-draft-form')
+                                @if($cycleCurrent?->status === 'draft')
+                                    @include('filament.pages.partials.rka-budget-import')
+                                @endif
                             </details>
                             <details wire:ignore.self x-data
                                 x-on:rka-sharing-revision-editing.window="$el.open = true; $nextTick(() => document.getElementById('pool-amount')?.focus())"
@@ -873,18 +1091,29 @@
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Impor Jurnal XLSX (Staging)</summary>
                         <form wire:submit.prevent="importJournal" class="space-y-3 mt-4">
-                            <p class="text-sm text-gray-500">File harus berisi header: line_id, journal_no, date, account_code, debit, credit; kolom opsional: unit_code, posting_status, entry_kind, related_reference. Format header dapat dipetakan melalui JSON. Data masuk staging, belum menjadi laporan realisasi final.</p>
+                            <p class="text-sm text-gray-500">File harus berisi header: line_id, journal_no, date, account_code, debit, credit; kolom opsional: unit_code, posting_status, entry_kind, related_reference. Format header dapat dipetakan melalui JSON. Data masuk staging, belum menjadi laporan realisasi final. Gunakan ekspor transaksi resmi dari sistem akuntansi, bukan rekap RKA, proyeksi, atau ringkasan perubahan anggaran. Pemeriksa mencocokkan sumber sebelum verifikasi; verifikasi sumber bukan pengesahan rekonsiliasi.</p>
                             <input wire:model="journalSource" placeholder="Identitas sistem sumber" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
                             <label class="block text-xs">Mapping field ke nama header XLSX</label>
                             <textarea wire:model="journalMappingJson" rows="2" class="w-full border rounded-lg p-2 font-mono text-xs dark:bg-gray-900"></textarea>
                             <input wire:model="journalFile" type="file" accept=".xlsx" class="block w-full" />
                             <button class="px-4 py-2 bg-primary-600 text-white rounded-lg" wire:loading.attr="disabled" wire:target="journalFile,importJournal">Impor ke Staging</button>
                         </form>
+                        @foreach(['journalFile','journalSource','journalMappingJson','journal'] as $field)
+                            @error($field)<p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p>@enderror
+                        @endforeach
                         <div class="mt-3">
                             @foreach($batches as $batch)
-                                <div class="border-b dark:border-gray-600 py-2 text-sm flex flex-wrap items-center justify-between gap-2">
-                                    <span>Batch #{{ $batch->id }} · {{ $batch->source }} · {{ $batch->row_count }} baris · {{ $batch->status }}</span>
-                                    @if($batch->status === 'staged' && $batch->imported_by !== auth()->id())
+                                <div id="rka-review_journal_batch-{{ $batch->id }}" tabindex="-1" class="border-b dark:border-gray-600 py-2 text-sm flex flex-wrap items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-primary-600">
+                                    <div class="min-w-0">
+                                        <p>Batch #{{ $batch->id }} · {{ $batch->source }} · {{ $batch->row_count }} baris · {{ $batch->status }}</p>
+                                        @if(!empty($batch->metadata['filename']))
+                                            <p class="text-xs text-gray-500 break-all">{{ $batch->metadata['filename'] }}</p>
+                                        @endif
+                                        @if(($batch->metadata['unbalanced_count'] ?? 0) > 0)
+                                            <p class="text-xs text-amber-700 dark:text-amber-300">{{ $batch->metadata['unbalanced_count'] }} jurnal tidak seimbang dalam batch ini. Saldo akhir diperiksa pada rekonsiliasi siklus.</p>
+                                        @endif
+                                    </div>
+                                    @if($batch->status === 'staged' && (int)$batch->imported_by !== (int)auth()->id())
                                         <button type="button" wire:click="verifyJournalBatch({{ $batch->id }})" class="border rounded px-2 py-1">Verifikasi Sumber</button>
                                     @endif
                                 </div>
@@ -897,6 +1126,7 @@
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Pemetaan Akun dan Klasifikasi Jurnal</summary>
                         <p class="text-xs text-gray-500 mt-2">Setiap kode akun berasal dari sumber jurnal organisasi sendiri. Mapping bersifat efektif untuk satu siklus; pembuat dan pengesah harus berbeda. Jurnal asli tidak dimodifikasi.</p>
+                        @if($cycleCurrent?->status === 'draft')
                         <form wire:submit.prevent="draftJournalMapping" class="grid md:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
                             <div><label class="block text-xs mb-1">Kode sumber</label><input wire:model="mappingSource" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: ledger_1" /></div>
                             <div><label class="block text-xs mb-1">Kode akun</label><input wire:model="mappingAccount" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
@@ -918,18 +1148,19 @@
                             </div>
                             <button type="submit" class="px-4 py-2 rounded-lg bg-primary-600 text-white">Buat Draft Mapping</button>
                         </form>
+                        @endif
                         <div class="overflow-x-auto mt-4">
                             <table class="w-full text-sm">
                                 <thead><tr class="text-left"><th class="p-2">Sumber / akun</th><th class="p-2">Klasifikasi</th><th class="p-2">Periode</th><th class="p-2">Status</th><th class="p-2">Tindakan</th></tr></thead>
                                 <tbody>
                                     @forelse($accountMappings as $mapping)
-                                        <tr class="border-t dark:border-gray-700">
+                                        <tr id="rka-review_mapping-{{ $mapping->id }}" tabindex="-1" class="border-t dark:border-gray-700 focus-visible:outline-2 focus-visible:outline-primary-600">
                                             <td class="p-2">{{ $mapping->source }} / {{ $mapping->account_code }}</td>
                                             <td class="p-2">{{ $mapping->classification }} @if($mapping->category) ({{ $mapping->category }}) @endif</td>
                                             <td class="p-2">{{ $mapping->valid_from }} – {{ $mapping->valid_to }}</td>
                                             <td class="p-2">{{ $mapping->active ? 'Disahkan' : 'Draft' }}</td>
                                             <td class="p-2">
-                                                @if(!$mapping->active && $mapping->created_by !== auth()->id())
+                                                @if($cycleCurrent?->status === 'draft' && !$mapping->active && (int)$mapping->created_by !== (int)auth()->id())
                                                     <button type="button" wire:click="approveJournalMapping({{ $mapping->id }})" class="border rounded px-2 py-1">Sahkan</button>
                                                 @endif
                                             </td>
@@ -949,23 +1180,12 @@
                                 <button type="button" wire:click="prepareReconciliation" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Ulang Manual (opsional)</button>
                             @endif
                         </div>
-                        @if($cycleCurrent)
-                            <div class="mt-4">
-                                <x-filament::button type="button" color="gray" wire:click="toggleMonev" wire:loading.attr="disabled" wire:target="toggleMonev">
-                                    {{ $monevOpen ? 'Tutup Monev' : 'Lihat Monev anggaran' }}
-                                </x-filament::button>
-                                <span wire:loading wire:target="toggleMonev" class="text-xs text-gray-500">Memuat realisasi...</span>
-                                @if($monev)
-                                    @include('filament.pages.partials.rka-monev', ['monitoring' => $monev])
-                                @endif
-                            </div>
-                        @endif
                         <div class="space-y-3 mt-4">
                             @forelse($reconRuns as $run)
-                                <div class="border dark:border-gray-700 rounded-lg p-4">
+                                <div id="rka-review_reconciliation-{{ $run->id }}" tabindex="-1" class="border dark:border-gray-700 rounded-lg p-4 focus-visible:outline-2 focus-visible:outline-primary-600">
                                     <div class="flex gap-2 flex-wrap justify-between items-center">
                                         <strong>Versi {{ $run->version }} · {{ $run->status }} · #{{ $run->id }}</strong>
-                                        @if($loop->first && $cycleCurrent?->status === 'draft' && $run->status === 'draft' && $run->prepared_by !== auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
+                                        @if($loop->first && $cycleCurrent?->status === 'draft' && $run->status === 'draft' && (int)$run->prepared_by !== (int)auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
                                             <button type="button" wire:click="verifyReconciliation({{ $run->id }})" class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Sahkan Rekonsiliasi</button>
                                         @elseif(!$loop->first)
                                             <span class="text-xs text-gray-600 dark:text-gray-300">Riwayat rekonsiliasi</span>
@@ -988,14 +1208,16 @@
                                         </details>
                                     @endif
                                     <details wire:ignore.self class="mt-3"><summary class="cursor-pointer text-sm">Anggaran dan Realisasi per Unit (manajerial)</summary>
+                                        @php $investmentSeparated = isset($run->report_data['unit_managerial'][0]['plan_investment']); @endphp
+                                        @if($investmentSeparated)<p class="mt-2 text-xs text-gray-600">Beban dan surplus rencana tidak mencakup investasi. Realisasi investasi belum tersedia.</p>@endif
                                         <div class="overflow-x-auto mt-2"><table class="w-full text-xs">
-                                            <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan anggaran</th><th class="p-2">Beban anggaran</th><th class="p-2">Sharing rencana</th><th class="p-2">Surplus rencana</th><th class="p-2">Surplus aktual</th></tr></thead>
+                                            <thead><tr class="text-left"><th class="p-2">Unit</th><th class="p-2">Pendapatan anggaran</th><th class="p-2">Beban anggaran</th><th class="p-2">Sharing rencana</th><th class="p-2">Surplus rencana</th><th class="p-2">Surplus aktual</th>@if($investmentSeparated)<th class="p-2">Pagu investasi</th>@endif</tr></thead>
                                             <tbody>
                                                 @foreach(($run->report_data['unit_managerial'] ?? []) as $entry)
                                                     <tr class="border-t"><td class="p-2">{{ $entry['unit'] }}</td>
                                                         <td class="p-2">{{ $entry['plan_income'] }}</td><td class="p-2">{{ $entry['plan_expense'] }}</td>
                                                         <td class="p-2">{{ $entry['plan_sharing'] }}</td><td class="p-2">{{ $entry['plan_surplus'] }}</td>
-                                                        <td class="p-2">{{ $entry['actual_surplus'] }}</td></tr>
+                                                        <td class="p-2">{{ $entry['actual_surplus'] }}</td>@if($investmentSeparated)<td class="p-2">{{ $entry['plan_investment'] }}</td>@endif</tr>
                                                 @endforeach
                                             </tbody>
                                         </table></div>
@@ -1241,23 +1463,31 @@
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Closing, Pembukaan Kembali dan Persetujuan</summary>
                         <p class="text-xs text-gray-500 mt-2">Status siklus: <strong>{{ $cycleCurrent?->status }}</strong>. Closing mewajibkan rekonsiliasi terakhir disahkan tanpa blocker, serta kebijakan approval yang aktif. Snapshot lama tidak boleh ditimpa.</p>
+                        @error('closing')<p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p>@enderror
+                        @if(($cycleCurrent?->status === 'draft' && $isFinance) || ($cycleCurrent?->status === 'closed' && $isManager))
                         <div class="mt-4 space-y-3">
                             <textarea wire:model="cycleApprovalReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Alasan dan dasar pengajuan minimal 10 karakter"></textarea>
+                            @error('cycleApprovalReason')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                             @if($cycleCurrent?->status === 'draft' && $isFinance)
                                 <button type="button" wire:click="submitCycleApproval('cycle.close')" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Closing Siklus</button>
                             @elseif($cycleCurrent?->status === 'closed' && $isManager)
                                 <button type="button" wire:click="submitCycleApproval('cycle.reopen')" class="px-4 py-2 border rounded-lg">Ajukan Pembukaan Kembali</button>
                             @endif
                         </div>
+                        @endif
+                        @if($cycleApprovals->contains(fn ($approval) => $approval->can_decide ?? false))
                         <div class="mt-5">
-                            <label class="block text-xs mb-1">Alasan penolakan persetujuan (bila diperlukan)</label>
-                            <textarea wire:model="approvalDecisionReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
+                            <label class="block text-xs mb-1" for="rka-approval-decision-reason">Alasan penolakan persetujuan (bila diperlukan)</label>
+                            <textarea id="rka-approval-decision-reason" wire:model="approvalDecisionReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
+                            @error('approvalDecisionReason')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                            <p class="text-xs text-gray-500 mt-1">Jika sumber closing berubah, tolak pengajuan dengan alasan. Keuangan dapat mengajukan ulang setelah rekonsiliasi diperbaiki dan disahkan.</p>
                         </div>
+                        @endif
                         <div class="space-y-3 mt-4">
                             @foreach($cycleApprovals as $approval)
-                                <div class="border dark:border-gray-700 rounded-lg p-3 text-sm">
+                                <div id="rka-approval-{{ $approval->id }}" tabindex="-1" class="border dark:border-gray-700 rounded-lg p-3 text-sm focus-visible:outline-2 focus-visible:outline-primary-600">
                                     <div class="flex flex-wrap justify-between gap-2">
-                                        <span>#{{ $approval->id }} · {{ $approval->action }} · {{ $approval->status }} · tahap {{ $approval->current_step + 1 }}</span>
+                                        <span>#{{ $approval->id }} · {{ $approval->action === 'cycle.reopen' ? 'Pembukaan kembali' : 'Closing' }} · {{ $approval->status }}@if($approval->status === 'pending') · {{ $approval->currentStepLabel() }}@endif</span>
                                         @if($approval->can_decide ?? false)
                                             <span class="flex gap-2">
                                                 <button type="button" wire:click="decideCycleApproval({{ $approval->id }}, true)" class="border rounded px-3 py-1">Setujui</button>
@@ -1279,24 +1509,40 @@
                     </details>
                 @endif
 
-                @if($isManager)
+                @if($isManager || $canEditBook)
+                    @if($cycleCurrent?->status === 'draft' && $canEditBook)
+                        <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-2" aria-label="Buku RKA standar">
+                            <h3 class="font-semibold">Buku RKA Standar</h3>
+                            <p class="text-sm text-gray-600 dark:text-gray-300">Buka draf standar siklus ini tanpa membuat template. Rekap, tabel, grafik surplus, proyeksi kas, timeline dan lampiran diambil dari data yang tersedia; narasi kebijakan tetap diperiksa manusia. Draf yang sudah ada dibuka kembali tanpa ditimpa.</p>
+                            <x-filament::button type="button" wire:click="createStandardPlanningBook" wire:loading.attr="disabled" wire:target="createStandardPlanningBook">Buka atau buat draf standar</x-filament::button>
+                            @error('book')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                        </div>
+                    @endif
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Template Buku RKA Dinamis</summary>
                         <div class="grid lg:grid-cols-2 gap-5 mt-4">
+                            @if($isManager)
                             <form wire:submit.prevent="createTemplate" class="space-y-2">
-                                <h3 class="font-medium">Template Baru</h3>
+                                <h3 class="font-medium">Template khusus (opsional)</h3>
                                 <input wire:model="templateName" placeholder="Nama template" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
                                 <textarea wire:model="templateSections" rows="5" placeholder="Satu judul per baris. Contoh: ANGGARAN|Ringkasan Anggaran dan Realisasi" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
                                 <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Template</button>
                             </form>
+                            @endif
                             <form wire:submit.prevent="createBook" class="space-y-2">
                                 <h3 class="font-medium">Buku RKA dari Template</h3>
-                                <select wire:model="newTemplateId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
+                                <select aria-label="Template buku" wire:model="newTemplateId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
                                     <option value="">Pilih template</option>
                                     @foreach($templates as $template)
                                         <option value="{{ $template->id }}">{{ $template->name }} (v{{ $template->version }})</option>
                                     @endforeach
                                 </select>
+                                <label class="block text-sm">Jenis dokumen
+                                    <select aria-label="Jenis dokumen" wire:model="bookKind" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                        <option value="planning">RKA perencanaan</option>
+                                        <option value="closing">Laporan akhir tahun (closing)</option>
+                                    </select>
+                                </label>
                                 <input wire:model="bookTitle" placeholder="Judul buku" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
                                 <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Buat Buku</button>
                             </form>
@@ -1305,53 +1551,127 @@
                 @endif
 
                 @if($books->count())
-                    <div id="rka-book-workflow" class="grid lg:grid-cols-3 gap-5">
+                    <div id="rka-book-workflow" x-data x-on:rka-book-task-focused.window="
+                        const id = $event.detail.id;
+                        $nextTick(() => {
+                            const target = document.getElementById(id);
+                            if (target) { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center' }); }
+                        });
+                    " class="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-5">
                         <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             <h3 class="font-semibold">Buku RKA</h3>
                             @foreach($books as $book)
                                 <button wire:click="selectBook({{ $book->id }})"
                                     class="w-full text-left border dark:border-gray-600 rounded-lg p-3 mt-2 text-sm {{ $bookId === $book->id ? 'border-primary-500' : '' }}">
-                                    {{ $book->title }} · {{ $book->status }}
+                                    {{ $book->title }} · {{ $book->kind === 'planning' ? 'Perencanaan' : 'Laporan akhir tahun' }} · {{ $book->status === 'published' ? 'Terbit' : 'Draf' }}@if($book->status === 'published' && $book->kind === 'planning' && !empty($book->snapshot['planning_version'])) · v{{ $book->snapshot['planning_version'] }}@endif
                                 </button>
                             @endforeach
                         </div>
-                        <div class="lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                        <div class="min-w-0 lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             @if($bookId)
+                                @php
+                                    $selectedBook = $books->firstWhere('id', $bookId);
+                                    $planHash = $planningBookPreview['planning_source_hash'] ?? '';
+                                    $isPlan = $selectedBook?->kind === 'planning';
+                                @endphp
                                 <h3 class="font-semibold">Editor dan Review Buku</h3>
+                                @if($isPlan && $selectedBook->status === 'draft')
+                                    @if($planningBookError)
+                                        <p class="mt-2 text-sm text-amber-700 dark:text-amber-300">{{ $planningBookError }}</p>
+                                    @elseif($planningBookPreview)
+                                        @include('filament.pages.partials.rka-planning-book-preview')
+                                    @endif
+                                @endif
                                 <div class="space-y-2 mt-3">
                                     @foreach($bookSections as $section)
-                                        <div class="flex flex-wrap items-center justify-between gap-2 border-b dark:border-gray-600 py-2 text-sm">
+                                        <div id="rka-book-section-{{ $section->id }}" tabindex="-1" wire:key="book-section-{{ $section->id }}"
+                                            class="flex flex-wrap items-center justify-between gap-2 border-b dark:border-gray-600 py-2 text-sm {{ $sectionId === $section->id ? 'bg-gray-50 dark:bg-gray-900' : '' }}">
                                             <button wire:click="selectSection({{ $section->id }})" class="text-left underline">{{ $section->title }}</button>
-                                            <span>{{ $section->status }}</span>
-                                            @if($canApproveBookSection && $section->status === 'review' && $section->last_edited_by !== auth()->id())
-                                                <button wire:click="approveSection({{ $section->id }})" class="px-2 py-1 border rounded">Setujui</button>
+                                            @php
+                                                $stalePlanSection = $isPlan && $section->status === 'approved' &&
+                                                    (!$planHash || ($section->source_references['planning_source_hash'] ?? '') !== $planHash) &&
+                                                    $selectedBook?->status === 'draft';
+                                            @endphp
+                                            <span>{{ $stalePlanSection ? 'Tinjau ulang' : $section->status }}</span>
+                                            @if($selectedBook?->status === 'draft' && $canApproveBookSection &&
+                                                ($section->status === 'review' || $stalePlanSection) && (int)$section->last_edited_by !== (int)auth()->id() &&
+                                                (!$isPlan || $planHash))
+                                                <button wire:click="approveSection({{ $section->id }}{{ $isPlan ? ', \''.\App\Services\RkaPlatform\BookPublishingService::reviewFingerprint($section, $planHash).'\'' : '' }})" class="px-2 py-1 border rounded">{{ $stalePlanSection ? 'Setujui ulang' : 'Setujui' }}</button>
                                             @endif
                                         </div>
                                     @endforeach
                                 </div>
                                 @if($sectionId)
-                                    @if($canEditBook)
+                                    @php $selectedSection = $bookSections->firstWhere('id', $sectionId); @endphp
+                                    @if($canEditBook && $selectedBook?->status === 'draft' && $selectedSection &&
+                                        ($selectedSection->block_type ?? 'narrative') === 'narrative' &&
+                                        ($isPlan || $selectedSection->status !== 'approved'))
                                     <form wire:submit.prevent="saveSection" class="mt-4 space-y-2">
                                         <label class="font-medium text-sm">Isi bagian terpilih</label>
                                         <textarea wire:model="sectionContent" rows="7" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Narasi bagian buku"></textarea>
                                         <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Review Bagian</button>
                                     </form>
+                                    @elseif($selectedSection && ($selectedSection->block_type ?? 'narrative') !== 'narrative')
+                                        @php $automaticSource = $selectedBook->status === 'published' ? $selectedBook->snapshot : $planningBookPreview; @endphp
+                                        @if($automaticSource)
+                                            <div class="mt-3 min-w-0 max-w-full space-y-2" aria-label="Isi bagian otomatis">
+                                                @foreach(app(\App\Services\RkaPlatform\BookAutoContentService::class)->printTables($selectedSection->block_type, $automaticSource) as $table)
+                                                    @if(!empty($table['detail_history']))
+                                                        <details wire:ignore.self class="rounded-lg border border-gray-200 p-3 dark:border-gray-700" wire:key="history-{{ $bookId }}-{{ $table['sheet'] }}">
+                                                            <summary class="cursor-pointer text-sm font-medium">{{ $table['title'] }} <span class="font-normal text-gray-500">({{ count($table['rows']) }} baris)</span></summary>
+                                                    @elseif(isset($table['title']))<h4 class="text-sm font-medium">{{ $table['title'] }}</h4>@endif
+                                                    <div class="min-w-0 max-w-full overflow-x-auto">
+                                                        <table class="w-full text-sm">
+                                                            <thead><tr>@foreach($table['headers'] as $header)<th class="p-1 text-left">{{ $header }}</th>@endforeach</tr></thead>
+                                                            <tbody>@foreach($table['rows'] as $rowIndex => $row)<tr class="border-t dark:border-gray-600 {{ in_array($rowIndex,$table['subtotal_rows'] ?? [],true) ? 'font-semibold bg-gray-50 dark:bg-gray-800' : '' }}">
+                                                                @foreach($row as $i => $value)
+                                                                    @php $scale = $table['decimal_columns'][$i] ?? (in_array($i, $table['money_columns'] ?? [], true) ? 2 : null); @endphp
+                                                                    <td class="p-1 {{ $scale !== null ? 'text-right whitespace-nowrap' : 'break-words' }}">{{ $scale !== null ? (\App\Support\RkaDecimal::display($value, $scale) ?: ($value === '' ? '—' : '0,00')) : $value }}</td>
+                                                                @endforeach
+                                                            </tr>@endforeach</tbody>
+                                                        </table>
+                                                    </div>
+                                                    @if(!empty($table['detail_history']))</details>@endif
+                                                @endforeach
+                                                @if(in_array($selectedSection->block_type,['unit_budget','unit_kpi'],true))
+                                                    @include('filament.pages.partials.rka-book-verified-narratives')
+                                                @endif
+                                            </div>
+                                        @else
+                                            <p class="mt-3 text-sm text-gray-500">Tabel otomatis tersedia setelah sumber data siap.</p>
+                                        @endif
                                     @else
                                         <div class="mt-3 whitespace-pre-wrap text-sm">{{ $sectionContent }}</div>
                                     @endif
                                 @endif
                                 @php $selectedBook = $books->firstWhere('id', $bookId); @endphp
                                 @if($selectedBook && $selectedBook->status === 'published')
+                                    @if($canEditBook || $canPublishBook)
                                     <div class="flex flex-wrap gap-3 mt-4">
                                         @foreach(['docx','pdf','xlsx'] as $format)
                                             <a class="underline text-primary-600" href="{{ route('rka-platform.books.download', ['book' => $bookId, 'format' => $format]) }}">Unduh {{ strtoupper($format) }}</a>
                                         @endforeach
                                     </div>
+                                    @endif
                                 @elseif($selectedBook)
-                                    @if(config('rka_platform.enable_official_publication', false))
-                                        <button wire:click="publishBook" class="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg">Validasi dan Terbitkan Snapshot</button>
-                                    @else
-                                        <p class="mt-4 text-xs text-amber-700">Penerbitan resmi dinonaktifkan sampai validasi jurnal, anggaran, dan laporan lengkap diimplementasikan.</p>
+                                    @if($isPlan && ($canEditBook || $canPublishBook))
+                                        <p class="mt-3 text-sm">Unduhan draf mencakup anggaran tersimpan, termasuk rincian belum disetujui. Bukan dokumen resmi.</p>
+                                        <div class="flex flex-wrap gap-3 mt-2">
+                                            @foreach(['docx','pdf','xlsx'] as $format)
+                                                <a class="underline text-primary-600" href="{{ route('rka-platform.books.download', ['book'=>$bookId,'format'=>$format,'preview'=>1]) }}">Unduh draf {{ strtoupper($format) }}</a>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                    @if(!config('rka_platform.enable_official_publication', false))
+                                        <p class="mt-4 text-xs text-amber-700">Penerbitan resmi belum diaktifkan oleh pengelola sistem.</p>
+                                    @elseif($canPublishBook)
+                                        @if(!$isPlan || \App\Services\RkaPlatform\BookPublishingService::planningReady($selectedBook,$bookSections,$planHash,(int)auth()->id()))
+                                            <button id="rka-book-publication" wire:click="publishBook({{ $isPlan ? '\''.\App\Services\RkaPlatform\BookPublishingService::publicationFingerprint($selectedBook, $bookSections, $planHash).'\'' : '' }})"
+                                                wire:confirm="Terbitkan snapshot resmi? Dokumen yang sudah terbit tidak dapat ditimpa."
+                                                class="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg">{{ $isPlan ? 'Terbitkan RKA Perencanaan' : 'Validasi dan Terbitkan Snapshot' }}</button>
+                                        @elseif($isPlan)
+                                            <p class="mt-4 text-sm">{{ $bookSections->contains(fn ($s) => (int)$s->last_edited_by === (int)auth()->id()) ? 'Penerbit harus independen dari penulis terakhir bagian buku.' : 'Lengkapi narasi wajib dan selesaikan review bagian pada versi data anggaran saat ini.' }}</p>
+                                        @endif
                                     @endif
                                 @endif
                             @else
@@ -1366,7 +1686,13 @@
             <div class="rounded-lg border border-red-400 p-4 text-sm text-red-700 dark:text-red-300">
                 <strong>Periksa isian:</strong>
                 <ul class="list-disc ml-5">
-                    @foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach
+                    @foreach($errors->getMessages() as $field => $messages)
+                        @if($field === 'budgetFile' && count($messages) > 1)
+                            <li>{{ count($messages) }} baris impor perlu diperbaiki. Lihat daftar di bagian Impor anggaran dari Excel.</li>
+                        @else
+                            @foreach($messages as $error)<li>{{ $error }}</li>@endforeach
+                        @endif
+                    @endforeach
                 </ul>
             </div>
         @endif

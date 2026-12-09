@@ -29,6 +29,7 @@
                         <th scope="col" class="p-2 text-right">Pagu beban</th>
                         <th scope="col" class="p-2 text-right">Beban aktual</th>
                         <th scope="col" class="p-2 text-right">Sisa pagu</th>
+                        @if(!empty($monitoring['investment_separated']))<th scope="col" class="p-2 text-right">Pagu investasi</th>@endif
                     </tr>
                 </thead>
                 <tbody>
@@ -40,6 +41,7 @@
                             <td class="p-2 text-right tabular-nums">{{ $amount($entry['plan_expense']) }}</td>
                             <td class="p-2 text-right tabular-nums">{{ $amount($entry['actual_expense']) }}</td>
                             <td class="p-2 text-right tabular-nums {{ $entry['remaining'] !== null && bccomp($entry['remaining'], '0', 2) < 0 ? 'font-semibold text-red-700 dark:text-red-300' : '' }}">{{ $amount($entry['remaining']) }}</td>
+                            @if(!empty($monitoring['investment_separated']))<td class="p-2 text-right tabular-nums">{{ $amount($entry['plan_investment'] ?? null) }}</td>@endif
                         </tr>
                     @endforeach
                 </tbody>

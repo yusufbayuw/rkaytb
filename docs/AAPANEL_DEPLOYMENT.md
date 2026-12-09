@@ -71,4 +71,10 @@ Plugin health menggunakan scheduler yang sama: pemeriksaan setiap lima menit dan
 
 ## Rollback
 
-Jika pemeriksaan production gagal, aktifkan maintenance mode, kembalikan kode dan aset ke release sebelumnya beserta runtime PHP yang cocok, lalu bersihkan/bangun ulang cache release tersebut. Pertahankan key dan berkas privat. Gunakan migrasi maju untuk koreksi skema; jangan menjalankan `migrate:fresh` atau rollback migrasi bisnis pada production. Pemulihan database dari cadangan hanya dilakukan bila memang diperlukan dan telah diverifikasi. Uji login, unduhan, dan angka kembali sebelum membuka akses.
+Jika pemeriksaan production gagal, aktifkan maintenance mode dan hentikan pekerjaan scheduler/queue yang dapat menulis data. Pertahankan database, APP_KEY, dan berkas privat terkini.
+
+- Sebelum ada penulisan data bisnis oleh release baru, rollback kode dan aset hanya boleh dilakukan bila release sebelumnya telah diuji kompatibel dengan skema database yang sudah dimigrasi. Bersihkan/bangun ulang cache release tersebut.
+- Setelah cutover legacy, revisi anggaran, closing, penerbitan buku, atau penulisan data bisnis lain oleh release baru, jangan membuka kembali akses menggunakan kode yang tidak memahami data, penguncian, dan aturan release baru. Khusus cutover, kode lama dapat mengizinkan pengubahan sumber anggaran yang sudah dikunci. Pertahankan maintenance mode, gunakan perbaikan maju atau release kompatibel yang teruji. Jangan menghapus record cutover untuk mempermudah rollback.
+- Pemulihan database dari cadangan adalah opsi terakhir, setelah persetujuan pemilik data dan TI, verifikasi cadangan, serta keputusan atas transaksi setelah waktu cadangan. Jangan menimpa perubahan bisnis tanpa rekonsiliasi. Jangan menjalankan `migrate:fresh` atau rollback migrasi bisnis pada production.
+
+Uji login, akses, penguncian sumber, unduhan, dan angka kontrol sebelum membuka akses serta mengaktifkan kembali scheduler/queue.

@@ -98,6 +98,11 @@ class BrowserTestSeeder extends Seeder
                 ]);
             }
         }
+        // Imported rows must not change the recent-list fixture used by independent inbox scenarios.
+        Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Impor Uji', 'year' => 2022,
+            'starts_on' => '2022-01-01', 'ends_on' => '2022-12-31',
+            'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],
+                'expense_categories' => ['operasional'], 'sharing_already_in_expense' => false]]]);
         $reviewCycle = Cycle::create(['organization_id' => $reviewOrg->id, 'name' => 'Siklus Inbox Aktif', 'year' => 2026,
             'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31',
             'settings' => ['budget_profile' => ['income_categories' => ['INCOME'],
@@ -145,6 +150,116 @@ class BrowserTestSeeder extends Seeder
         }
         for ($i = 1; $i <= 28; $i++) {
             BudgetLine::create(array_replace($reviewBudget, ['unit_id' => $otherUnit->id, 'name' => 'Uji arsip '.$i, 'status' => 'approved']));
+        }
+        // Dedicated planning fixtures do not affect existing financial and recent-list scenarios.
+        $planOrg = Organization::create(['name'=>'Organisasi Perencanaan Uji','slug'=>'planning-browser']);
+        $planOwner = User::create(['name'=>'Editor RKA Uji','email'=>'plan-owner@example.test','password'=>$password]);
+        $planReviewer = User::create(['name'=>'Reviewer RKA Uji','email'=>'plan-reviewer@example.test','password'=>$password]);
+        foreach ([[$planOwner,'owner'],[$planReviewer,'reviewer']] as [$person,$role]) {
+            Membership::create(['organization_id'=>$planOrg->id,'user_id'=>$person->id,'roles'=>[$role],'active'=>true]);
+        }
+        $planUnit = OrganizationUnit::create(['organization_id'=>$planOrg->id,'code'=>'PLAN','name'=>'Unit Perencanaan']);
+        $planCycle = Cycle::create(['organization_id'=>$planOrg->id,'name'=>'RKA Perencanaan Uji','year'=>2037,
+            'starts_on'=>'2037-01-01','ends_on'=>'2037-12-31','settings'=>['budget_profile'=>[
+                'income_categories'=>['INCOME'],'expense_categories'=>['EXPENSE'],'investment_categories'=>[],
+                'sharing_already_in_expense'=>false]]]);
+        foreach ([['INCOME','Pendapatan uji','1000.00','2037-02'],['EXPENSE','Kegiatan uji','250.50','2037-01']] as [$category,$name,$amount,$month]) {
+            BudgetLine::create(['organization_id'=>$planOrg->id,'cycle_id'=>$planCycle->id,'unit_id'=>$planUnit->id,
+                'category'=>$category,'name'=>$name,'amount'=>$amount,'status'=>'approved','period_amounts'=>[$month=>$amount],
+                'metadata'=>$category==='EXPENSE' ? ['activity_months'=>['2037-03','2037-07']] : null,
+                'created_by'=>$planOwner->id,'approved_by'=>$planReviewer->id,'approved_at'=>now()]);
+        }
+        $planQuestion = \App\Models\RkaPlatform\Question::create([
+            'organization_id'=>$planOrg->id,'code'=>'PROGRAM-UJI','prompt'=>'Program unit untuk siklus ini','evidence_policy'=>[],
+        ]);
+        $planInstance = \App\Models\RkaPlatform\QuestionInstance::create([
+            'organization_id'=>$planOrg->id,'cycle_id'=>$planCycle->id,'unit_id'=>$planUnit->id,
+            'question_id'=>$planQuestion->id,'owner_user_id'=>$planOwner->id,'reviewer_user_id'=>$planReviewer->id,
+            'prompt_snapshot'=>$planQuestion->prompt,
+        ]);
+        $contribution = app(\App\Services\RkaPlatform\ContributionService::class);
+        $answer = $contribution->submitAnswer($planInstance,$planOwner->id,'Jawaban mentah khusus pengujian',0);
+        $verified = $contribution->synthesize($planInstance,$planOwner->id,'Narasi program unit terverifikasi untuk pengujian.',[$answer->id]);
+        $contribution->synthesize($planInstance,$planOwner->id,'Narasi belum terverifikasi khusus pengujian',[$answer->id]);
+        $contribution->verify($verified,$planReviewer->id);
+        $planTemplate = \App\Models\RkaPlatform\BookTemplate::create(['organization_id'=>$planOrg->id,'name'=>'Template Perencanaan Uji',
+            'sections'=>[['code'=>'intro','title'=>'Pengantar','block_type'=>'narrative','required'=>true]]]);
+        // Frozen prior-year planning fixture; browser seeding never uses a production organization.
+        $priorCycle = Cycle::create(['organization_id'=>$planOrg->id,'name'=>'RKA Uji 2036','year'=>2036,
+            'starts_on'=>'2036-01-01','ends_on'=>'2036-12-31','settings'=>$planCycle->settings]);
+        foreach ([['INCOME','Pendapatan historis uji','800.00'],['EXPENSE','Kegiatan historis uji','200.00']] as [$category,$name,$amount]) {
+            BudgetLine::create(['organization_id'=>$planOrg->id,'cycle_id'=>$priorCycle->id,'unit_id'=>$planUnit->id,
+                'category'=>$category,'name'=>$name,'amount'=>$amount,'status'=>'approved',
+                'created_by'=>$planOwner->id,'approved_by'=>$planReviewer->id,'approved_at'=>now()]);
+        }
+        $snapshot=app(\App\Services\RkaPlatform\PlanningBookReport::class)->capture($priorCycle)+[
+            'planning_version'=>1,'supersedes_book_id'=>null,'template_id'=>$planTemplate->id,'title'=>'RKA Historis Uji','sections'=>[],
+        ];
+        $snapshot['sha256']=\App\Services\RkaPlatform\BookPublishingService::snapshotHash($snapshot);
+        $priorBook=\App\Models\RkaPlatform\Book::create(['organization_id'=>$planOrg->id,'cycle_id'=>$priorCycle->id,
+            'template_id'=>$planTemplate->id,'title'=>$snapshot['title'],'kind'=>'planning','status'=>'published',
+            'snapshot'=>$snapshot,'published_at'=>now(),'approved_by'=>$planOwner->id]);
+        app(\App\Services\RkaPlatform\AuditTrail::class)->record($planOrg->id,$planOwner->id,'book.published','book',$priorBook->id,
+            ['sha256'=>$snapshot['sha256'],'kind'=>'planning']);
+        // Separate role-based narrative rehearsal; never touch the planning-book fixture.
+        $narrativeOrg = Organization::create(['name'=>'Organisasi Narasi Uji','slug'=>'narrative-handoff-browser']);
+        $narrativeCycle = Cycle::create(['organization_id'=>$narrativeOrg->id,'name'=>'Siklus Narasi Uji','year'=>2041,
+            'starts_on'=>'2041-01-01','ends_on'=>'2041-12-31']);
+        $narrativeUnit = OrganizationUnit::create(['organization_id'=>$narrativeOrg->id,'code'=>'NAR','name'=>'Unit Narasi']);
+        $narrativeOwner = User::create(['name'=>'Penanggung Jawab Narasi Uji','email'=>'narrative-owner@example.test','password'=>$password]);
+        $narrativeContributor = User::create(['name'=>'Kontributor Narasi Uji','email'=>'narrative-contributor@example.test','password'=>$password]);
+        $narrativeReviewer = User::create(['name'=>'Pemeriksa Narasi Uji','email'=>'narrative-reviewer@example.test','password'=>$password]);
+        foreach ([[$narrativeOwner,'unit_manager'],[$narrativeContributor,'contributor'],[$narrativeReviewer,'reviewer']] as [$person,$role]) {
+            Membership::create(['organization_id'=>$narrativeOrg->id,'user_id'=>$person->id,'roles'=>[$role],
+                'unit_id'=>$narrativeUnit->id,'active'=>true]);
+        }
+        $narrativeQuestion = \App\Models\RkaPlatform\Question::create(['organization_id'=>$narrativeOrg->id,
+            'code'=>'NARRATIVE','prompt'=>'Rencana program unit','evidence_policy'=>[]]);
+        foreach (['desktop-0','desktop-1','mobile-0','mobile-1'] as $fixture) {
+            $instance = \App\Models\RkaPlatform\QuestionInstance::create([
+                'organization_id'=>$narrativeOrg->id,'cycle_id'=>$narrativeCycle->id,'unit_id'=>$narrativeUnit->id,
+                'question_id'=>$narrativeQuestion->id,'owner_user_id'=>$narrativeOwner->id,'reviewer_user_id'=>$narrativeReviewer->id,
+                'prompt_snapshot'=>'Kontribusi '.$fixture.': jelaskan rencana kegiatan, sasaran, jadwal pelaksanaan, dan sumber data yang dapat diperiksa. Akhir pertanyaan lengkap.',
+            ]);
+            $contribution->invite($instance,$narrativeOwner->id,$narrativeContributor->id);
+        }
+        // Isolated finance handoff fixtures; one cycle per viewport/retry.
+        $financeOrg = Organization::create(['name'=>'Organisasi Keuangan Handoff','slug'=>'finance-handoff-browser']);
+        $financeMaker = User::create(['name'=>'Penyusun Keuangan','email'=>'handoff-finance-maker@example.test','password'=>$password]);
+        $financeChecker = User::create(['name'=>'Pemeriksa Keuangan','email'=>'handoff-finance-checker@example.test','password'=>$password]);
+        $closeReviewer = User::create(['name'=>'Pemeriksa Closing','email'=>'handoff-close-reviewer@example.test','password'=>$password]);
+        $closeOwner = User::create(['name'=>'Pengesah Closing','email'=>'handoff-close-owner@example.test','password'=>$password]);
+        foreach ([[$financeMaker,'finance'],[$financeChecker,'finance'],[$closeReviewer,'reviewer'],[$closeOwner,'owner']] as [$person,$role]) {
+            Membership::create(['organization_id'=>$financeOrg->id,'user_id'=>$person->id,'roles'=>[$role],'active'=>true]);
+        }
+        $financial = app(\App\Services\RkaPlatform\FinancialReconciliationService::class);
+        $unit = OrganizationUnit::create(['organization_id'=>$financeOrg->id,'code'=>'FIN','name'=>'Unit Keuangan Handoff']);
+        $closing = app(\App\Services\RkaPlatform\FinancialClosingService::class);
+        // Policy is activated independently by a separate manager.
+        $policyAdmin = User::create(['name'=>'Admin Kebijakan Uji','email'=>'handoff-policy@example.test','password'=>$password]);
+        Membership::create(['organization_id'=>$financeOrg->id,'user_id'=>$policyAdmin->id,'roles'=>['admin'],'active'=>true]);
+        $policy = $closing->proposePolicy($financeOrg->id,$closeOwner->id,'cycle.close',[
+            ['label'=>'Pemeriksaan','roles'=>['reviewer']],['label'=>'Pengesahan','roles'=>['owner']],
+        ]);
+        $closing->activatePolicy($policy,$policyAdmin->id);
+        foreach (['desktop-0','desktop-1','mobile-0','mobile-1'] as $i=>$fixture) {
+            $year = 2045+$i;
+            $cycle = Cycle::create(['organization_id'=>$financeOrg->id,'name'=>'Handoff '.$fixture,'year'=>$year,
+                'starts_on'=>$year.'-01-01','ends_on'=>$year.'-12-31','settings'=>['budget_profile'=>[
+                    'income_categories'=>['REV'],'expense_categories'=>['COST'],'sharing_already_in_expense'=>false]]]);
+            BudgetLine::create(['organization_id'=>$financeOrg->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
+                'category'=>'REV','name'=>'Pendapatan uji','amount'=>'100.00','status'=>'approved']);
+            $batch = \App\Models\RkaPlatform\JournalBatch::create(['organization_id'=>$financeOrg->id,'source'=>'handoff',
+                'fingerprint'=>hash('sha256',$fixture),'row_count'=>2,'status'=>'staged','imported_by'=>$financeMaker->id]);
+            foreach ([['CASH','100.00','0.00'],['REV','0.00','100.00']] as [$account,$debit,$credit]) {
+                \App\Models\RkaPlatform\JournalLine::create(['organization_id'=>$financeOrg->id,'batch_id'=>$batch->id,
+                    'source'=>'handoff','external_line_id'=>$fixture.'-'.$account,'journal_no'=>$fixture,
+                    'posted_on'=>$year.'-01-01','account_code'=>$account,'unit_id'=>$unit->id,
+                    'debit'=>$debit,'credit'=>$credit,'entry_kind'=>'source_expense','posting_status'=>'posted']);
+            }
+            $cash = $financial->createMapping($cycle,$financeMaker->id,'handoff','CASH','non_pnl');
+            $financial->approveMapping($financeOrg->id,$cash,$financeChecker->id);
+            $financial->createMapping($cycle,$financeMaker->id,'handoff','REV','income');
         }
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $routes = [];

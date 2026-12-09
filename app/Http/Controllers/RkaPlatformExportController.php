@@ -15,6 +15,15 @@ class RkaPlatformExportController extends Controller
         $access->requireRole($book->organization_id, (int)$request->user()->id,
             // Question reviewer membership alone does not authorize full-book exports.
             ['owner','admin','editor','publisher']);
+        if ($request->boolean('preview')) {
+            abort_unless($book->status === 'draft' && $book->kind === 'planning', 404);
+            try {
+                return $export->exportDraft($book, (int)$request->user()->id, $format);
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                abort(422, collect($e->errors())->flatten()->first() ?? 'Periksa sumber data draf.');
+            }
+        }
+        abort_unless($book->status === 'published', 404);
         return $export->export($book, $format);
     }
 }

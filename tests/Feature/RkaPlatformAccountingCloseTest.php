@@ -133,6 +133,38 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('-100.00', $result['report']['unit_managerial'][1]['plan_surplus']);
     }
 
+    public function test_reconciliation_and_monev_include_both_cycle_boundary_dates(): void
+    {
+        $f = $this->fixture();
+        $cycle = $f['cycle'];
+        $recon = app(FinancialReconciliationService::class);
+        JournalLine::where('batch_id',$f['batch']->id)->where('journal_no','J1')
+            ->get()->each(fn ($line) => $line->update(['posted_on'=>'2035-01-01']));
+        JournalLine::where('batch_id',$f['batch']->id)->where('journal_no','J2')
+            ->get()->each(fn ($line) => $line->update(['posted_on'=>'2035-12-31']));
+        $result = $recon->calculate($cycle, true);
+        $this->assertSame(6,$result['report']['posted_line_count']);
+        $this->assertSame('200.00',$result['report']['consolidated']['expense']);
+        $this->assertSame(0,$result['report']['blocker_count']);
+        $monitor = app(\App\Services\RkaPlatform\BudgetMonitoringService::class);
+        $row = collect($monitor->view($cycle,$f['author']->id)['rows'])->firstWhere('unit',$f['a']->name);
+        $this->assertSame('500.00',collect($row['months'])->firstWhere('month','2035-01')['income']);
+        $this->assertSame('200.00',collect($row['months'])->firstWhere('month','2035-12')['expense']);
+
+        foreach (['2034-12-31','2036-01-01'] as $i=>$date) {
+            JournalLine::create(['organization_id'=>$f['org']->id,'batch_id'=>$f['batch']->id,
+                'source'=>'ledger','external_line_id'=>'outside-'.$i,'journal_no'=>'outside-'.$i,
+                'posted_on'=>$date,'account_code'=>'EXP_CODE','unit_id'=>$f['a']->id,
+                'debit'=>'999.00','credit'=>'0.00','posting_status'=>'posted']);
+        }
+        $after = $recon->calculate($cycle,true);
+        $this->assertSame($result['source_hash'],$after['source_hash']);
+        $this->assertSame($result['report'],$after['report']);
+        $run = $recon->prepare($cycle,$f['author']->id);
+        $recon->verify($cycle,$run,$f['checker']->id);
+        $this->assertSame('verified',$monitor->view($cycle,$f['author']->id)['status']);
+    }
+
     public function test_workspace_only_offers_latest_reconciliation_to_an_independent_reviewer(): void
     {
         $f = $this->fixture();
@@ -160,6 +192,72 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertDatabaseHas('rka_reconciliation_runs', [
             'id' => $latestId, 'status' => 'verified', 'verified_by' => $f['checker']->id,
         ]);
+    }
+
+    public function test_financial_tasks_link_to_actionable_records_for_each_role(): void
+    {
+        $f = $this->fixture();
+        $cycle = $f['cycle'];
+        $service = app(FinancialReconciliationService::class);
+        $inbox = app(\App\Services\RkaPlatform\TaskInboxService::class);
+        $tasks = fn ($actor) => collect($inbox->forCycle($f['org']->id, $cycle->id, $actor->id))->keyBy('key');
+        $mapping = $service->createMapping($cycle, $f['author']->id, 'ledger', 'OLDER', 'non_pnl');
+        for ($i = 0; $i < 31; $i++) {
+            $service->createMapping($cycle, $f['checker']->id, 'ledger', 'OTHER-'.$i, 'non_pnl');
+        }
+        $this->assertSame('review_mapping', $tasks($f['checker'])['mapping:'.$mapping]['action']);
+        $this->assertFalse($tasks($f['author'])->has('mapping:'.$mapping));
+        Livewire::actingAs($f['checker'])->test(RkaPlatformWorkspace::class)
+            ->assertSeeHtml('href="#rka-review_mapping-'.$mapping.'"')
+            ->assertSeeHtml('id="rka-review_mapping-'.$mapping.'"')
+            ->call('approveJournalMapping', $mapping)
+            ->assertDontSeeHtml('href="#rka-review_mapping-'.$mapping.'"');
+        $this->assertDatabaseHas('rka_journal_account_mappings', ['id'=>$mapping, 'active'=>true]);
+
+        $run = $service->prepare($cycle, $f['author']->id);
+        $this->assertSame('review_reconciliation', $tasks($f['checker'])['recon:'.$run]['action']);
+        $this->assertFalse($tasks($f['author'])->has('recon:'.$run));
+        Livewire::actingAs($f['checker'])->test(RkaPlatformWorkspace::class)
+            ->assertSeeHtml('href="#rka-review_reconciliation-'.$run.'"')
+            ->assertSeeHtml('id="rka-review_reconciliation-'.$run.'"')
+            ->call('verifyReconciliation', $run)
+            ->assertDontSeeHtml('href="#rka-review_reconciliation-'.$run.'"');
+
+        // A decision-only reviewer has no finance panel; the task must still have a target.
+        $reviewer = $this->actor($f['org']->id, ['reviewer']);
+        $close = app(FinancialClosingService::class);
+        $policy = $close->proposePolicy($f['org']->id, $f['owner']->id, 'cycle.close', [
+            ['label'=>'Pemeriksaan', 'roles'=>['reviewer']],
+            ['label'=>'Pengesahan', 'roles'=>['owner']],
+        ]);
+        $close->activatePolicy($policy, $f['admin']->id);
+        $request = $close->request($cycle, $f['submitter']->id, 'cycle.close', 'Keputusan closing siklus pengujian');
+        $this->assertFalse($tasks($f['submitter'])->has('approval:'.$request->id));
+        $this->assertFalse($tasks($f['owner'])->has('approval:'.$request->id));
+        $this->assertTrue($tasks($reviewer)->has('approval:'.$request->id));
+        $this->assertSame('Pemeriksaan', $request->currentStepLabel());
+        $invalidLabel = clone $request;
+        $steps = $invalidLabel->steps_snapshot;
+        $steps['steps'][0]['label'] = ['legacy' => true];
+        $invalidLabel->steps_snapshot = $steps;
+        $this->assertSame('Tahap 1', $invalidLabel->currentStepLabel());
+        Livewire::actingAs($reviewer)->test(RkaPlatformWorkspace::class)
+            ->assertSeeHtml('href="#rka-approval-'.$request->id.'"')
+            ->assertSeeHtml('id="rka-approval-'.$request->id.'"')
+            ->assertDontSeeHtml('id="rka-finance-workflow"')
+            ->assertDontSeeHtml('wire:model="cycleApprovalReason"')
+            ->call('decideCycleApproval', $request->id, true)
+            ->assertDontSeeHtml('href="#rka-approval-'.$request->id.'"');
+        $this->assertTrue($tasks($f['owner'])->has('approval:'.$request->id));
+        Livewire::actingAs($f['owner'])->test(RkaPlatformWorkspace::class)
+            ->assertSeeHtml('href="#rka-approval-'.$request->id.'"')
+            ->call('decideCycleApproval', $request->id, true)
+            ->assertDontSee('Tahap 3');
+        $this->assertSame('closed', $cycle->fresh()->status);
+        $this->assertFalse($tasks($f['author'])->contains(fn ($task) => $task['action'] === 'review_mapping'));
+        Livewire::actingAs($f['author'])->test(RkaPlatformWorkspace::class)
+            ->assertDontSeeHtml('wire:submit.prevent="draftJournalMapping"')
+            ->assertDontSeeHtml('wire:click="approveJournalMapping(');
     }
 
     public function test_legacy_and_current_budget_profiles_preserve_financial_totals(): void
@@ -314,7 +412,7 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('300.00', $snapshot['financial_report']['consolidated']['surplus']);
         $this->assertSame('consolidated', $snapshot['sections'][1]['block_type']);
         $this->assertSame('unit_budget', $snapshot['sections'][2]['block_type']);
-        $this->assertSame(3, $snapshot['reporting_schema_version']);
+        $this->assertSame(4, $snapshot['reporting_schema_version']);
         $this->assertSame($f['org']->name, $snapshot['organization_name']);
         $this->assertSame($f['cycle']->name, $snapshot['cycle_name']);
         $this->assertSame('unit_kpi', $kpi->fresh()->block_type);
@@ -360,6 +458,19 @@ class RkaPlatformAccountingCloseTest extends TestCase
     public function test_full_finance_to_published_book_flow_uses_one_frozen_source_for_all_exports(): void
     {
         $f = $this->fixture();
+        $unitManager = $this->actor($f['org']->id, ['unit_manager'], $f['a']->id);
+        Livewire::actingAs($unitManager)->test(RkaPlatformWorkspace::class)
+            ->set('lineName', 'Kegiatan fixture')->set('lineCategory', 'COST')
+            ->set('lineAccountCode', '0042')->set('lineGroup', 'Program')->set('lineSubgroup', 'Kegiatan')
+            ->set('lineCalculationMode', 'quantity_price')->set('lineMeasure', 'paket')
+            ->set('lineQuantity', '7')->set('lineUnitPrice', '1.25')
+            ->assertSee('8,75')->set('linePeriods', ['2035-01' => '5.00', '2035-02' => '3.75'])
+            ->call('addBudget')->assertHasNoErrors();
+        $detailLine = BudgetLine::where('name', 'Kegiatan fixture')->sole();
+        $this->assertSame('8.75', $detailLine->amount);
+        $this->assertSame($f['a']->id, $detailLine->unit_id);
+        $this->assertSame('draft', $detailLine->status);
+        app(\App\Services\RkaPlatform\FinancialApprovalService::class)->approveBudget($detailLine, $f['checker']->id);
         $recon = app(FinancialReconciliationService::class);
         $run = $recon->prepare($f['cycle'], $f['author']->id);
         $recon->verify($f['cycle'], $run, $f['checker']->id);
@@ -411,6 +522,26 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame($actualClosing->source_hash,$snapshot['closing']['source_hash']);
         $this->assertSame('300.00',$snapshot['financial_report']['consolidated']['surplus']);
         $this->assertSame('consolidated',$snapshot['sections'][1]['block_type']);
+        $this->assertSame('208.75', $snapshot['financial_report']['unit_managerial'][0]['plan_expense']);
+        $frozen = collect($snapshot['budgets'])->firstWhere('name', 'Kegiatan fixture');
+        $this->assertSame('7.0000', $frozen['detail']['quantity']);
+        $this->assertSame('1.2500', $frozen['detail']['unit_price']);
+        $this->assertSame('0042', $frozen['account_code']);
+        $this->assertSame('8.75', $frozen['amount']);
+        $matrix = app(\App\Services\RkaPlatform\BudgetAppendix::class)->table($snapshot);
+        $rows = collect($matrix['rows']);
+        $leaf = $rows->first(fn ($row) => $row[6] === 'Kegiatan fixture');
+        $this->assertSame('8.75', $leaf[10]);
+        $this->assertSame('5.00', $leaf[13]);
+        $this->assertSame('3.75', $leaf[14]);
+        $this->assertSame('0.00', $leaf[15]);
+        $this->assertSame('8.75', $rows->first(fn ($row) => $row[4] === 'Subtotal subkelompok')[10]);
+        $category = $rows->first(fn ($row) => $row[1] === 'COST' && $row[4] === 'Subtotal kategori');
+        $this->assertSame('208.75', $category[10]);
+        $this->assertSame('Sebagian belum tersedia/valid', $category[12]);
+        $this->assertSame('', $category[13]);
+        $detailLine->update(['metadata' => null, 'amount' => '999.00']);
+        $this->assertSame($matrix, app(\App\Services\RkaPlatform\BudgetAppendix::class)->table($published->fresh()->snapshot));
 
         $this->actingAs($f['owner']);
         foreach ([
@@ -422,6 +553,25 @@ class RkaPlatformAccountingCloseTest extends TestCase
                 ->assertOk()->assertHeader('Content-Type',$mime);
         }
 
+        $response = app(\App\Services\RkaPlatform\BookExportService::class)->export($published, 'xlsx');
+        $path = tempnam(sys_get_temp_dir(), 'rka-detail-');
+        ob_start();
+        $response->sendContent();
+        file_put_contents($path, ob_get_clean());
+        try {
+            $spreadsheet = (new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path);
+            $sheet = $spreadsheet->getSheetByName('Rincian Anggaran');
+            $this->assertNotNull($sheet);
+            $index = array_search($leaf, $matrix['rows'], true) + 2;
+            $this->assertSame('0042', $sheet->getCell('F'.$index)->getValue());
+            $this->assertEquals(7, $sheet->getCell('I'.$index)->getValue());
+            $this->assertEquals(1.25, $sheet->getCell('J'.$index)->getValue());
+            $this->assertEquals(8.75, $sheet->getCell('K'.$index)->getValue());
+            $this->assertEquals(5, $sheet->getCell('N'.$index)->getValue());
+            $spreadsheet->disconnectWorksheets();
+        } finally {
+            @unlink($path);
+        }
         // Exports must not mutate or recompute the signed financial snapshot.
         $this->assertSame($snapshot['sha256'],$published->fresh()->snapshot['sha256']);
         $this->assertSame($actualClosing->report_hash,
@@ -453,6 +603,46 @@ class RkaPlatformAccountingCloseTest extends TestCase
         }
         $this->assertSame('draft',$f['cycle']->fresh()->status);
         $this->assertSame(0,DB::table('rka_cycle_closings')->where('cycle_id',$f['cycle']->id)->count());
+
+        $this->assertSame('pending', $request->fresh()->status);
+        // A stale request must be rejectable through the existing independent decision.
+        $reason = 'Sumber jurnal berubah, rekonsiliasi ulang sebelum closing.';
+        foreach ([$f['submitter'], $f['approverOne'], $f['author']] as $notEligible) {
+            try {
+                $closing->decide($request, $notEligible->id, false, $reason);
+                $this->fail('Only the independent current approver may reject.');
+            } catch (AuthorizationException $expected) {
+                $this->assertNotEmpty($expected->getMessage());
+            }
+        }
+        Livewire::actingAs($f['approverTwo'])->test(RkaPlatformWorkspace::class)
+            ->call('decideCycleApproval', $request->id, false)
+            ->assertHasErrors(['approvalDecisionReason'])
+            ->set('approvalDecisionReason', $reason)
+            ->call('decideCycleApproval', $request->id, false)
+            ->assertHasNoErrors()
+            ->assertDontSeeHtml('href="#rka-approval-'.$request->id.'"');
+        $this->assertSame('rejected', $request->fresh()->status);
+        $this->assertDatabaseHas('rka_approval_decisions', [
+            'request_id'=>$request->id,'actor_id'=>$f['approverTwo']->id,
+            'decision'=>'rejected','reason'=>$reason,
+        ]);
+        $this->assertSame('draft', $f['cycle']->fresh()->status);
+        $this->assertSame(0, DB::table('rka_cycle_closings')->count());
+
+        // Repair the source, independently verify a new run and resubmit from step one.
+        $line->update(['debit'=>'200.00']);
+        $newRun = $recon->prepare($f['cycle'], $f['author']->id);
+        $recon->verify($f['cycle'], $newRun, $f['checker']->id);
+        $next = $closing->request($f['cycle'], $f['submitter']->id, 'cycle.close', 'Ajukan ulang setelah koreksi sumber.');
+        $this->assertNotSame($request->id, $next->id);
+        $this->assertSame(0, $next->current_step);
+        $this->assertSame(0, $next->decisions()->count());
+        $closing->decide($next, $f['approverOne']->id, true);
+        $closing->decide($next, $f['approverTwo']->id, true);
+        $this->assertSame('closed', $f['cycle']->fresh()->status);
+        $this->assertSame('rejected', $request->fresh()->status);
+        $this->assertSame(1, DB::table('rka_cycle_closings')->count());
     }
 
 
@@ -613,6 +803,188 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $cross->ends_on = '2036-02-28';
         $this->assertNull($parser::read($cross, ['4' => '100.00'], '100.00'));
         $this->assertSame('100.00', $parser::normalize($cross, ['2036-01' => '100.00'], '100.00')['2036-01']);
+    }
+
+
+    public function test_investment_plan_is_excluded_from_profit_and_loss_monitoring_and_bad_mapping_blocks_closing(): void
+    {
+        extract($this->fixture());
+        $profile=$cycle->settings['kpi_profile'];
+        $profile['expense_categories'][]='CAPEX';
+        $profile['investment_categories']=['CAPEX'];
+        // Fixture setup only: actual application profile is locked after approval.
+        $cycle->update(['settings'=>['kpi_profile'=>$profile]]);
+        BudgetLine::where('cycle_id',$cycle->id)->where('category','COST')->update(['period_amounts'=>json_encode(['2035-04'=>'200.00'])]);
+        BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$a->id,
+            'category'=>'CAPEX','name'=>'New equipment','amount'=>'450.00','status'=>'approved','period_amounts'=>['2035-04'=>'450.00']]);
+        $recon=app(FinancialReconciliationService::class);
+        try {
+            $recon->createMapping($cycle,$author->id,'ledger','BAD_ASSET','expense',null,null,null,'CAPEX');
+            $this->fail('Investment must not map to P&L expense.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('mapping',$e->errors());
+        }
+        $mapping=$recon->createMapping($cycle,$author->id,'ledger','ASSET','non_pnl',null,null,null,'CAPEX');
+        $recon->approveMapping($org->id,$mapping,$checker->id);
+        foreach ([['ASSET','400.00','0.00'],['CASH','0.00','400.00']] as [$account,$debit,$credit]) {
+            JournalLine::create(['organization_id'=>$org->id,'batch_id'=>$batch->id,'source'=>'ledger',
+                'external_line_id'=>'INV-'.$account,'journal_no'=>'INV','posted_on'=>'2035-04-01',
+                'account_code'=>$account,'unit_id'=>$a->id,'debit'=>$debit,'credit'=>$credit,
+                'entry_kind'=>'source_expense','posting_status'=>'posted']);
+        }
+        $result=$recon->calculate($cycle,true);
+        $this->assertSame(0,$result['report']['blocker_count'],json_encode($result['report']['blockers']));
+        $this->assertSame('200.00',$result['report']['consolidated']['expense']);
+        $row=$result['report']['unit_managerial'][0];
+        $this->assertSame('200.00',$row['plan_expense']);
+        $this->assertSame('450.00',$row['plan_investment']);
+        $this->assertSame('650.00',$row['plan_total_spending']);
+        $this->assertSame('300.00',$row['plan_surplus']);
+        $this->assertSame('-150.00',$row['plan_balance_after_investment']);
+        $this->assertSame('200.00',$result['monitoring']['plans'][0]['months']['2035-04']['expense']);
+        $monitor=app(\App\Services\RkaPlatform\BudgetMonitoringService::class)->view($cycle,$author->id);
+        $this->assertTrue($monitor['investment_separated']);
+        $this->assertSame('200.00',$monitor['rows'][0]['plan_expense']);
+        $this->assertSame('450.00',$monitor['rows'][0]['plan_investment']);
+        $this->assertSame('200.00',$monitor['rows'][0]['actual_expense']);
+        $this->assertSame('0.00',$monitor['rows'][0]['remaining']);
+        $this->assertSame('200.00',collect($monitor['rows'][0]['months'])->firstWhere('month','2035-04')['plan_expense']);
+        $this->assertArrayNotHasKey('actual_investment',$monitor['rows'][0]);
+        Livewire::actingAs($author)->test(RkaPlatformWorkspace::class)->call('toggleMonev')->assertHasNoErrors()->assertSee('Pagu investasi');
+        // Simulate an already-existing invalid active map (e.g. configuration set before first approval).
+        DB::table('rka_journal_account_mappings')->where('id',$mapping)->update(['classification'=>'expense']);
+        $invalid=$recon->calculate($cycle);
+        $this->assertContains('INVESTMENT_PNL_MAPPING',array_column($invalid['report']['blockers'],'code'));
+        $this->assertSame('200.00',$invalid['report']['consolidated']['expense']);
+        DB::table('rka_journal_account_mappings')->where('id',$mapping)->update(['classification'=>'non_pnl']);
+        $run=$recon->prepare($cycle,$author->id);
+        $recon->verify($cycle,$run,$checker->id);
+        $this->policies(compact('org','cycle','owner','admin'));
+        $close=app(FinancialClosingService::class);
+        $req=$close->request($cycle,$submitter->id,'cycle.close','Investment and operating budgets separated');
+        $close->decide($req,$approverOne->id,true);
+        $close->decide($req,$approverTwo->id,true);
+        $this->assertSame('closed',$cycle->fresh()->status);
+        $frozen=app(\App\Services\RkaPlatform\BudgetMonitoringService::class)->view($cycle,$author->id);
+        $this->assertSame('closed',$frozen['status']);
+        $this->assertSame('450.00',$frozen['rows'][0]['plan_investment']);
+        $this->assertSame('200.00',$frozen['rows'][0]['actual_expense']);
+        $closingReport=json_decode(DB::table('rka_cycle_closings')->where('cycle_id',$cycle->id)->value('report'),true);
+        $table=app(\App\Services\RkaPlatform\BookAutoContentService::class)->catalogTables('unit_budget',[
+            'financial_report'=>$closingReport,'reporting_schema_version'=>4,
+        ])[0];
+        $this->assertSame(['Unit A','450.00','650.00','-150.00'],$table['rows'][0]);
+    }
+
+
+    public function test_historical_actuals_require_a_valid_closed_period_and_use_distinct_managerial_basis(): void
+    {
+        $f=$this->fixture();
+        extract($f);
+        $profile=$cycle->settings['kpi_profile']+['investment_categories'=>[]];
+        $cycle->update(['settings'=>['kpi_profile'=>$profile]]);
+        $empty=Unit::create(['organization_id'=>$org->id,'code'=>'EMPTY','name'=>'Tidak ada kegiatan']);
+        $budgetOnly=Unit::create(['organization_id'=>$org->id,'code'=>'PLAN','name'=>'Rencana saja']);
+        BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$cycle->id,'unit_id'=>$budgetOnly->id,
+            'category'=>'COST','name'=>'Rencana tanpa jurnal','amount'=>'0.00','status'=>'approved']);
+        $recon=app(FinancialReconciliationService::class);
+        $run=$recon->prepare($cycle,$author->id);
+        $recon->verify($cycle,$run,$checker->id);
+        $this->policies($f);
+        $service=app(FinancialClosingService::class);
+        $request=$service->request($cycle,$submitter->id,'cycle.close','Historical verified actuals');
+        $service->decide($request,$approverOne->id,true);
+        $service->decide($request,$approverTwo->id,true);
+        $next=Cycle::create(['organization_id'=>$org->id,'name'=>'Next planning','year'=>2036,
+            'starts_on'=>'2036-01-01','ends_on'=>'2036-12-31','settings'=>['budget_profile'=>$profile]]);
+        $budget=BudgetLine::create(['organization_id'=>$org->id,'cycle_id'=>$next->id,'unit_id'=>$a->id,
+            'category'=>'REV','name'=>'Next income','amount'=>'700.00','created_by'=>$author->id]);
+        app(\App\Services\RkaPlatform\FinancialApprovalService::class)->approveBudget($budget,$checker->id);
+        $capture=app(\App\Services\RkaPlatform\PlanningBookReport::class);
+        $plan=$capture->capture($next);
+        $history=$plan['financial_report']['historical'];
+        $this->assertArrayNotHasKey('history_year',$history);
+        $this->assertSame([['Pendapatan','500.00'],['Beban','200.00'],['Surplus','300.00']],
+            $history['history_actual']['rows']);
+        $this->assertSame([
+            ['Pendapatan','500.00','600.00','100.00','120.00'],
+            ['Beban tanpa investasi','300.00','300.00','0.00','100.00'],
+            ['Surplus sebelum investasi','200.00','300.00','100.00','150.00'],
+        ],$history['history_attainment']['rows']);
+        $unitActual=collect($history['history_actual_units']['rows']);
+        $label='A · Unit A (#'.$a->id.')';
+        $this->assertSame([$label,'Pendapatan','500.00','600.00','100.00','120.00'],
+            $unitActual->first(fn($r)=>$r[0]===$label && $r[1]==='Pendapatan'));
+        $labelB='B · Unit B (#'.$b->id.')';
+        $this->assertSame([$labelB,'Beban','100.00','100.00','0.00','100.00'],
+            $unitActual->first(fn($r)=>$r[0]===$labelB && $r[1]==='Beban'));
+        $this->assertSame(['PLAN · Rencana saja (#'.$budgetOnly->id.')','Beban','0.00','','',''],
+            $unitActual->first(fn($r)=>str_contains($r[0],'Rencana saja') && $r[1]==='Beban'));
+        $this->assertFalse($unitActual->contains(fn ($r)=>str_contains($r[0],'Tidak ada kegiatan')));
+        $this->assertSame('700.00',$plan['financial_report']['consolidated']['income']);
+        $this->assertCount(1,$plan['financial_report']['historical_fingerprints']);
+        $closing=DB::table('rka_cycle_closings')->where('cycle_id',$cycle->id)->first();
+        $this->assertSame($closing->report_hash,$plan['financial_report']['historical_fingerprints'][0]['sha256']);
+
+        // Verify real historic numbers reach the read-only draft export, not just the capture service.
+        $template=BookTemplate::create(['organization_id'=>$org->id,'name'=>'Historical template','sections'=>[]]);
+        $book=Book::create(['organization_id'=>$org->id,'cycle_id'=>$next->id,'template_id'=>$template->id,
+            'title'=>'Historical draft','kind'=>'planning']);
+        foreach (['consolidated','unit_budget'] as $position=>$type) {
+            BookSection::create(['book_id'=>$book->id,'code'=>$type,'title'=>$type,'position'=>$position,
+                'block_type'=>$type,'required'=>true,'status'=>'review']);
+        }
+        $path=tempnam(sys_get_temp_dir(),'historic-actual-');
+        try {
+            $stream=app(\App\Services\RkaPlatform\BookExportService::class)->exportDraft($book,$owner->id,'xlsx');
+            ob_start();
+            try { $stream->sendContent(); $bytes=(string)ob_get_contents(); }
+            finally { ob_end_clean(); }
+            file_put_contents($path,$bytes);
+            $xlsx=(new \PhpOffice\PhpSpreadsheet\Reader\Xlsx())->load($path);
+            $this->assertSame(500.0,(float)$xlsx->getSheetByName('Realisasi Historis')->getCell('B2')->getValue());
+            $this->assertSame(120.0,(float)$xlsx->getSheetByName('Capaian Historis')->getCell('E2')->getValue());
+            $this->assertSame(150.0,(float)$xlsx->getSheetByName('Capaian Historis')->getCell('E4')->getValue());
+            $this->assertSame(600.0,(float)$xlsx->getSheetByName('Realisasi per Unit')->getCell('D2')->getValue());
+            $this->assertSame(120.0,(float)$xlsx->getSheetByName('Realisasi per Unit')->getCell('F2')->getValue());
+            $xlsx->disconnectWorksheets();
+        } finally { unlink($path); }
+        $this->assertNull($book->fresh()->snapshot);
+
+        // Detect a changed frozen hash without consulting or reconstructing the live journals.
+        DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report_hash'=>str_repeat('0',64)]);
+        $invalid=$capture->capture($next)['financial_report']['historical'];
+        $this->assertArrayNotHasKey('history_actual',$invalid);
+        $this->assertContains('Closing tidak dapat diverifikasi',array_column($invalid['history_sources']['rows'],3));
+        DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report_hash'=>$closing->report_hash]);
+
+        // Simulate the shape of a previously verified legacy closing: no stable unit identifiers.
+        // Neither source is rewritten by the application; only this isolated test fixture is changed.
+        $legacy=json_decode($closing->report,true);
+        foreach ($legacy['unit_managerial'] as &$row) unset($row['unit_id'],$row['unit_code'],$row['plan_rows'],$row['pnl_rows']);
+        unset($row);
+        $legacyReport=json_encode($legacy,JSON_THROW_ON_ERROR);
+        // MySQL reorders JSON keys; use the persisted representation exactly as closing does.
+        DB::table('rka_reconciliation_runs')->where('id',$run)->update(['report'=>$legacyReport]);
+        $storedLegacy=DB::table('rka_reconciliation_runs')->where('id',$run)->value('report');
+        $legacyHash=hash('sha256',json_encode(json_decode($storedLegacy,true),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+        DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report'=>$storedLegacy,'report_hash'=>$legacyHash]);
+        $legacyHistory=$capture->capture($next)['financial_report']['historical'];
+        $this->assertArrayHasKey('history_actual',$legacyHistory);
+        $this->assertArrayNotHasKey('history_actual_units',$legacyHistory);
+        $this->assertContains('Identitas unit atau rincian closing belum tersedia/terverifikasi',array_column($legacyHistory['history_sources']['rows'],3));
+        DB::table('rka_reconciliation_runs')->where('id',$run)->update(['report'=>$closing->report]);
+        DB::table('rka_cycle_closings')->where('id',$closing->id)->update(['report'=>$closing->report,'report_hash'=>$closing->report_hash]);
+
+        // Opening the historic cycle, even with a retained snapshot, removes official actuals.
+        $reopen=$service->request($cycle->fresh(),$owner->id,'cycle.reopen','Reopen for historical correction');
+        $service->decide($reopen,$approverOne->id,true);
+        $service->decide($reopen,$approverTwo->id,true);
+        $after=$capture->capture($next);
+        $this->assertArrayNotHasKey('history_actual',$after['financial_report']['historical']);
+        $this->assertNotSame($plan['planning_source_hash'],$after['planning_source_hash']);
+        $this->assertSame($closing->report_hash,DB::table('rka_cycle_closings')->where('id',$closing->id)->value('report_hash'));
+        $this->assertSame('draft',$cycle->fresh()->status);
     }
 
 }
