@@ -646,11 +646,12 @@ class BookExportService
             htmlspecialchars((string)$value, ENT_XML1 | ENT_QUOTES, 'UTF-8').'</w:t></w:r></w:p>';
     }
 
-    private function wordTable(array $table): string
+    private function wordTable(array $table, bool $landscape = false): string
     {
         $rows = array_merge([$table['headers']], $table['rows']);
         $count = max(1, count($table['headers']));
-        $totalWidth = isset($table['widths']) ? 22228 : 9638;
+        // Column percentages do not determine the page orientation.
+        $totalWidth = $landscape ? 22228 : 9638;
         $widths = isset($table['widths'])
             ? array_map(fn ($width) => (int)floor($totalWidth * $width / 100), $table['widths'])
             : array_fill(0, $count, intdiv($totalWidth, $count));
@@ -809,7 +810,7 @@ class BookExportService
                 $xml .= $this->wordParagraph($group['notice'] ?? ('Mata uang: '.($snapshot['currency'] ?? '').'. Nomor baris sama pada rincian dan matriks bulanan. Subtotal tidak dijumlahkan lagi. Sel kosong berarti data belum tersedia/valid.'));
                 foreach ($group['tables'] as $i => $table) {
                     $xml .= $this->wordParagraph($group['title'].' · '.$table['title'], '<w:pStyle w:val="Heading2"/>'.($i && count($table['rows']) > 20 ? '<w:pageBreakBefore/>' : ''));
-                    $xml .= $this->wordTable($table + ['context'=>$group['title'].' · '.$table['title']]);
+                    $xml .= $this->wordTable($table + ['context'=>$group['title'].' · '.$table['title']], true);
                 }
             }
         }
