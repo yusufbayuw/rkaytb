@@ -99,10 +99,11 @@
                                 <x-filament::button type="button" color="gray" wire:click="focusBookPublication({{ $task['id'] }})">Buka penerbitan</x-filament::button>
                             @elseif($task['action'] === 'accept_invite')
                                 <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
-                            @elseif(in_array($task['action'], ['review_mapping', 'review_reconciliation', 'approval'], true))
+                            @elseif(in_array($task['action'], ['review_journal_batch', 'review_mapping', 'review_reconciliation', 'approval'], true))
                                 @php
                                     $target = 'rka-'.$task['action'].'-'.$task['id'];
                                     $label = match($task['action']) {
+                                        'review_journal_batch' => 'Tinjau sumber jurnal',
                                         'review_mapping' => 'Tinjau mapping',
                                         'review_reconciliation' => 'Tinjau rekonsiliasi',
                                         'approval' => 'Buka keputusan',
@@ -1090,18 +1091,29 @@
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Impor Jurnal XLSX (Staging)</summary>
                         <form wire:submit.prevent="importJournal" class="space-y-3 mt-4">
-                            <p class="text-sm text-gray-500">File harus berisi header: line_id, journal_no, date, account_code, debit, credit; kolom opsional: unit_code, posting_status, entry_kind, related_reference. Format header dapat dipetakan melalui JSON. Data masuk staging, belum menjadi laporan realisasi final.</p>
+                            <p class="text-sm text-gray-500">File harus berisi header: line_id, journal_no, date, account_code, debit, credit; kolom opsional: unit_code, posting_status, entry_kind, related_reference. Format header dapat dipetakan melalui JSON. Data masuk staging, belum menjadi laporan realisasi final. Gunakan ekspor transaksi resmi dari sistem akuntansi, bukan rekap RKA, proyeksi, atau ringkasan perubahan anggaran. Pemeriksa mencocokkan sumber sebelum verifikasi; verifikasi sumber bukan pengesahan rekonsiliasi.</p>
                             <input wire:model="journalSource" placeholder="Identitas sistem sumber" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
                             <label class="block text-xs">Mapping field ke nama header XLSX</label>
                             <textarea wire:model="journalMappingJson" rows="2" class="w-full border rounded-lg p-2 font-mono text-xs dark:bg-gray-900"></textarea>
                             <input wire:model="journalFile" type="file" accept=".xlsx" class="block w-full" />
                             <button class="px-4 py-2 bg-primary-600 text-white rounded-lg" wire:loading.attr="disabled" wire:target="journalFile,importJournal">Impor ke Staging</button>
                         </form>
+                        @foreach(['journalFile','journalSource','journalMappingJson','journal'] as $field)
+                            @error($field)<p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p>@enderror
+                        @endforeach
                         <div class="mt-3">
                             @foreach($batches as $batch)
-                                <div class="border-b dark:border-gray-600 py-2 text-sm flex flex-wrap items-center justify-between gap-2">
-                                    <span>Batch #{{ $batch->id }} · {{ $batch->source }} · {{ $batch->row_count }} baris · {{ $batch->status }}</span>
-                                    @if($batch->status === 'staged' && $batch->imported_by !== auth()->id())
+                                <div id="rka-review_journal_batch-{{ $batch->id }}" tabindex="-1" class="border-b dark:border-gray-600 py-2 text-sm flex flex-wrap items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-primary-600">
+                                    <div class="min-w-0">
+                                        <p>Batch #{{ $batch->id }} · {{ $batch->source }} · {{ $batch->row_count }} baris · {{ $batch->status }}</p>
+                                        @if(!empty($batch->metadata['filename']))
+                                            <p class="text-xs text-gray-500 break-all">{{ $batch->metadata['filename'] }}</p>
+                                        @endif
+                                        @if(($batch->metadata['unbalanced_count'] ?? 0) > 0)
+                                            <p class="text-xs text-amber-700 dark:text-amber-300">{{ $batch->metadata['unbalanced_count'] }} jurnal tidak seimbang dalam batch ini. Saldo akhir diperiksa pada rekonsiliasi siklus.</p>
+                                        @endif
+                                    </div>
+                                    @if($batch->status === 'staged' && (int)$batch->imported_by !== (int)auth()->id())
                                         <button type="button" wire:click="verifyJournalBatch({{ $batch->id }})" class="border rounded px-2 py-1">Verifikasi Sumber</button>
                                     @endif
                                 </div>

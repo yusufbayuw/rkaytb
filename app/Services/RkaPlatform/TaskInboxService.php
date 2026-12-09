@@ -2,7 +2,7 @@
 
 namespace App\Services\RkaPlatform;
 
-use App\Models\RkaPlatform\{Answer, ApprovalRequest, Book, BudgetLine, BudgetRevision, Cycle, EvidenceRecord, Invitation, Membership, QuestionInstance, SharedPool, Synthesis, Unit};
+use App\Models\RkaPlatform\{Answer, ApprovalRequest, Book, BudgetLine, BudgetRevision, Cycle, EvidenceRecord, Invitation, JournalBatch, Membership, QuestionInstance, SharedPool, Synthesis, Unit};
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -118,6 +118,11 @@ class TaskInboxService
             foreach (SharedPool::where('organization_id', $org)->where('cycle_id', $cycle)
                 ->where('status','draft')->where('created_by','!=',$user)->limit(25)->get() as $pool) {
                 $add('pool:'.$pool->id, 'Periksa Sharing Budget', $pool->name, 'review_sharing_pool', $pool->id);
+            }
+            foreach (JournalBatch::awaitingSourceReview($currentCycle, $user)->oldest('id')->limit(12)->get() as $batch) {
+                $add('journal-batch:'.$batch->id, 'Periksa sumber jurnal',
+                    $batch->source.' · #'.$batch->id.' · '.$batch->row_count.' baris',
+                    'review_journal_batch', (int)$batch->id);
             }
             $mappings = $currentCycle->status === 'draft'
                 ? DB::table('rka_journal_account_mappings')->where('organization_id', $org)

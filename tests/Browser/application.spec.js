@@ -1181,6 +1181,11 @@ test('financial handoff opens exact mapping reconciliation and closing decisions
     };
     await login(page, 'handoff-finance-checker@example.test');
     await selectCycle();
+    const batch = await openTask('Tinjau sumber jurnal');
+    await expect(batch).toContainText('handoff');
+    await expect(batch).toContainText('staged');
+    await batch.getByRole('button', { name: 'Verifikasi Sumber', exact: true }).click();
+    await expect(tasks.getByRole('link', { name: 'Tinjau sumber jurnal' })).toHaveCount(0);
     const mapping = await openTask('Tinjau mapping');
     await expect(mapping).toContainText('handoff / REV');
     await mapping.getByRole('button', { name: 'Sahkan', exact: true }).click();

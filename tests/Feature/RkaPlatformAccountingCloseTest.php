@@ -133,6 +133,38 @@ class RkaPlatformAccountingCloseTest extends TestCase
         $this->assertSame('-100.00', $result['report']['unit_managerial'][1]['plan_surplus']);
     }
 
+    public function test_reconciliation_and_monev_include_both_cycle_boundary_dates(): void
+    {
+        $f = $this->fixture();
+        $cycle = $f['cycle'];
+        $recon = app(FinancialReconciliationService::class);
+        JournalLine::where('batch_id',$f['batch']->id)->where('journal_no','J1')
+            ->get()->each(fn ($line) => $line->update(['posted_on'=>'2035-01-01']));
+        JournalLine::where('batch_id',$f['batch']->id)->where('journal_no','J2')
+            ->get()->each(fn ($line) => $line->update(['posted_on'=>'2035-12-31']));
+        $result = $recon->calculate($cycle, true);
+        $this->assertSame(6,$result['report']['posted_line_count']);
+        $this->assertSame('200.00',$result['report']['consolidated']['expense']);
+        $this->assertSame(0,$result['report']['blocker_count']);
+        $monitor = app(\App\Services\RkaPlatform\BudgetMonitoringService::class);
+        $row = collect($monitor->view($cycle,$f['author']->id)['rows'])->firstWhere('unit',$f['a']->name);
+        $this->assertSame('500.00',collect($row['months'])->firstWhere('month','2035-01')['income']);
+        $this->assertSame('200.00',collect($row['months'])->firstWhere('month','2035-12')['expense']);
+
+        foreach (['2034-12-31','2036-01-01'] as $i=>$date) {
+            JournalLine::create(['organization_id'=>$f['org']->id,'batch_id'=>$f['batch']->id,
+                'source'=>'ledger','external_line_id'=>'outside-'.$i,'journal_no'=>'outside-'.$i,
+                'posted_on'=>$date,'account_code'=>'EXP_CODE','unit_id'=>$f['a']->id,
+                'debit'=>'999.00','credit'=>'0.00','posting_status'=>'posted']);
+        }
+        $after = $recon->calculate($cycle,true);
+        $this->assertSame($result['source_hash'],$after['source_hash']);
+        $this->assertSame($result['report'],$after['report']);
+        $run = $recon->prepare($cycle,$f['author']->id);
+        $recon->verify($cycle,$run,$f['checker']->id);
+        $this->assertSame('verified',$monitor->view($cycle,$f['author']->id)['status']);
+    }
+
     public function test_workspace_only_offers_latest_reconciliation_to_an_independent_reviewer(): void
     {
         $f = $this->fixture();

@@ -43,7 +43,7 @@ Untuk validasi publikasi resmi, gunakan hanya lingkungan rehearsal: aktifkan fla
 
 ## 3. Batas konversi data
 
-Migrasi konsolidasi legacy ke rka_entries berbeda dari migrasi ke Workspace RKA multi-organisasi. Arsip tidak memiliki mapping tahun/organisasi yang terjamin. Jangan mengimpor atau menyalin anggaran dari arsip atau RKA aktif secara otomatis. Untuk setiap unit yang akan pindah ke Workspace, pemilik data harus menyetujui mapping organisasi, siklus, unit, kategori, akun, nilai dan jadwal. Bandingkan jumlah baris leaf (jangan menghitung parent dua kali) serta total pendapatan/beban per unit dan kategori. Jurnal resmi tetap berasal dari sumber akuntansi yang disahkan.
+Migrasi konsolidasi legacy ke rka_entries berbeda dari migrasi ke Workspace RKA multi-organisasi. Arsip tidak memiliki mapping tahun/organisasi yang terjamin. Jangan mengimpor atau menyalin anggaran dari arsip atau RKA aktif secara otomatis. Untuk setiap unit yang akan pindah ke Workspace, pemilik data harus menyetujui mapping organisasi, siklus, unit, kategori, akun, nilai dan jadwal. Bandingkan jumlah baris leaf (jangan menghitung parent dua kali) serta total pendapatan/beban per unit dan kategori. Jurnal resmi tetap berasal dari sumber akuntansi yang disahkan. Rekap historis yang mencampur realisasi dan proyeksi, serta daftar perubahan RKAP, bukan sumber transaksi jurnal. Cocokkan versi anggaran berlaku, total Detail terhadap Rekap, dan total bulanan terhadap nominal tahunan sebelum menyetujui mapping. Gunakan nilai sumber yang telah disetujui; jangan mengimpor subtotal atau membuat jurnal lawan untuk menutup selisih.
 
 ## 4. Keputusan rilis
 
@@ -53,6 +53,7 @@ GO hanya jika:
 - rehearsal instalasi/upgrade serta pemulihan berhasil;
 - audit selesai, anomali aktif ditangani, temuan arsip dan catatan review diputuskan oleh pemilik data, angka kontrol disetujui;
 - skenario bisnis, akses, visual dokumen dan usability yang relevan lulus;
+- angka kontrol mencakup transaksi pada hari pertama dan terakhir siklus. Jika kandidat baru menemukan transaksi akhir periode yang belum tercakup dalam closing historis, tinjau selisih dengan pemilik data; jangan menimpa snapshot lama;
 - pemilik bisnis dan penanggung jawab TI menyetujui batas cakupan dan rencana rollback.
 
 Selain itu: NO-GO, catat blocker yang spesifik. Tidak perlu menambahkan fitur opsional untuk mencapai GO bila tidak diperlukan bisnis, tetapi jangan menyatakan suatu fitur wajib sudah selesai jika belum teruji. Logo, referensi halaman tiap bab, evaluasi fisik program, serta mapping ke Workspace harus diputuskan sesuai kebutuhan organisasi; fitur ini tidak boleh dianggap otomatis selesai.
