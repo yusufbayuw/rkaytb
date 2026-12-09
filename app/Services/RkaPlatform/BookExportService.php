@@ -220,11 +220,27 @@ class BookExportService
         return $html.'</tbody></table>';
     }
 
+    private function publicationLines(array $snapshot): array
+    {
+        if (!$this->blocks()->executiveSummary($snapshot)) return [];
+        if (!empty($snapshot['is_draft'])) return ['Status: DRAF - BELUM DISAHKAN','Belum ada penerbitan resmi di aplikasi.'];
+        $record = $snapshot['publication_record'] ?? null;
+        if (!is_array($record)) return ['Catatan penerbitan tidak tersedia dalam snapshot.'];
+        return [
+            'Penerbitan di aplikasi: '.$record['issued_at'].' · ID buku '.$record['book_id'],
+            'Hash dokumen: '.$snapshot['sha256'],
+            'Catatan penerbitan aplikasi bukan tanda tangan atau nomor keputusan organ.',
+        ];
+    }
+
     private function html(array $snapshot, bool $appendix = false): string
     {
         $color = $this->brandColor($snapshot);
         $modern = $this->modern($snapshot);
         $timeline = $appendix ? null : $this->blocks()->timeline($snapshot);
+        $summary = $this->blocks()->executiveSummary($snapshot);
+        $verifiedNarratives = VerifiedBookNarratives::report($snapshot);
+        $showNarratives = $verifiedNarratives && (!$summary || $verifiedNarratives['rows']);
         $html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>'.
             '@page{margin:22mm 18mm}body{font-family:DejaVu Sans;font-size:9.5pt;line-height:1.5}'.
             'h1,h2{color:'.$color.'}h1{text-align:center;margin:8mm 0}'.
@@ -236,10 +252,10 @@ class BookExportService
             'h3{font-size:10pt;color:'.$color.';page-break-after:avoid;margin:5mm 0 2mm}'.
             'td.money{text-align:right}.subtotal td{font-weight:bold;background:#f2f5f8}.cover{text-align:center;padding-top:12mm;padding-bottom:5mm}'.
             '.cover h1{font-size:24pt;line-height:1.25;margin:5mm 0}.cover p{margin:2mm 0}.identity{font-size:11pt;color:#334155}'.
-            '.contents{padding-top:3mm}.contents h2{margin:4mm 0}.contents p{margin:1mm 0;line-height:1.25}.new-body{page-break-before:always}'.
+            '.front-page{page-break-before:always}.formal-cover{padding-top:45mm}.contents{padding-top:3mm}.contents h2{margin:4mm 0}.contents p{margin:1mm 0;line-height:1.25}.new-body{page-break-before:always}'.
             '</style></head><body>';
         if ($modern) {
-            $html .= '<div class="cover">';
+            $html .= '<div class="cover'.($summary ? ' formal-cover' : '').'">';
             $identity = $this->identity($snapshot);
             if ($identity) $html .= '<p class="identity">'.$this->esc(array_shift($identity)).'</p>';
             $html .= '<h1>'.$this->esc($snapshot['title']).'</h1>';
@@ -249,12 +265,12 @@ class BookExportService
         }
         if (!empty($snapshot['is_draft'])) {
             $html .= '<p style="text-align:center;font-weight:bold;color:#9a3412">DRAF - BELUM DISAHKAN</p>'.
-                '<p class="small">'.$this->esc($snapshot['draft_notice']).'</p>';
+                ($summary ? '' : '<p class="small">'.$this->esc($snapshot['draft_notice']).'</p>');
         }
         $html .= '<p class="small" style="text-align:center">Mata uang: '.$this->esc($snapshot['currency'] ?? '').'</p>';
         if (($snapshot['document_kind'] ?? '') === 'planning') {
             $html .= '<p class="identity" style="text-align:center">RKA Perencanaan · Versi '.$this->esc($snapshot['planning_version'] ?? 'Draf').'</p>'.
-                '<p class="small">'.$this->esc($snapshot['financial_report']['note']).'</p>'.
+                ($summary ? '' : '<p class="small">'.$this->esc($snapshot['financial_report']['note']).'</p>').
                 '<p class="small">Hash sumber '.$this->esc(substr($snapshot['planning_source_hash'], 0, 16)).'</p>';
         }
         if (isset($snapshot['closing'])) {
@@ -262,15 +278,26 @@ class BookExportService
                 ' · Hash laporan '.$this->esc(substr($snapshot['closing']['report_hash'] ?? '', 0, 16)).'</p>';
         }
         if ($modern) {
-            $html .= '</div><div class="contents"><h2>Daftar bagian</h2>';
+            if ($summary) {
+                foreach ($this->publicationLines($snapshot) as $line) $html .= '<p class="small" style="overflow-wrap:break-word">'.$this->esc($line).'</p>';
+            }
+            $html .= '</div><div class="contents'.($summary ? ' front-page' : '').'"><h2>Daftar bagian</h2>';
+            if ($summary) $html .= '<p>Ringkasan eksekutif keuangan</p>';
             foreach (array_values($snapshot['sections']) as $i => $section) {
                 $html .= '<p>'.$this->esc($this->sectionTitle($snapshot, $section, $i)).'</p>';
             }
-            if (VerifiedBookNarratives::report($snapshot)) $html .= '<p>Narasi unit terverifikasi</p>';
+            if ($showNarratives) $html .= '<p>Narasi unit terverifikasi</p>';
             if ($timeline) $html .= '<p>Lampiran · Rencana bulanan</p>';
             if (app(ProgramTimeline::class)->table($snapshot)) $html .= '<p>Lampiran · Timeline program kerja</p>';
             if ($appendix) $html .= '<p>Lampiran · Rincian anggaran dan matriks bulanan (landscape)</p>';
             $html .= '</div><div class="new-body">';
+        }
+        if ($summary) {
+            $html .= '<section><h2>'.$this->esc($summary['title']).'</h2><p>'.$this->esc($summary['notice']).'</p>'.
+                $this->htmlTable($summary);
+            foreach ($summary['coverage'] as $line) $html .= '<p class="small">'.$this->esc($line).'</p>';
+            $html .= '<p class="small">'.$this->esc($summary['scope']).'</p>';
+            $html .= '</section>';
         }
         $hasChart = false;
         foreach (array_values($snapshot['sections']) as $index => $section) {
@@ -311,7 +338,8 @@ class BookExportService
             }
             $html .= '</section>';
         }
-        if ($narratives = VerifiedBookNarratives::report($snapshot)) {
+        if ($showNarratives) {
+            $narratives = $verifiedNarratives;
             $html .= '<section><h2>Narasi unit terverifikasi</h2><p class="small">'.$this->esc($narratives['notice']).'</p>';
             $unitId = false;
             foreach ($narratives['rows'] as $row) {
@@ -431,6 +459,29 @@ class BookExportService
                     $identity->getColumnDimension('B')->setWidth(85);
                     $identity->getStyle('B2:B9')->getAlignment()->setWrapText(true);
                     $identity->getRowDimension(8)->setRowHeight(max(60, min(360, 15 * (int)ceil(mb_strlen($financial['note'])/72) + 15)));
+                    if ($summary = $this->blocks()->executiveSummary($snapshot)) {
+                        $record = $this->publicationLines($snapshot);
+                        foreach ($record as $i=>$line) {
+                            $identity->setCellValueExplicit('A'.($i+10),'Penerbitan',DataType::TYPE_STRING);
+                            $identity->setCellValueExplicit('B'.($i+10),$line,DataType::TYPE_STRING);
+                            $identity->getRowDimension($i+10)->setRowHeight(max(30,15*((int)ceil(mb_strlen($line)/75)+1)));
+                        }
+                        $identity->getStyle('B10:B'.(9+count($record)))->getAlignment()->setWrapText(true);
+                        $overview = $book->createSheet(1); $overview->setTitle('Ringkasan Eksekutif');
+                        $this->fill($overview,$summary,[1]);
+                        $overview->getColumnDimension('A')->setWidth(67);
+                        $overview->getColumnDimension('B')->setWidth(34);
+                        foreach ($summary['subtotal_rows'] as $index) $overview->getStyle('A'.($index+2).':B'.($index+2))->getFont()->setBold(true);
+                        $start = count($summary['rows'])+4;
+                        foreach ([$summary['notice'],...$summary['coverage'],$summary['scope']] as $i=>$line) {
+                            $row = $start+$i;
+                            $overview->mergeCells('A'.$row.':B'.$row);
+                            $overview->setCellValueExplicit('A'.$row,$line,DataType::TYPE_STRING);
+                            $overview->getStyle('A'.$row)->getAlignment()->setWrapText(true);
+                            $overview->getRowDimension($row)->setRowHeight(max(30,15*((int)ceil(mb_strlen($line)/90)+1)));
+                        }
+                        $overview->getPageSetup()->setFitToWidth(1)->setFitToHeight(1);
+                    }
                     $book->setActiveSheetIndex(0);
                 }
             }
@@ -655,10 +706,13 @@ class BookExportService
         $appendix = app(BudgetAppendix::class)->printGroups($snapshot);
         $appendix = array_merge($appendix,app(ProgramTimeline::class)->printGroups($snapshot));
         $timeline = $appendix ? null : $this->blocks()->timeline($snapshot);
+        $summary = $this->blocks()->executiveSummary($snapshot);
+        $verifiedNarratives = VerifiedBookNarratives::report($snapshot);
+        $showNarratives = $verifiedNarratives && (!$summary || $verifiedNarratives['rows']);
         $xml = '';
         if ($modern) {
             $identity = $this->identity($snapshot);
-            if ($identity) $xml .= $this->wordParagraph(array_shift($identity), '<w:spacing w:before="720" w:after="240"/><w:jc w:val="center"/>');
+            if ($identity) $xml .= $this->wordParagraph(array_shift($identity), '<w:spacing w:before="'.($summary ? '2400' : '720').'" w:after="240"/><w:jc w:val="center"/>');
         }
         $xml .= $this->wordParagraph($snapshot['title'], '<w:pStyle w:val="Title"/>');
         if ($modern) {
@@ -667,12 +721,12 @@ class BookExportService
         $metadataStyle = $modern ? '<w:jc w:val="center"/>' : '';
         if (!empty($snapshot['is_draft'])) {
             $xml .= $this->wordParagraph('DRAF - BELUM DISAHKAN', $metadataStyle, '<w:rPr><w:b/><w:color w:val="9A3412"/></w:rPr>');
-            $xml .= $this->wordParagraph($snapshot['draft_notice'], $metadataStyle);
+            if (!$summary) $xml .= $this->wordParagraph($snapshot['draft_notice'], $metadataStyle);
         }
         $xml .= $this->wordParagraph('Mata uang: '.($snapshot['currency'] ?? ''), $metadataStyle);
         if (($snapshot['document_kind'] ?? '') === 'planning') {
             $xml .= $this->wordParagraph('RKA Perencanaan · Versi '.($snapshot['planning_version'] ?? 'Draf'), $metadataStyle);
-            $xml .= $this->wordParagraph($snapshot['financial_report']['note'], $metadataStyle);
+            if (!$summary) $xml .= $this->wordParagraph($snapshot['financial_report']['note'], $metadataStyle);
             $xml .= $this->wordParagraph('Hash sumber '.substr($snapshot['planning_source_hash'], 0, 16), $metadataStyle);
         }
         if (isset($snapshot['closing'])) {
@@ -680,15 +734,26 @@ class BookExportService
                 substr($snapshot['closing']['report_hash'] ?? '', 0, 18), $metadataStyle);
         }
         if ($modern) {
+            if ($summary) {
+                foreach ($this->publicationLines($snapshot) as $line) $xml .= $this->wordParagraph($line,$metadataStyle);
+                $xml .= '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+            }
             $xml .= $this->wordParagraph('Daftar bagian', '<w:pStyle w:val="Heading1"/>');
+            if ($summary) $xml .= $this->wordParagraph($summary['title']);
             foreach (array_values($snapshot['sections']) as $i => $section) {
                 $xml .= $this->wordParagraph($this->sectionTitle($snapshot, $section, $i));
             }
-            if (VerifiedBookNarratives::report($snapshot)) $xml .= $this->wordParagraph('Narasi unit terverifikasi');
+            if ($showNarratives) $xml .= $this->wordParagraph('Narasi unit terverifikasi');
             if ($timeline) $xml .= $this->wordParagraph('Lampiran · Rencana bulanan');
             if (app(ProgramTimeline::class)->table($snapshot)) $xml .= $this->wordParagraph('Lampiran · Timeline program kerja');
             if ($appendix) $xml .= $this->wordParagraph('Lampiran · Rincian anggaran dan matriks bulanan (landscape)');
             $xml .= '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+        }
+        if ($summary) {
+            $xml .= $this->wordParagraph($summary['title'],'<w:pStyle w:val="Heading1"/>').
+                $this->wordParagraph($summary['notice']).$this->wordTable($summary);
+            foreach ($summary['coverage'] as $line) $xml .= $this->wordParagraph($line);
+            $xml .= $this->wordParagraph($summary['scope']);
         }
         $chart = null;
         foreach (array_values($snapshot['sections']) as $index => $section) {
@@ -712,7 +777,8 @@ class BookExportService
                 }
             }
         }
-        if ($verified = VerifiedBookNarratives::report($snapshot)) {
+        if ($showNarratives) {
+            $verified = $verifiedNarratives;
             $xml .= $this->wordParagraph('Narasi unit terverifikasi','<w:pStyle w:val="Heading1"/>');
             $xml .= $this->wordParagraph($verified['notice']);
             $unitId = false;

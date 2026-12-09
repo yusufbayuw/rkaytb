@@ -110,7 +110,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$cycle->fresh()->status);
         $this->assertSame(0,DB::table('rka_journal_lines')->count());
         $this->assertSame(0,DB::table('rka_cycle_closings')->count());
-        $this->assertSame(13,$s['reporting_schema_version']);
+        $this->assertSame(14,$s['reporting_schema_version']);
         $this->assertSame(1,$s['planning_version']);
         $this->assertNull($s['supersedes_book_id']);
         $this->assertArrayNotHasKey('closing',$s);
@@ -1095,6 +1095,14 @@ class RkaPlatformPlanningBookTest extends TestCase
         app(\App\Services\RkaPlatform\PlanningCashProjection::class)->save($cycle,$users['finance']->id,true,'100','Saldo uji','GRANT');
         $draft=app(\App\Services\RkaPlatform\PlanningBookDraft::class)->capture($book,$users['editor']->id);
         $this->assertTrue($draft['is_draft']);
+        $this->assertArrayNotHasKey('publication_record',$draft);
+        $summaryService=app(\App\Services\RkaPlatform\BookAutoContentService::class);
+        $summary=$summaryService->executiveSummary($draft);
+        $this->assertStringContainsString('DRAF - BELUM DISAHKAN',$summary['notice']);
+        $this->assertSame(['Pendapatan anggaran','1100.00'],$summary['rows'][0]);
+        $this->assertSame('849.50',$summary['rows'][2][1]);
+        $this->assertSame('849.50',$summary['rows'][5][1]);
+        $this->assertSame('849.50',$summary['rows'][6][1]);
         $this->assertSame('available',$draft['financial_report']['cash_projection']['status']);
         $this->assertSame(1,$draft['financial_report']['program_timeline']['counts']['scheduled']);
         $this->assertNull($book->fresh()->snapshot);
@@ -1102,6 +1110,15 @@ class RkaPlatformPlanningBookTest extends TestCase
         config()->set('rka_platform.enable_official_publication',true);
         $published=$svc->publish($book,$users['publisher']->id,$expected)->fresh();
         $snapshot=$published->snapshot;
+        $this->assertSame($published->id,$snapshot['publication_record']['book_id']);
+        $this->assertSame($published->published_at->toIso8601String(),$snapshot['publication_record']['issued_at']);
+        $this->assertSame($snapshot['sha256'],BookPublishingService::snapshotHash($snapshot));
+        $summary=$summaryService->executiveSummary($snapshot);
+        $this->assertStringNotContainsString('DRAF - BELUM DISAHKAN',$summary['notice']);
+        $this->assertSame('849.50',$summary['rows'][2][1]);
+        $legacy=$snapshot;
+        $legacy['reporting_schema_version']=13;
+        $this->assertNull($summaryService->executiveSummary($legacy));
         $pdf=$this->bytes($published,'pdf');
         $this->assertStringStartsWith('%PDF-',$pdf);
         if (getenv('RKA_EXPORT_QA')==='1') {
@@ -1111,13 +1128,18 @@ class RkaPlatformPlanningBookTest extends TestCase
         }
         $path=tempnam(sys_get_temp_dir(),'standard-rka-');
         try {
-            file_put_contents($path,$this->bytes($published,'docx'));
+            $docx=$this->bytes($published,'docx');
+            file_put_contents($path,$docx);
+            if (getenv('RKA_EXPORT_QA')==='1') file_put_contents($directory.'/standard-front-matter.docx',$docx);
             $zip=new \ZipArchive();
             $this->assertTrue($zip->open($path)===true);
             $xml=$zip->getFromName('word/document.xml');
             foreach (['Pendahuluan dan arah kebijakan','Arah kebijakan dari penyusun.','Rekap Anggaran Organisasi',
                 'Ringkasan Anggaran per Unit','Sharing Budget','Validasi Anggaran Perencanaan','Proyeksi kas bulanan berbasis anggaran',
-                'Lampiran · Timeline program kerja','Lampiran · Rincian anggaran','Market Day'] as $needle) $this->assertStringContainsString($needle,$xml);
+                'Lampiran · Timeline program kerja','Lampiran · Rincian anggaran','Market Day',
+                'Ringkasan eksekutif keuangan','Penerbitan di aplikasi:','bukan tanda tangan atau nomor keputusan organ',$snapshot['sha256']] as $needle) $this->assertStringContainsString($needle,$xml);
+            $this->assertStringNotContainsString('>Narasi unit terverifikasi<',$xml);
+            $this->assertStringContainsString('Narasi: 0 dari 0 pertanyaan terverifikasi',$xml);
             $this->assertNotFalse($zip->getFromName('word/media/kpi-chart.png'));
             $this->assertTrue((new \DOMDocument())->loadXML($xml));
             $zip->close();
@@ -1125,7 +1147,13 @@ class RkaPlatformPlanningBookTest extends TestCase
             $reader=new Xlsx();
             $reader->setIncludeCharts(true);
             $xlsx=$reader->load($path);
-            foreach (['Proyeksi Kas','Timeline Kegiatan','Rincian Anggaran'] as $sheet) $this->assertNotNull($xlsx->getSheetByName($sheet));
+            foreach (['Ringkasan Eksekutif','Proyeksi Kas','Timeline Kegiatan','Rincian Anggaran'] as $sheet) $this->assertNotNull($xlsx->getSheetByName($sheet));
+            $overview=$xlsx->getSheetByName('Ringkasan Eksekutif');
+            foreach ($summary['rows'] as $index=>$row) {
+                $this->assertSame($row[0],$overview->getCell('A'.($index+2))->getValue());
+                $this->assertSame($row[1],bcadd((string)$overview->getCell('B'.($index+2))->getValue(),'0',2));
+            }
+            $this->assertStringContainsString($snapshot['sha256'],$xlsx->getSheetByName('Identitas RKA')->getCell('B11')->getValue());
             $this->assertGreaterThan(0,array_sum(array_map(fn ($sheet)=>count($sheet->getChartCollection()),$xlsx->getAllSheets())));
             $xlsx->disconnectWorksheets();
         } finally { unlink($path); }
@@ -1143,6 +1171,12 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('Buku RKA 2038',$new->title);
         $this->assertSame($newCycle->id,$new->cycle_id);
         $this->assertSame($published->template_id,$new->template_id);
+        $newCycle->update(['settings'=>$cycle->fresh()->settings]);
+        $empty=app(\App\Services\RkaPlatform\PlanningBookDraft::class)->capture($new,$users['editor']->id);
+        $emptySummary=$summaryService->executiveSummary($empty);
+        $this->assertSame(['Pendapatan anggaran',''],$emptySummary['rows'][0]);
+        $this->assertSame('Belum ada rincian anggaran; nominal tidak ditampilkan.',$emptySummary['coverage'][0]);
+        $this->assertArrayNotHasKey('publication_record',$empty);
         $cycle->update(['status'=>'closed']);
         $this->invalid(fn()=>$factory->standard($cycle,$users['editor']->id));
         Livewire::actingAs($users['publisher'])->test(RkaPlatformWorkspace::class)
