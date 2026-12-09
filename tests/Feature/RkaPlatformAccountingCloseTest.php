@@ -571,6 +571,46 @@ class RkaPlatformAccountingCloseTest extends TestCase
         }
         $this->assertSame('draft',$f['cycle']->fresh()->status);
         $this->assertSame(0,DB::table('rka_cycle_closings')->where('cycle_id',$f['cycle']->id)->count());
+
+        $this->assertSame('pending', $request->fresh()->status);
+        // A stale request must be rejectable through the existing independent decision.
+        $reason = 'Sumber jurnal berubah, rekonsiliasi ulang sebelum closing.';
+        foreach ([$f['submitter'], $f['approverOne'], $f['author']] as $notEligible) {
+            try {
+                $closing->decide($request, $notEligible->id, false, $reason);
+                $this->fail('Only the independent current approver may reject.');
+            } catch (AuthorizationException $expected) {
+                $this->assertNotEmpty($expected->getMessage());
+            }
+        }
+        Livewire::actingAs($f['approverTwo'])->test(RkaPlatformWorkspace::class)
+            ->call('decideCycleApproval', $request->id, false)
+            ->assertHasErrors(['approvalDecisionReason'])
+            ->set('approvalDecisionReason', $reason)
+            ->call('decideCycleApproval', $request->id, false)
+            ->assertHasNoErrors()
+            ->assertDontSeeHtml('href="#rka-approval-'.$request->id.'"');
+        $this->assertSame('rejected', $request->fresh()->status);
+        $this->assertDatabaseHas('rka_approval_decisions', [
+            'request_id'=>$request->id,'actor_id'=>$f['approverTwo']->id,
+            'decision'=>'rejected','reason'=>$reason,
+        ]);
+        $this->assertSame('draft', $f['cycle']->fresh()->status);
+        $this->assertSame(0, DB::table('rka_cycle_closings')->count());
+
+        // Repair the source, independently verify a new run and resubmit from step one.
+        $line->update(['debit'=>'200.00']);
+        $newRun = $recon->prepare($f['cycle'], $f['author']->id);
+        $recon->verify($f['cycle'], $newRun, $f['checker']->id);
+        $next = $closing->request($f['cycle'], $f['submitter']->id, 'cycle.close', 'Ajukan ulang setelah koreksi sumber.');
+        $this->assertNotSame($request->id, $next->id);
+        $this->assertSame(0, $next->current_step);
+        $this->assertSame(0, $next->decisions()->count());
+        $closing->decide($next, $f['approverOne']->id, true);
+        $closing->decide($next, $f['approverTwo']->id, true);
+        $this->assertSame('closed', $f['cycle']->fresh()->status);
+        $this->assertSame('rejected', $request->fresh()->status);
+        $this->assertSame(1, DB::table('rka_cycle_closings')->count());
     }
 
 

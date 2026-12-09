@@ -1451,9 +1451,11 @@
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Closing, Pembukaan Kembali dan Persetujuan</summary>
                         <p class="text-xs text-gray-500 mt-2">Status siklus: <strong>{{ $cycleCurrent?->status }}</strong>. Closing mewajibkan rekonsiliasi terakhir disahkan tanpa blocker, serta kebijakan approval yang aktif. Snapshot lama tidak boleh ditimpa.</p>
+                        @error('closing')<p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p>@enderror
                         @if(($cycleCurrent?->status === 'draft' && $isFinance) || ($cycleCurrent?->status === 'closed' && $isManager))
                         <div class="mt-4 space-y-3">
                             <textarea wire:model="cycleApprovalReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Alasan dan dasar pengajuan minimal 10 karakter"></textarea>
+                            @error('cycleApprovalReason')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                             @if($cycleCurrent?->status === 'draft' && $isFinance)
                                 <button type="button" wire:click="submitCycleApproval('cycle.close')" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Closing Siklus</button>
                             @elseif($cycleCurrent?->status === 'closed' && $isManager)
@@ -1465,6 +1467,8 @@
                         <div class="mt-5">
                             <label class="block text-xs mb-1" for="rka-approval-decision-reason">Alasan penolakan persetujuan (bila diperlukan)</label>
                             <textarea id="rka-approval-decision-reason" wire:model="approvalDecisionReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
+                            @error('approvalDecisionReason')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
+                            <p class="text-xs text-gray-500 mt-1">Jika sumber closing berubah, tolak pengajuan dengan alasan. Keuangan dapat mengajukan ulang setelah rekonsiliasi diperbaiki dan disahkan.</p>
                         </div>
                         @endif
                         <div class="space-y-3 mt-4">
