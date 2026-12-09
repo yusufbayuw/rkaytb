@@ -195,16 +195,16 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     await expect(summaryPanel.getByText(/^Total organisasi: 0\.00 \(sebelum biaya bersama\)$/)).toBeVisible();
     await panel.screenshot({ path: info.outputPath('budget-without-kpi.png') });
     const reconciliation = page.locator('summary').filter({ hasText: /^Rekonsiliasi, Eliminasi Internal dan Realisasi Anggaran$/ });
-    await reconciliation.click();
+    await expect(reconciliation.locator('..')).not.toHaveAttribute('open', '');
     const monev = page.getByRole('region', { name: 'Monitoring dan evaluasi anggaran', exact: true });
-    await reconciliation.locator('..').getByRole('button', { name: 'Lihat Monev anggaran', exact: true }).click();
+    await page.getByRole('button', { name: 'Lihat Monev anggaran', exact: true }).click();
     await expect(monev).toBeVisible();
     await expect(monev).toContainText('Pratinjau');
     await expect(monev).toContainText('Sisa pagu');
     await expect(monev).toContainText('— = belum tersedia');
     await expect(monev.locator('input, select, textarea')).toHaveCount(0);
     await monev.screenshot({ path: info.outputPath('monev-preview.png') });
-    await reconciliation.locator('..').getByRole('button', { name: 'Tutup Monev', exact: true }).click();
+    await page.getByRole('button', { name: 'Tutup Monev', exact: true }).click();
     await expect(monev).toHaveCount(0);
 });
 
@@ -1141,6 +1141,71 @@ test('narrative handoff goes from invitation to verified synthesis without admin
     await expect(task('Periksa sintesis narasi')).toHaveCount(0);
     await expect(work.getByRole('button', { name: 'Verifikasi (jika berwenang)', exact: true })).toHaveCount(0);
     await work.screenshot({ path: info.outputPath('narrative-handoff-verified.png') });
+});
+
+test('financial handoff opens exact mapping reconciliation and closing decisions', async ({ page }, info) => {
+    test.setTimeout(120000);
+    const suffix = info.project.name + '-' + info.retry;
+    const year = 2045 + ['desktop-0','desktop-1','mobile-0','mobile-1'].indexOf(suffix);
+    const tasks = page.locator('#rka-my-tasks');
+    const selectCycle = async () => {
+        await page.goto('/admin/rka-platform-workspace');
+        const cycle = page.getByRole('combobox', { name: 'Siklus RKA' });
+        const value = await cycle.locator('option').filter({ hasText: 'Handoff ' + suffix + ' — ' + year }).getAttribute('value');
+        await cycle.selectOption(value);
+        // The native select changes before Livewire has rendered the new cycle.
+        await expect(page.locator('#rka-cycle-context')).toHaveAttribute('data-cycle-id', value);
+        await expect(tasks).not.toHaveAttribute('inert', '');
+    };
+    const openTask = async (name) => {
+        const link = tasks.getByRole('link', { name, exact: true });
+        await expect(link).toBeVisible();
+        const target = page.locator(await link.getAttribute('href'));
+        await link.click();
+        await expect(target).toBeFocused();
+        await expect(target).toBeInViewport();
+        return target;
+    };
+    await login(page, 'handoff-finance-checker@example.test');
+    await selectCycle();
+    const mapping = await openTask('Tinjau mapping');
+    await expect(mapping).toContainText('handoff / REV');
+    await mapping.getByRole('button', { name: 'Sahkan', exact: true }).click();
+    await expect(mapping).toContainText('Disahkan');
+    await expect(tasks.getByRole('link', { name: 'Tinjau mapping' })).toHaveCount(0);
+    await switchUser(page, 'handoff-finance-maker@example.test');
+    await selectCycle();
+    const recon = await openTask('Tinjau rekonsiliasi');
+    await recon.getByRole('button', { name: 'Sahkan Rekonsiliasi' }).click();
+    await expect(recon).toContainText('verified');
+    await expect(tasks.getByRole('link', { name: 'Tinjau rekonsiliasi' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Lihat Monev anggaran', exact: true }).click();
+    const monev = page.getByRole('region', { name: 'Monitoring dan evaluasi anggaran', exact: true });
+    await expect(monev).toContainText('Rekonsiliasi terverifikasi');
+    await expect(monev).toContainText('Unit Keuangan Handoff');
+    await page.getByRole('button', { name: 'Tutup Monev', exact: true }).click();
+    await page.getByText('Closing, Pembukaan Kembali dan Persetujuan', { exact: true }).click();
+    await page.getByPlaceholder('Alasan dan dasar pengajuan minimal 10 karakter').fill('Closing handoff pengujian');
+    await page.getByRole('button', { name: 'Ajukan Closing Siklus' }).click();
+    await expect(page.getByText('Closing handoff pengujian', { exact: true })).toBeVisible();
+    await switchUser(page, 'handoff-close-reviewer@example.test');
+    await selectCycle();
+    const decision = await openTask('Buka keputusan');
+    await expect(page.locator('#rka-finance-workflow')).toHaveCount(0);
+    await expect(page.locator('#rka-monev-panel')).toHaveCount(0);
+    await expect(page.getByPlaceholder('Alasan dan dasar pengajuan minimal 10 karakter')).toHaveCount(0);
+    await decision.getByRole('button', { name: 'Setujui', exact: true }).click();
+    await expect(tasks.getByRole('link', { name: 'Buka keputusan' })).toHaveCount(0);
+    await switchUser(page, 'handoff-close-owner@example.test');
+    await selectCycle();
+    const finalDecision = await openTask('Buka keputusan');
+    await finalDecision.getByRole('button', { name: 'Setujui', exact: true }).click();
+    await expect(finalDecision).toContainText('approved');
+    await expect(tasks.getByRole('link', { name: 'Buka keputusan' })).toHaveCount(0);
+    await finalDecision.screenshot({ path: info.outputPath('finance-handoff-closed.png') });
+    await page.getByRole('button', { name: 'Lihat Monev anggaran', exact: true }).click();
+    await expect(monev).toContainText('Snapshot closing');
+    await expect(monev).toContainText('Unit Keuangan Handoff');
 });
 
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {

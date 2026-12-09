@@ -223,6 +223,44 @@ class BrowserTestSeeder extends Seeder
             ]);
             $contribution->invite($instance,$narrativeOwner->id,$narrativeContributor->id);
         }
+        // Isolated finance handoff fixtures; one cycle per viewport/retry.
+        $financeOrg = Organization::create(['name'=>'Organisasi Keuangan Handoff','slug'=>'finance-handoff-browser']);
+        $financeMaker = User::create(['name'=>'Penyusun Keuangan','email'=>'handoff-finance-maker@example.test','password'=>$password]);
+        $financeChecker = User::create(['name'=>'Pemeriksa Keuangan','email'=>'handoff-finance-checker@example.test','password'=>$password]);
+        $closeReviewer = User::create(['name'=>'Pemeriksa Closing','email'=>'handoff-close-reviewer@example.test','password'=>$password]);
+        $closeOwner = User::create(['name'=>'Pengesah Closing','email'=>'handoff-close-owner@example.test','password'=>$password]);
+        foreach ([[$financeMaker,'finance'],[$financeChecker,'finance'],[$closeReviewer,'reviewer'],[$closeOwner,'owner']] as [$person,$role]) {
+            Membership::create(['organization_id'=>$financeOrg->id,'user_id'=>$person->id,'roles'=>[$role],'active'=>true]);
+        }
+        $financial = app(\App\Services\RkaPlatform\FinancialReconciliationService::class);
+        $unit = OrganizationUnit::create(['organization_id'=>$financeOrg->id,'code'=>'FIN','name'=>'Unit Keuangan Handoff']);
+        $closing = app(\App\Services\RkaPlatform\FinancialClosingService::class);
+        // Policy is activated independently by a separate manager.
+        $policyAdmin = User::create(['name'=>'Admin Kebijakan Uji','email'=>'handoff-policy@example.test','password'=>$password]);
+        Membership::create(['organization_id'=>$financeOrg->id,'user_id'=>$policyAdmin->id,'roles'=>['admin'],'active'=>true]);
+        $policy = $closing->proposePolicy($financeOrg->id,$closeOwner->id,'cycle.close',[
+            ['label'=>'Pemeriksaan','roles'=>['reviewer']],['label'=>'Pengesahan','roles'=>['owner']],
+        ]);
+        $closing->activatePolicy($policy,$policyAdmin->id);
+        foreach (['desktop-0','desktop-1','mobile-0','mobile-1'] as $i=>$fixture) {
+            $year = 2045+$i;
+            $cycle = Cycle::create(['organization_id'=>$financeOrg->id,'name'=>'Handoff '.$fixture,'year'=>$year,
+                'starts_on'=>$year.'-01-01','ends_on'=>$year.'-12-31','settings'=>['budget_profile'=>[
+                    'income_categories'=>['REV'],'expense_categories'=>['COST'],'sharing_already_in_expense'=>false]]]);
+            BudgetLine::create(['organization_id'=>$financeOrg->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
+                'category'=>'REV','name'=>'Pendapatan uji','amount'=>'100.00','status'=>'approved']);
+            $batch = \App\Models\RkaPlatform\JournalBatch::create(['organization_id'=>$financeOrg->id,'source'=>'handoff',
+                'fingerprint'=>hash('sha256',$fixture),'row_count'=>2,'status'=>'verified','imported_by'=>$financeMaker->id]);
+            foreach ([['CASH','100.00','0.00'],['REV','0.00','100.00']] as [$account,$debit,$credit]) {
+                \App\Models\RkaPlatform\JournalLine::create(['organization_id'=>$financeOrg->id,'batch_id'=>$batch->id,
+                    'source'=>'handoff','external_line_id'=>$fixture.'-'.$account,'journal_no'=>$fixture,
+                    'posted_on'=>$year.'-01-01','account_code'=>$account,'unit_id'=>$unit->id,
+                    'debit'=>$debit,'credit'=>$credit,'entry_kind'=>'source_expense','posting_status'=>'posted']);
+            }
+            $cash = $financial->createMapping($cycle,$financeMaker->id,'handoff','CASH','non_pnl');
+            $financial->approveMapping($financeOrg->id,$cash,$financeChecker->id);
+            $financial->createMapping($cycle,$financeMaker->id,'handoff','REV','income');
+        }
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $routes = [];
         foreach (\Filament\Facades\Filament::getPanel('admin')->getResources() as $resource) {

@@ -44,14 +44,32 @@
                 </div>
             </div>
 
+            @if($cycleId && $isFinance)
+                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-2" id="rka-monev-panel" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="font-semibold">Monev Anggaran</h3>
+                            <p class="text-xs text-gray-500">Bandingkan pagu dan realisasi siklus aktif.</p>
+                        </div>
+                        <x-filament::button type="button" color="gray" wire:click="toggleMonev" wire:loading.attr="disabled" wire:target="toggleMonev" aria-expanded="{{ $monevOpen ? 'true' : 'false' }}">
+                            {{ $monevOpen ? 'Tutup Monev' : 'Lihat Monev anggaran' }}
+                        </x-filament::button>
+                    </div>
+                    <span wire:loading wire:target="toggleMonev" class="text-xs text-gray-500">Memuat realisasi...</span>
+                    @if($monev)
+                        @include('filament.pages.partials.rka-monev', ['monitoring' => $monev])
+                    @endif
+                </div>
+            @endif
+
             @if($cycleId)
-                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-3" id="rka-my-tasks">
+                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-3" id="rka-my-tasks" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
                     <div class="flex items-center justify-between gap-3">
                         <h3 class="text-lg font-semibold">Tugas Saya <span class="text-sm font-normal text-gray-500">({{ count($myTasks) }})</span></h3>
                         <span class="text-xs text-gray-500">Diperbarui otomatis dari status pekerjaan</span>
                     </div>
                     @forelse($myTasks as $task)
-                        <div class="flex flex-wrap items-center justify-between gap-3 border dark:border-gray-600 rounded-lg p-3 text-sm">
+                        <div wire:key="task-{{ $cycleId }}-{{ $task['key'] }}" class="flex flex-wrap items-center justify-between gap-3 border dark:border-gray-600 rounded-lg p-3 text-sm">
                             <div class="min-w-0 flex-1">
                                 <div class="font-medium">{{ $task['title'] }}</div>
                                 <p class="text-xs text-gray-500 mt-1">{{ \Illuminate\Support\Str::limit($task['detail'], 160) }}</p>
@@ -81,9 +99,25 @@
                                 <x-filament::button type="button" color="gray" wire:click="focusBookPublication({{ $task['id'] }})">Buka penerbitan</x-filament::button>
                             @elseif($task['action'] === 'accept_invite')
                                 <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
-                            @else
-                                <a href="{{ in_array($task['action'], ['finance', 'approval']) ? '#rka-finance-workflow' : '#rka-book-workflow' }}"
-                                   class="border rounded-lg px-3 py-2 text-primary-600">Lihat pekerjaan</a>
+                            @elseif(in_array($task['action'], ['review_mapping', 'review_reconciliation', 'approval'], true))
+                                @php
+                                    $target = 'rka-'.$task['action'].'-'.$task['id'];
+                                    $label = match($task['action']) {
+                                        'review_mapping' => 'Tinjau mapping',
+                                        'review_reconciliation' => 'Tinjau rekonsiliasi',
+                                        'approval' => 'Buka keputusan',
+                                    };
+                                @endphp
+                                <a href="#{{ $target }}" x-data
+                                   x-on:click.prevent="
+                                       const target = document.getElementById($el.hash.slice(1));
+                                       if (target) {
+                                           const section = target.closest('details');
+                                           if (section) section.open = true;
+                                           $nextTick(() => { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center' }); });
+                                       }
+                                   "
+                                   class="border rounded-lg px-3 py-2 text-primary-600">{{ $label }}</a>
                             @endif
                         </div>
                     @empty
@@ -1080,6 +1114,7 @@
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Pemetaan Akun dan Klasifikasi Jurnal</summary>
                         <p class="text-xs text-gray-500 mt-2">Setiap kode akun berasal dari sumber jurnal organisasi sendiri. Mapping bersifat efektif untuk satu siklus; pembuat dan pengesah harus berbeda. Jurnal asli tidak dimodifikasi.</p>
+                        @if($cycleCurrent?->status === 'draft')
                         <form wire:submit.prevent="draftJournalMapping" class="grid md:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
                             <div><label class="block text-xs mb-1">Kode sumber</label><input wire:model="mappingSource" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: ledger_1" /></div>
                             <div><label class="block text-xs mb-1">Kode akun</label><input wire:model="mappingAccount" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
@@ -1101,18 +1136,19 @@
                             </div>
                             <button type="submit" class="px-4 py-2 rounded-lg bg-primary-600 text-white">Buat Draft Mapping</button>
                         </form>
+                        @endif
                         <div class="overflow-x-auto mt-4">
                             <table class="w-full text-sm">
                                 <thead><tr class="text-left"><th class="p-2">Sumber / akun</th><th class="p-2">Klasifikasi</th><th class="p-2">Periode</th><th class="p-2">Status</th><th class="p-2">Tindakan</th></tr></thead>
                                 <tbody>
                                     @forelse($accountMappings as $mapping)
-                                        <tr class="border-t dark:border-gray-700">
+                                        <tr id="rka-review_mapping-{{ $mapping->id }}" tabindex="-1" class="border-t dark:border-gray-700 focus-visible:outline-2 focus-visible:outline-primary-600">
                                             <td class="p-2">{{ $mapping->source }} / {{ $mapping->account_code }}</td>
                                             <td class="p-2">{{ $mapping->classification }} @if($mapping->category) ({{ $mapping->category }}) @endif</td>
                                             <td class="p-2">{{ $mapping->valid_from }} – {{ $mapping->valid_to }}</td>
                                             <td class="p-2">{{ $mapping->active ? 'Disahkan' : 'Draft' }}</td>
                                             <td class="p-2">
-                                                @if(!$mapping->active && $mapping->created_by !== auth()->id())
+                                                @if($cycleCurrent?->status === 'draft' && !$mapping->active && (int)$mapping->created_by !== (int)auth()->id())
                                                     <button type="button" wire:click="approveJournalMapping({{ $mapping->id }})" class="border rounded px-2 py-1">Sahkan</button>
                                                 @endif
                                             </td>
@@ -1132,23 +1168,12 @@
                                 <button type="button" wire:click="prepareReconciliation" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Ulang Manual (opsional)</button>
                             @endif
                         </div>
-                        @if($cycleCurrent)
-                            <div class="mt-4">
-                                <x-filament::button type="button" color="gray" wire:click="toggleMonev" wire:loading.attr="disabled" wire:target="toggleMonev">
-                                    {{ $monevOpen ? 'Tutup Monev' : 'Lihat Monev anggaran' }}
-                                </x-filament::button>
-                                <span wire:loading wire:target="toggleMonev" class="text-xs text-gray-500">Memuat realisasi...</span>
-                                @if($monev)
-                                    @include('filament.pages.partials.rka-monev', ['monitoring' => $monev])
-                                @endif
-                            </div>
-                        @endif
                         <div class="space-y-3 mt-4">
                             @forelse($reconRuns as $run)
-                                <div class="border dark:border-gray-700 rounded-lg p-4">
+                                <div id="rka-review_reconciliation-{{ $run->id }}" tabindex="-1" class="border dark:border-gray-700 rounded-lg p-4 focus-visible:outline-2 focus-visible:outline-primary-600">
                                     <div class="flex gap-2 flex-wrap justify-between items-center">
                                         <strong>Versi {{ $run->version }} · {{ $run->status }} · #{{ $run->id }}</strong>
-                                        @if($loop->first && $cycleCurrent?->status === 'draft' && $run->status === 'draft' && $run->prepared_by !== auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
+                                        @if($loop->first && $cycleCurrent?->status === 'draft' && $run->status === 'draft' && (int)$run->prepared_by !== (int)auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
                                             <button type="button" wire:click="verifyReconciliation({{ $run->id }})" class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Sahkan Rekonsiliasi</button>
                                         @elseif(!$loop->first)
                                             <span class="text-xs text-gray-600 dark:text-gray-300">Riwayat rekonsiliasi</span>
@@ -1426,6 +1451,7 @@
                     <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Closing, Pembukaan Kembali dan Persetujuan</summary>
                         <p class="text-xs text-gray-500 mt-2">Status siklus: <strong>{{ $cycleCurrent?->status }}</strong>. Closing mewajibkan rekonsiliasi terakhir disahkan tanpa blocker, serta kebijakan approval yang aktif. Snapshot lama tidak boleh ditimpa.</p>
+                        @if(($cycleCurrent?->status === 'draft' && $isFinance) || ($cycleCurrent?->status === 'closed' && $isManager))
                         <div class="mt-4 space-y-3">
                             <textarea wire:model="cycleApprovalReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Alasan dan dasar pengajuan minimal 10 karakter"></textarea>
                             @if($cycleCurrent?->status === 'draft' && $isFinance)
@@ -1434,15 +1460,18 @@
                                 <button type="button" wire:click="submitCycleApproval('cycle.reopen')" class="px-4 py-2 border rounded-lg">Ajukan Pembukaan Kembali</button>
                             @endif
                         </div>
+                        @endif
+                        @if($cycleApprovals->contains(fn ($approval) => $approval->can_decide ?? false))
                         <div class="mt-5">
-                            <label class="block text-xs mb-1">Alasan penolakan persetujuan (bila diperlukan)</label>
-                            <textarea wire:model="approvalDecisionReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
+                            <label class="block text-xs mb-1" for="rka-approval-decision-reason">Alasan penolakan persetujuan (bila diperlukan)</label>
+                            <textarea id="rka-approval-decision-reason" wire:model="approvalDecisionReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
                         </div>
+                        @endif
                         <div class="space-y-3 mt-4">
                             @foreach($cycleApprovals as $approval)
-                                <div class="border dark:border-gray-700 rounded-lg p-3 text-sm">
+                                <div id="rka-approval-{{ $approval->id }}" tabindex="-1" class="border dark:border-gray-700 rounded-lg p-3 text-sm focus-visible:outline-2 focus-visible:outline-primary-600">
                                     <div class="flex flex-wrap justify-between gap-2">
-                                        <span>#{{ $approval->id }} · {{ $approval->action }} · {{ $approval->status }} · tahap {{ $approval->current_step + 1 }}</span>
+                                        <span>#{{ $approval->id }} · {{ $approval->action === 'cycle.reopen' ? 'Pembukaan kembali' : 'Closing' }} · {{ $approval->status }}@if($approval->status === 'pending') · {{ $approval->currentStepLabel() }}@endif</span>
                                         @if($approval->can_decide ?? false)
                                             <span class="flex gap-2">
                                                 <button type="button" wire:click="decideCycleApproval({{ $approval->id }}, true)" class="border rounded px-3 py-1">Setujui</button>
