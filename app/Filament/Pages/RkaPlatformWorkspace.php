@@ -104,6 +104,8 @@ class RkaPlatformWorkspace extends Page
     public string $lineCategory = 'operational';
     public string $lineAmount = '';
     public array $linePeriods = [];
+    public string $lineActivityMode = 'none';
+    public array $lineActivityMonths = [];
     public ?int $lineUnitId = null;
     #[Locked]
     public ?int $editBudgetDraftId = null;
@@ -810,6 +812,7 @@ class RkaPlatformWorkspace extends Page
             'lineGroup' => $this->lineGroup, 'lineSubgroup' => $this->lineSubgroup, 'lineMeasure' => $this->lineMeasure,
             'lineCalculationMode' => $this->lineCalculationMode, 'lineAmount' => $this->lineAmount,
             'lineQuantity' => $this->lineQuantity, 'lineUnitPrice' => $this->lineUnitPrice, 'linePeriods' => $this->linePeriods,
+            'lineActivityMode'=>$this->lineActivityMode,'lineActivityMonths'=>$this->lineActivityMonths,
         ];
         $editing = $this->editBudgetDraftId !== null;
         if ($editing) {
@@ -817,7 +820,7 @@ class RkaPlatformWorkspace extends Page
             $this->cancelBudgetDraftEdit();
         } else {
             $service->create($cycle, (int) auth()->id(), $input);
-            $this->reset('lineName', 'lineAmount', 'linePeriods', 'lineAccountCode', 'lineQuantity', 'lineUnitPrice');
+            $this->reset('lineName', 'lineAmount', 'linePeriods', 'lineActivityMode', 'lineActivityMonths', 'lineAccountCode', 'lineQuantity', 'lineUnitPrice');
         }
         // Finance refreshes the draft reconciliation; unit submissions stay draft until finance approval.
         if ($finance) $this->prepareFinancialDraft();
@@ -843,13 +846,17 @@ class RkaPlatformWorkspace extends Page
         $this->lineUnitPrice = $detail['unit_price'];
         $this->lineAmount = $line->amount;
         $this->linePeriods = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycle, $line->period_amounts, $line->amount) ?? ($line->period_amounts ?? []);
+        $raw = $line->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY] ?? null;
+        $this->lineActivityMode = $raw === null ? 'none' : 'explicit';
+        $this->lineActivityMonths = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycle,$raw) ?? [];
+
         $this->resetValidation();
         $this->dispatch('rka-budget-draft-editing');
     }
 
     public function cancelBudgetDraftEdit(): void
     {
-        $this->reset('editBudgetDraftId','editBudgetDraftHash','lineName','lineCategory','lineUnitId','lineAmount','linePeriods',
+        $this->reset('editBudgetDraftId','editBudgetDraftHash','lineName','lineCategory','lineUnitId','lineAmount','linePeriods','lineActivityMode','lineActivityMonths',
             'lineAccountCode','lineGroup','lineSubgroup','lineMeasure','lineCalculationMode','lineQuantity','lineUnitPrice');
         $this->resetValidation();
     }

@@ -44,6 +44,7 @@ class BookExportService
         if ($format === 'pdf') {
             if (!class_exists(Dompdf::class)) throw new RuntimeException('PDF renderer tidak tersedia.');
             $groups = app(BudgetAppendix::class)->printGroups($snapshot);
+            $groups = array_merge($groups,app(ProgramTimeline::class)->printGroups($snapshot));
             $pdf = $this->renderPdf($this->html($snapshot, (bool)$groups), 'a4', 'portrait');
             if ($groups) {
                 $bytes = $this->combineAppendix($pdf->output(), $groups, $snapshot);
@@ -129,9 +130,9 @@ class BookExportService
                     'th,td{padding:4px 5px;border:1px solid #ccd4df;text-align:left;vertical-align:middle;overflow-wrap:break-word}'.
                     'th{background:#e6edf4}thead{display:table-header-group}tr{page-break-inside:avoid}'.
                     '.money{text-align:right;font-size:8pt}.subtotal td{font-weight:bold;background:#f2f5f8}.small{font-size:9pt;color:#475569}'.
-                    '</style></head><body><h1>Lampiran · Rincian anggaran</h1><p>'.$this->esc($group['title']).'</p>'.
-                    '<p class="small">Mata uang: '.$this->esc($snapshot['currency'] ?? '').' · '.
-                    'Nomor baris sama pada rincian dan matriks bulanan. Subtotal tidak dijumlahkan lagi. Sel kosong berarti data belum tersedia/valid.</p>';
+                    '</style></head><body><h1>'.$this->esc($group['heading'] ?? 'Lampiran · Rincian anggaran').'</h1><p>'.$this->esc($group['title']).'</p>'.
+                    '<p class="small">'.$this->esc($group['notice'] ?? ('Mata uang: '.($snapshot['currency'] ?? '').' · '.
+                    'Nomor baris sama pada rincian dan matriks bulanan. Subtotal tidak dijumlahkan lagi. Sel kosong berarti data belum tersedia/valid.')).'</p>';
                 foreach ($tables as $index => $table) {
                     $small = count($table['rows']) <= 10;
                     $html .= '<div'.($small ? ' style="page-break-inside:avoid"' :
@@ -266,6 +267,7 @@ class BookExportService
                 $html .= '<p>'.$this->esc($this->sectionTitle($snapshot, $section, $i)).'</p>';
             }
             if ($timeline) $html .= '<p>Lampiran · Rencana bulanan</p>';
+            if (app(ProgramTimeline::class)->table($snapshot)) $html .= '<p>Lampiran · Timeline program kerja</p>';
             if ($appendix) $html .= '<p>Lampiran · Rincian anggaran dan matriks bulanan (landscape)</p>';
             $html .= '</div><div class="new-body">';
         }
@@ -427,6 +429,28 @@ class BookExportService
                 $schedule->getColumnDimension('F')->setWidth(65);
                 $schedule->getStyle('F1')->getAlignment()->setWrapText(true);
                 $schedule->getRowDimension(1)->setRowHeight(75);
+            }
+            if ($program = app(ProgramTimeline::class)->table($snapshot)) {
+                $schedule = $book->createSheet();
+                $schedule->setTitle('Timeline Kegiatan');
+                $this->fill($schedule,$program,[]);
+                $last = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($program['headers']));
+                $schedule->getColumnDimension('A')->setWidth(30);
+                $schedule->getColumnDimension('B')->setWidth(18);
+                $schedule->getColumnDimension('C')->setWidth(15);
+                $schedule->getColumnDimension('D')->setWidth(48);
+                $schedule->getColumnDimension('E')->setWidth(25);
+                foreach (range(6,count($program['headers'])) as $column) {
+                    $schedule->getColumnDimension(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($column))->setWidth(12);
+                }
+                $end = count($program['rows'])+1;
+                $schedule->getStyle('D2:E'.$end)->getAlignment()->setWrapText(true);
+                $schedule->getStyle('F2:'.$last.$end)->getAlignment()->setHorizontal('center');
+                $schedule->getComment('E1')->getText()->createTextRun($program['notice']);
+                $schedule->freezePane('F2');
+                $schedule->getPageSetup()->setOrientation(\PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::ORIENTATION_LANDSCAPE)
+                    ->setPaperSize(\PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::PAPERSIZE_A3)
+                    ->setFitToWidth(1)->setFitToHeight(0)->setRowsToRepeatAtTopByStartAndEnd(1,1);
             }
             if ($detail = app(BudgetAppendix::class)->table($snapshot)) {
                 $appendix = $book->createSheet();
@@ -597,6 +621,7 @@ class BookExportService
     {
         $modern = $this->modern($snapshot);
         $appendix = app(BudgetAppendix::class)->printGroups($snapshot);
+        $appendix = array_merge($appendix,app(ProgramTimeline::class)->printGroups($snapshot));
         $timeline = $appendix ? null : $this->blocks()->timeline($snapshot);
         $xml = '';
         if ($modern) {
@@ -628,6 +653,7 @@ class BookExportService
                 $xml .= $this->wordParagraph($this->sectionTitle($snapshot, $section, $i));
             }
             if ($timeline) $xml .= $this->wordParagraph('Lampiran · Rencana bulanan');
+            if (app(ProgramTimeline::class)->table($snapshot)) $xml .= $this->wordParagraph('Lampiran · Timeline program kerja');
             if ($appendix) $xml .= $this->wordParagraph('Lampiran · Rincian anggaran dan matriks bulanan (landscape)');
             $xml .= '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
         }
@@ -664,9 +690,9 @@ class BookExportService
         if ($appendix) {
             $xml .= '<w:p><w:pPr><w:sectPr>'.$footer.'<w:type w:val="nextPage"/>'.$portrait.'</w:sectPr></w:pPr></w:p>';
             foreach ($appendix as $index => $group) {
-                $xml .= $this->wordParagraph('Lampiran · Rincian anggaran — '.$group['title'],
+                $xml .= $this->wordParagraph(($group['heading'] ?? 'Lampiran · Rincian anggaran').' — '.$group['title'],
                     '<w:pStyle w:val="Heading1"/>'.($index ? '<w:pageBreakBefore/>' : ''));
-                $xml .= $this->wordParagraph('Mata uang: '.($snapshot['currency'] ?? '').'. Nomor baris sama pada rincian dan matriks bulanan. Subtotal tidak dijumlahkan lagi. Sel kosong berarti data belum tersedia/valid.');
+                $xml .= $this->wordParagraph($group['notice'] ?? ('Mata uang: '.($snapshot['currency'] ?? '').'. Nomor baris sama pada rincian dan matriks bulanan. Subtotal tidak dijumlahkan lagi. Sel kosong berarti data belum tersedia/valid.'));
                 foreach ($group['tables'] as $i => $table) {
                     $xml .= $this->wordParagraph($group['title'].' · '.$table['title'], '<w:pStyle w:val="Heading2"/>'.($i && count($table['rows']) > 20 ? '<w:pageBreakBefore/>' : ''));
                     $xml .= $this->wordTable($table + ['context'=>$group['title'].' · '.$table['title']]);

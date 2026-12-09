@@ -166,6 +166,7 @@ class BrowserTestSeeder extends Seeder
         foreach ([['INCOME','Pendapatan uji','1000.00','2037-02'],['EXPENSE','Kegiatan uji','250.50','2037-01']] as [$category,$name,$amount,$month]) {
             BudgetLine::create(['organization_id'=>$planOrg->id,'cycle_id'=>$planCycle->id,'unit_id'=>$planUnit->id,
                 'category'=>$category,'name'=>$name,'amount'=>$amount,'status'=>'approved','period_amounts'=>[$month=>$amount],
+                'metadata'=>$category==='EXPENSE' ? ['activity_months'=>['2037-03','2037-07']] : null,
                 'created_by'=>$planOwner->id,'approved_by'=>$planReviewer->id,'approved_at'=>now()]);
         }
         $planTemplate = \App\Models\RkaPlatform\BookTemplate::create(['organization_id'=>$planOrg->id,'name'=>'Template Perencanaan Uji',

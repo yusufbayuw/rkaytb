@@ -61,8 +61,30 @@
                 @endforeach
             </div>
         </details>
+        <details wire:ignore.self class="rounded-lg border p-3 dark:border-gray-600">
+            <summary class="cursor-pointer text-sm font-medium">Jadwal pelaksanaan kegiatan (opsional)</summary>
+            <p class="mt-2 text-xs text-gray-500">Waktu pelaksanaan berbeda dari waktu pembayaran. Tidak wajib untuk rincian yang bukan kegiatan.</p>
+            <label class="block mt-2 text-sm">Jadwal kegiatan
+                <select aria-label="Jadwal kegiatan" wire:model.live="lineActivityMode" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                    <option value="none">Tidak ditetapkan</option>
+                    <option value="budget">Salin bulan alokasi anggaran saat simpan</option>
+                    <option value="explicit">Pilih bulan pelaksanaan</option>
+                </select>
+            </label>
+            @if($lineActivityMode === 'explicit')
+                <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                    @foreach($planMonths as $month => $label)
+                        <label class="flex items-center gap-2 text-xs">
+                            <input type="checkbox" wire:model="lineActivityMonths" value="{{ $month }}" aria-label="Kegiatan {{ $month }}" /> {{ $label }}
+                        </label>
+                    @endforeach
+                </div>
+            @elseif($lineActivityMode === 'budget')
+                <p class="mt-2 text-xs text-gray-500">Bulan dengan alokasi positif disalin saat simpan. Perubahan pembayaran berikutnya tidak otomatis memindahkan kegiatan.</p>
+            @endif
+        </details>
     @endif
-    @foreach(['lineName','lineCategory','lineAmount','lineQuantity','lineUnitPrice','lineCalculationMode','lineAccountCode','lineGroup','lineSubgroup','lineMeasure','lineUnitId','linePeriods','total','cycle','budgetDraft'] as $field)
+    @foreach(['lineName','lineCategory','lineAmount','lineQuantity','lineUnitPrice','lineCalculationMode','lineAccountCode','lineGroup','lineSubgroup','lineMeasure','lineUnitId','linePeriods','lineActivityMode','lineActivityMonths','total','cycle','budgetDraft'] as $field)
         @error($field) <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
     @endforeach
     <div class="flex flex-wrap items-center gap-2">

@@ -404,7 +404,13 @@
                             <p class="text-xs text-gray-500">Maksimal 30 hasil terbaru</p>
                             @forelse($unitBudgets as $line)
                                 <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <p class="text-sm">{{ $line->name }} · {{ \App\Support\RkaDecimal::display($line->amount) }} · {{ $line->status === 'approved' ? 'Disetujui' : 'Draf' }}</p>
+                                    <div class="min-w-0">
+                                        <p class="text-sm">{{ $line->name }} · {{ \App\Support\RkaDecimal::display($line->amount) }} · {{ $line->status === 'approved' ? 'Disetujui' : 'Draf' }}</p>
+                                        @if($cycleCurrent && array_key_exists(\App\Services\RkaPlatform\BudgetActivityPlan::KEY,$line->metadata ?? []))
+                                            @php $activity = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycleCurrent,$line->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY]); @endphp
+                                            <p class="text-xs">Pelaksanaan: {{ $activity ? implode(', ',$activity) : 'Jadwal tidak valid' }}</p>
+                                        @endif
+                                    </div>
                                     @if($line->status === 'draft' && $cycleCurrent?->status === 'draft' && $budgetCategories)
                                         <x-filament::button type="button" color="gray" size="sm" wire:click="beginBudgetDraftEdit({{ $line->id }})">Koreksi draf</x-filament::button>
                                     @endif
@@ -596,6 +602,10 @@
                                                 @default {{ $budget->status }}
                                             @endswitch
                                         </p>
+                                        @if($cycleCurrent && array_key_exists(\App\Services\RkaPlatform\BudgetActivityPlan::KEY,$budget->metadata ?? []))
+                                            @php $activity = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycleCurrent,$budget->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY]); @endphp
+                                            <p class="text-xs">Pelaksanaan: {{ $activity ? implode(', ',$activity) : 'Jadwal tidak valid' }}</p>
+                                        @endif
                                         @if($cycleCurrent && $budget->period_amounts)
                                             @php $plan = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycleCurrent, $budget->period_amounts, $budget->amount); @endphp
                                             <details class="text-xs">
