@@ -974,6 +974,21 @@ test('planning book reviews approved budget without closing or journal data', as
     await expect(additionalPanel.getByRole('textbox', { name: 'Referensi arus tambahan 2', exact: true })).toHaveValue('Utang awal uji');
     await cashPanel.screenshot({ path: info.outputPath('planning-cash-settings.png') });
     await cashSummary.click();
+    // Standard path requires neither a selected template nor a manually typed title.
+    const standard = page.locator('[aria-label="Buku RKA standar"]');
+    const openStandard = standard.getByRole('button', { name: 'Buka atau buat draf standar', exact: true });
+    await expect(openStandard).toBeVisible();
+    await openStandard.click();
+    const standardWorkspace = page.locator('#rka-book-workflow');
+    const standardDraft = standardWorkspace.getByRole('button', { name: 'Buku RKA 2037 · Perencanaan · Draf', exact: true });
+    await expect(standardDraft).toHaveCount(1);
+    await expect(standardWorkspace.getByRole('button', { name: 'Pendahuluan dan arah kebijakan', exact: true })).toBeVisible();
+    await expect(standardWorkspace.getByRole('button', { name: 'Validasi Anggaran Perencanaan', exact: true })).toBeVisible();
+    await openStandard.click();
+    await expect(standardDraft).toHaveCount(1);
+    await expect(standardWorkspace.getByRole('link', { name: 'Unduh draf PDF', exact: true })).toBeVisible();
+    await standard.screenshot({ path: info.outputPath('standard-book-entry.png') });
+    // Existing custom template path remains available and independently testable.
     const template = page.locator('summary').filter({ hasText: /^Template Buku RKA Dinamis$/ });
     await template.click();
     const form = template.locator('..').locator('form').filter({ has: page.getByRole('heading', { name: 'Buku RKA dari Template', exact: true }) });
@@ -996,6 +1011,7 @@ test('planning book reviews approved budget without closing or journal data', as
     await switchUser(page, 'plan-reviewer@example.test');
     await page.goto('/admin/rka-platform-workspace');
     await expect(page.getByRole('combobox', { name: 'Siklus RKA' }).locator('option:checked')).toHaveText('RKA Perencanaan Uji — 2037');
+    await expect(page.getByRole('button', { name: 'Buka atau buat draf standar', exact: true })).toHaveCount(0);
     await workspace.getByRole('button', { name: title + ' · Perencanaan · Draf', exact: true }).click();
     await workspace.getByRole('button', { name: 'Rekap Anggaran Organisasi', exact: true }).click();
     await expect(workspace.getByText('Surplus/(Defisit) sebelum investasi', { exact: true })).toBeVisible();

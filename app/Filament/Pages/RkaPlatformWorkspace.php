@@ -5,7 +5,7 @@ namespace App\Filament\Pages;
 use App\Models\User;
 use App\Models\RkaPlatform\{
     Organization, Membership, Unit, Cycle, BudgetLine, SharedPool, Question,
-    QuestionInstance, Invitation, Answer, Synthesis, BookTemplate, Book, BookSection,
+    QuestionInstance, Invitation, Answer, Synthesis, BookTemplate, Book,
     JournalBatch, NarrativeConflict, ApprovalPolicy, ApprovalRequest, BudgetRevision, SharedPoolRevision
 };
 use App\Services\RkaPlatform\{
@@ -1495,54 +1495,27 @@ class RkaPlatformWorkspace extends Page
     public function createBook(): void
     {
         $this->access()->requireRole($this->orgId(), (int)auth()->id(), ['owner','admin','editor']);
-        $cycle = $this->cycle();
         $this->validate(['newTemplateId' => 'required|integer', 'bookTitle' => 'required|max:160', 'bookKind' => 'required|in:planning,closing']);
-        if ($this->bookKind === 'planning' && $cycle->status !== 'draft') {
-            throw ValidationException::withMessages(['book' => 'Pilih siklus terbuka untuk RKA perencanaan.']);
-        }
-        $template = BookTemplate::query()->where('organization_id', $this->orgId())
-            ->where('active', true)->findOrFail($this->newTemplateId);
-        $book = DB::transaction(function () use ($cycle, $template) {
-            $book = Book::create([
-                'organization_id' => $this->orgId(), 'cycle_id' => $cycle->id,
-                'template_id' => $template->id, 'title' => $this->bookTitle, 'kind' => $this->bookKind,
-            ]);
-            $sections = $template->sections;
-            if ($book->kind === 'planning') {
-                // Use the same template, but never label planning figures as actuals or closing.
-                $titles = ['consolidated'=>'Rekap Anggaran Organisasi', 'unit_budget'=>'Ringkasan Anggaran per Unit',
-                    'unit_kpi'=>'Ringkasan Anggaran per Unit', 'shared_cost'=>'Sharing Budget', 'reconciliation'=>'Validasi Anggaran Perencanaan'];
-                foreach ($sections as &$section) {
-                    $type = $section['block_type'] ?? 'narrative';
-                    if (isset($titles[$type])) $section['title'] = $titles[$type];
-                    if ($type === 'unit_kpi') $section['block_type'] = 'unit_budget';
-                }
-                unset($section);
-                $usedCodes = array_column($sections, 'code');
-                foreach (['consolidated','unit_budget','shared_cost'] as $type) {
-                    if (in_array($type, array_column($sections, 'block_type'), true)) continue;
-                    $code = 'plan_'.$type;
-                    while (in_array($code, $usedCodes, true)) $code .= '_';
-                    $usedCodes[] = $code;
-                    $sections[] = ['code'=>$code, 'title'=>$titles[$type], 'block_type'=>$type, 'required'=>true];
-                }
-            }
-            foreach ($sections as $i => $section) {
-                BookSection::create([
-                    'book_id' => $book->id, 'code' => $section['code'],
-                    'title' => $section['title'], 'position' => $i,
-                    'block_type' => ($section['block_type'] ?? 'narrative') === 'unit_kpi'
-                        ? 'unit_budget' : ($section['block_type'] ?? 'narrative'),
-                    'status' => ($section['block_type'] ?? 'narrative') === 'narrative' ? 'draft' : 'review',
-                    'required' => (bool)($section['required'] ?? false),
-                ]);
-            }
-            $this->audit()->record($this->orgId(), (int)auth()->id(), 'book.created', 'book', $book->id);
-            return $book;
-        });
-        $this->bookId = $book->id;
+        $book = app(\App\Services\RkaPlatform\BookDraftFactory::class)->fromTemplate(
+            $this->cycle(),(int)auth()->id(),$this->newTemplateId,$this->bookTitle,$this->bookKind);
+        $this->openCreatedBook($book);
         $this->bookTitle = '';
         \Filament\Notifications\Notification::make()->success()->title('Draft buku dibuat.')->send();
+    }
+
+    public function createStandardPlanningBook(): void
+    {
+        $book = app(\App\Services\RkaPlatform\BookDraftFactory::class)->standard($this->cycle(),(int)auth()->id());
+        $this->openCreatedBook($book);
+        \Filament\Notifications\Notification::make()->success()->title('Draf Buku RKA standar siap dibuka.')->send();
+    }
+
+    private function openCreatedBook(Book $book): void
+    {
+        $this->bookId = $book->id;
+        $this->sectionId = null;
+        $this->sectionContent = '';
+        $this->resetValidation();
     }
 
     public function selectBook(int $id): void
@@ -1635,7 +1608,7 @@ class RkaPlatformWorkspace extends Page
         $data['users'] = User::whereIn('id', $memberIds)->orderBy('name')->get(['id','name','email']);
         $data['cycles'] = Cycle::where('organization_id', $orgId)->orderByDesc('year')->get();
         $data['questions'] = Question::where('organization_id', $orgId)->where('active', true)->orderBy('code')->get();
-        $data['templates'] = BookTemplate::where('organization_id', $orgId)->orderBy('name')->get();
+        $data['templates'] = BookTemplate::where('organization_id', $orgId)->where('active',true)->orderBy('name')->get();
         $data['batches'] = $data['isFinance'] ? JournalBatch::where('organization_id', $orgId)->latest()->limit(12)->get() : collect();
         if ($this->cycleId) {
             $cycle = $this->cycle();

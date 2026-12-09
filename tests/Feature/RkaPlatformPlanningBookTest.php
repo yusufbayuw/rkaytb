@@ -1046,4 +1046,107 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame($frozen,$published->fresh()->snapshot);
     }
 
+
+    public function test_standard_book_is_one_click_tenant_scoped_and_reuses_drafts_without_overwriting_custom_templates(): void
+    {
+        $f=$this->fixture(true,true);
+        extract($f);
+        $factory=app(\App\Services\RkaPlatform\BookDraftFactory::class);
+        $svc=app(BookPublishingService::class);
+        $report=app(PlanningBookReport::class);
+        // A real user may already have a custom template with the same name.
+        $template->update(['name'=>'Buku RKA Standar']);
+        $custom=$template->fresh()->sections;
+        $foreign=Organization::create(['name'=>'Foreign','slug'=>'foreign-standard']);
+        $foreignTemplate=BookTemplate::create(['organization_id'=>$foreign->id,'name'=>'Buku RKA Standar','sections'=>$custom]);
+        $this->invalid(fn()=>$factory->standard($cycle,$users['reviewer']->id),AuthorizationException::class);
+        $this->invalid(fn()=>$factory->standard($cycle,$users['finance']->id),AuthorizationException::class);
+        $this->invalid(fn()=>$factory->standard($cycle,User::factory()->create()->id),AuthorizationException::class);
+        Livewire::actingAs($users['unit_manager'])->test(RkaPlatformWorkspace::class)
+            ->assertDontSee('Buka atau buat draf standar')->call('createStandardPlanningBook')->assertForbidden();
+        $page=Livewire::actingAs($users['editor'])->test(RkaPlatformWorkspace::class)
+            ->assertSee('Buka atau buat draf standar')->call('createStandardPlanningBook')->assertHasNoErrors()
+            ->assertSee('Buku RKA 2037')->assertSee('Pendahuluan dan arah kebijakan')
+            ->assertSee('Rekap Anggaran Organisasi')->assertSee('Ringkasan Anggaran per Unit')
+            ->assertSee('Sharing Budget')->assertSee('Validasi Anggaran Perencanaan');
+        $book=Book::findOrFail($page->get('bookId'));
+        $this->assertSame('planning',$book->kind);
+        $this->assertSame('draft',$book->status);
+        $this->assertSame('Buku RKA 2037',$book->title);
+        $this->assertNotSame($template->id,$book->template_id);
+        $this->assertSame(['narrative','consolidated','unit_budget','shared_cost','reconciliation'],$book->sections()->pluck('block_type')->all());
+        $this->assertSame(['draft','review','review','review','review'],$book->sections()->pluck('status')->all());
+        $this->assertSame($custom,$template->fresh()->sections);
+        $this->assertSame($custom,$foreignTemplate->fresh()->sections);
+        $this->assertSame(2,BookTemplate::where('organization_id',$org->id)->count());
+        $intro=$book->sections()->where('code','intro')->sole();
+        $page->call('selectSection',$intro->id)->set('sectionContent','Arah kebijakan dari penyusun.')
+            ->call('saveSection')->assertHasNoErrors();
+        $events=DB::table('rka_audit_events')->count();
+        $page->call('createStandardPlanningBook')->assertHasNoErrors()->assertSet('bookId',$book->id)
+            ->assertSet('sectionId',null)->assertSet('sectionContent','');
+        $this->assertSame($book->id,$factory->standard($cycle,$users['owner']->id)->id);
+        $this->assertSame($events,DB::table('rka_audit_events')->count());
+        $this->assertSame('Arah kebijakan dari penyusun.',$intro->fresh()->content);
+        $this->assertSame(1,Book::where('cycle_id',$cycle->id)->count());
+        // Existing valid data is assembled without the user creating individual tables.
+        $lines[0]->update(['period_amounts'=>['2037-03'=>'1000.00']]);
+        $lines[2]->update(['metadata'=>['activity_months'=>['2037-07']]]);
+        app(\App\Services\RkaPlatform\PlanningCashProjection::class)->save($cycle,$users['finance']->id,true,'100','Saldo uji','GRANT');
+        $draft=app(\App\Services\RkaPlatform\PlanningBookDraft::class)->capture($book,$users['editor']->id);
+        $this->assertTrue($draft['is_draft']);
+        $this->assertSame('available',$draft['financial_report']['cash_projection']['status']);
+        $this->assertSame(1,$draft['financial_report']['program_timeline']['counts']['scheduled']);
+        $this->assertNull($book->fresh()->snapshot);
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        config()->set('rka_platform.enable_official_publication',true);
+        $published=$svc->publish($book,$users['publisher']->id,$expected)->fresh();
+        $snapshot=$published->snapshot;
+        $pdf=$this->bytes($published,'pdf');
+        $this->assertStringStartsWith('%PDF-',$pdf);
+        if (getenv('RKA_EXPORT_QA')==='1') {
+            $directory=base_path('.tools/export-qa');
+            if (!is_dir($directory)) mkdir($directory,0775,true);
+            file_put_contents($directory.'/standard-book.pdf',$pdf);
+        }
+        $path=tempnam(sys_get_temp_dir(),'standard-rka-');
+        try {
+            file_put_contents($path,$this->bytes($published,'docx'));
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($path)===true);
+            $xml=$zip->getFromName('word/document.xml');
+            foreach (['Pendahuluan dan arah kebijakan','Arah kebijakan dari penyusun.','Rekap Anggaran Organisasi',
+                'Ringkasan Anggaran per Unit','Sharing Budget','Validasi Anggaran Perencanaan','Proyeksi kas bulanan berbasis anggaran',
+                'Lampiran · Timeline program kerja','Lampiran · Rincian anggaran','Market Day'] as $needle) $this->assertStringContainsString($needle,$xml);
+            $this->assertNotFalse($zip->getFromName('word/media/kpi-chart.png'));
+            $this->assertTrue((new \DOMDocument())->loadXML($xml));
+            $zip->close();
+            file_put_contents($path,$this->bytes($published,'xlsx'));
+            $reader=new Xlsx();
+            $reader->setIncludeCharts(true);
+            $xlsx=$reader->load($path);
+            foreach (['Proyeksi Kas','Timeline Kegiatan','Rincian Anggaran'] as $sheet) $this->assertNotNull($xlsx->getSheetByName($sheet));
+            $this->assertGreaterThan(0,array_sum(array_map(fn ($sheet)=>count($sheet->getChartCollection()),$xlsx->getAllSheets())));
+            $xlsx->disconnectWorksheets();
+        } finally { unlink($path); }
+
+        // Opening the next draft never overwrites an already published book.
+        $next=$factory->standard($cycle,$users['editor']->id);
+        $this->assertNotSame($published->id,$next->id);
+        $this->assertSame($published->template_id,$next->template_id);
+        $this->assertSame($snapshot,$published->fresh()->snapshot);
+        $this->assertNull($next->sections()->where('code','intro')->sole()->content);
+        $this->assertSame(2,BookTemplate::where('organization_id',$org->id)->count());
+        $newCycle=Cycle::create(['organization_id'=>$org->id,'name'=>'RKA 2038','year'=>2038,
+            'starts_on'=>'2038-01-01','ends_on'=>'2038-12-31']);
+        $new=$factory->standard($newCycle,$users['editor']->id);
+        $this->assertSame('Buku RKA 2038',$new->title);
+        $this->assertSame($newCycle->id,$new->cycle_id);
+        $this->assertSame($published->template_id,$new->template_id);
+        $cycle->update(['status'=>'closed']);
+        $this->invalid(fn()=>$factory->standard($cycle,$users['editor']->id));
+        Livewire::actingAs($users['publisher'])->test(RkaPlatformWorkspace::class)
+            ->assertDontSee('Buka atau buat draf standar')->call('createStandardPlanningBook')->assertForbidden();
+    }
+
 }
