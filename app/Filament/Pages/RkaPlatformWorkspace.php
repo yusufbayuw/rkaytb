@@ -712,12 +712,20 @@ class RkaPlatformWorkspace extends Page
             ->where('cycle_id', $this->cycle()->id)->findOrFail($id);
         $this->access()->requireReadInstance($instance, (int)auth()->id());
         $this->instanceId = $id;
+        $this->reset('answerEvidenceFile','inviteUserId');
+        $this->resetValidation();
         $this->answerRevision = (int)(Answer::query()->where('instance_id', $id)
             ->where('author_id', auth()->id())->max('revision') ?? 0);
         $this->answerText = (string)(Answer::query()->where('instance_id', $id)
             ->where('author_id', auth()->id())->orderByDesc('revision')->value('content') ?? '');
+        $this->refreshSynthesisDraft();
+        $this->dispatch('rka-question-focused');
+    }
+
+    public function refreshSynthesisDraft(): void
+    {
         $draft = app(\App\Services\RkaPlatform\SynthesisDraftService::class)
-            ->prepare($instance, (int) auth()->id());
+            ->prepare($this->instance(),(int)auth()->id());
         $this->synthesisAnswerIds = $draft['answer_ids'];
         $this->synthesisText = $draft['content'];
     }
@@ -731,8 +739,11 @@ class RkaPlatformWorkspace extends Page
 
     public function acceptInvite(int $id): void
     {
-        $invite = Invitation::query()->where('organization_id', $this->orgId())->findOrFail($id);
-        app(ContributionService::class)->accept($invite, (int)auth()->id());
+        $invite = Invitation::query()->where('organization_id',$this->orgId())
+            ->whereHas('instance',fn ($q)=>$q->where('organization_id',$this->orgId())
+                ->where('cycle_id',$this->cycle()->id))->findOrFail($id);
+        app(ContributionService::class)->accept($invite,(int)auth()->id());
+        $this->selectInstance($invite->instance_id);
         \Filament\Notifications\Notification::make()->success()->title('Undangan diterima.')->send();
     }
 
@@ -770,6 +781,7 @@ class RkaPlatformWorkspace extends Page
             $this->instance(), (int)auth()->id(), $this->answerText, $this->answerRevision
         );
         $this->answerRevision = $answer->revision;
+        if ($this->synthesisText === '' && !$this->synthesisAnswerIds) $this->refreshSynthesisDraft();
         \Filament\Notifications\Notification::make()->success()->title('Jawaban disimpan dengan revisi baru.')->send();
     }
 
@@ -784,7 +796,7 @@ class RkaPlatformWorkspace extends Page
 
     public function verifySynthesis(int $id): void
     {
-        $synthesis = Synthesis::query()->where('organization_id', $this->orgId())->findOrFail($id);
+        $synthesis = $this->instance()->syntheses()->where('organization_id',$this->orgId())->findOrFail($id);
         app(ContributionService::class)->verify($synthesis, (int)auth()->id());
         \Filament\Notifications\Notification::make()->success()->title('Sintesis diverifikasi.')->send();
     }
@@ -1856,6 +1868,7 @@ class RkaPlatformWorkspace extends Page
         }
         if ($this->instanceId) {
             $instance = $this->instance();
+            $data['selectedInstance'] = $instance;
             $data['invitations'] = $instance->invitations()->where(function ($q) {
                 if ($this->access()->hasRole($this->orgId(), (int)auth()->id(), ['owner','admin']) ||
                     $this->instance()->owner_user_id === (int)auth()->id()) return;

@@ -9,6 +9,14 @@ class SynthesisDraftService
 {
     public function __construct(private TenantAccess $access) {}
 
+    /** A selected source must still be the latest answer revision by that author. */
+    public static function sourcesCurrent(mixed $sources, array $latestIds): bool
+    {
+        return is_array($sources) && array_is_list($sources) && $sources !== [] &&
+            count(array_unique($sources,SORT_REGULAR)) === count($sources) &&
+            collect($sources)->every(fn ($id) => is_int($id) && in_array($id,$latestIds,true));
+    }
+
     public function prepare(QuestionInstance $instance, int $actor): array
     {
         $this->access->requireReadInstance($instance, $actor);

@@ -1101,6 +1101,48 @@ test('planning book reviews approved budget without closing or journal data', as
     await expect(workspace.getByRole('button', { name: 'Terbitkan RKA Perencanaan', exact: true })).toHaveCount(0);
 });
 
+test('narrative handoff goes from invitation to verified synthesis without administrator account', async ({ page }, info) => {
+    test.setTimeout(120000);
+    const suffix = info.project.name + '-' + info.retry;
+    const prompt = 'Kontribusi ' + suffix + ': jelaskan rencana kegiatan, sasaran, jadwal pelaksanaan, dan sumber data yang dapat diperiksa. Akhir pertanyaan lengkap.';
+    const work = page.locator('#rka-question-work');
+    const tasks = page.locator('#rka-my-tasks');
+    const task = (title) => tasks.getByText(title, { exact: true }).locator('../..').filter({ hasText: 'Kontribusi ' + suffix + ':' });
+    const answer = 'Rencana program dari kontributor ' + suffix;
+    const synthesis = 'Narasi terverifikasi ' + suffix;
+    await login(page, 'narrative-contributor@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    await task('Tanggapi undangan kontribusi').getByRole('button', { name: 'Terima undangan', exact: true }).click();
+    await expect(work).toBeFocused();
+    await expect(work.getByLabel('Pertanyaan terpilih', { exact: true })).toHaveText(prompt);
+    await expect(work.getByRole('button', { name: 'Ajukan Sintesis', exact: true })).toHaveCount(0);
+    await work.getByPlaceholder('Berikan jawaban berdasarkan fakta dan sumber.').fill(answer);
+    await work.getByRole('button', { name: 'Kirim Jawaban', exact: true }).click();
+    await expect(work.getByText('Jawaban saya (revisi 1)', { exact: true })).toBeVisible();
+    await expect(task('Isi jawaban yang ditugaskan')).toHaveCount(0);
+    await switchUser(page, 'narrative-owner@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    await task('Tinjau draf sintesis').getByRole('button', { name: 'Buka tugas', exact: true }).click();
+    await expect(work).toBeFocused();
+    await expect(work.getByLabel('Pertanyaan terpilih', { exact: true })).toHaveText(prompt);
+    await expect(work.locator('#rka-synthesis-text')).toHaveValue(new RegExp(answer));
+    await work.locator('#rka-synthesis-text').fill(synthesis);
+    await work.getByRole('button', { name: 'Ajukan Sintesis', exact: true }).click();
+    await expect(work.getByText(synthesis, { exact: true })).toBeVisible();
+    await expect(task('Tinjau draf sintesis')).toHaveCount(0);
+    await switchUser(page, 'narrative-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    await task('Periksa sintesis narasi').getByRole('button', { name: 'Buka tugas', exact: true }).click();
+    await expect(work).toBeFocused();
+    await expect(work.getByText(synthesis, { exact: true })).toBeVisible();
+    await expect(work.getByRole('button', { name: 'Ajukan Sintesis', exact: true })).toHaveCount(0);
+    await work.getByRole('button', { name: 'Verifikasi (jika berwenang)', exact: true }).click();
+    await expect(work.getByText('verified', { exact: true })).toBeVisible();
+    await expect(task('Periksa sintesis narasi')).toHaveCount(0);
+    await expect(work.getByRole('button', { name: 'Verifikasi (jika berwenang)', exact: true })).toHaveCount(0);
+    await work.screenshot({ path: info.outputPath('narrative-handoff-verified.png') });
+});
+
 test('finance sees global salary but other category rows remain scoped and read only', async ({ page }) => {
     await login(page, 'finance@example.test');
     await rkaCategory(page, 'Gaji');

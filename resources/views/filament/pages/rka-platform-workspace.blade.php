@@ -290,9 +290,16 @@
                             @endforelse
                         </div>
                     </div>
-                    <div class="lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <div id="rka-question-work" tabindex="-1" x-data x-on:rka-question-focused.window="
+                        $nextTick(() => { $el.focus({ preventScroll: true }); $el.scrollIntoView({ block: 'start' }); });
+                    " class="min-w-0 lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         @if($instanceId)
                             <h3 class="font-semibold">Jawaban dan Sintesis</h3>
+                            <p class="mt-3 font-medium whitespace-pre-wrap break-words" aria-label="Pertanyaan terpilih">{{ $selectedInstance->prompt_snapshot }}</p>
+                            <p class="text-xs text-gray-500 mt-1">{{ $selectedInstance->status === 'verified' ? 'Terverifikasi' : ($selectedInstance->status === 'open' ? 'Terbuka' : 'Ditutup') }} · #{{ $selectedInstance->id }}</p>
+                            @foreach(['answer','answerText','synthesis','synthesisText','synthesisAnswerIds','invitation','answerEvidenceFile'] as $field)
+                                @error($field)<p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p>@enderror
+                            @endforeach
                             <p class="text-xs text-gray-500 mt-1">Jawaban tiap kontributor disimpan sebagai versi tersendiri.</p>
                             @if($canAnswer)
                             <form wire:submit.prevent="submitAnswer" class="space-y-2 mt-4">
@@ -312,7 +319,7 @@
                                 <h4 class="font-medium text-sm">Jawaban terkumpul</h4>
                                 @forelse($answers as $answer)
                                     <label class="block border dark:border-gray-600 rounded-lg p-3 text-sm">
-                                        @if($isManager || $isInstanceOwner)
+                                        @if(($isManager || $isInstanceOwner) && $selectedInstance->status === 'open')
                                             <input type="checkbox" value="{{ $answer->id }}" wire:model.live="synthesisAnswerIds" class="mr-2" />
                                         @endif
                                         <span class="text-xs text-gray-500">Pengguna #{{ $answer->author_id }} · Rev {{ $answer->revision }}</span>
@@ -322,11 +329,17 @@
                                     <p class="text-sm text-gray-500">Belum ada jawaban.</p>
                                 @endforelse
                             </div>
-                            @if($isManager || $isInstanceOwner)
+                            @if(($isManager || $isInstanceOwner) && $selectedInstance->status === 'open')
                             <form wire:submit.prevent="synthesize" class="mt-4 space-y-2">
-                                <label class="text-sm font-medium">Draf sintesis dari jawaban terbaru (wajib diperiksa dan dapat diedit)</label>
-                                <textarea wire:model="synthesisText" rows="4" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Sintesis</button>
+                                <label class="text-sm font-medium" for="rka-synthesis-text">Draf sintesis dari jawaban terbaru (wajib diperiksa dan dapat diedit)</label>
+                                <textarea id="rka-synthesis-text" wire:model="synthesisText" rows="4" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
+                                @if($answers->isNotEmpty())
+                                    <x-filament::button type="button" color="gray" wire:click="refreshSynthesisDraft"
+                                        wire:confirm="Ganti draf sintesis yang belum disimpan dengan jawaban terbaru?">Muat draf dari jawaban terbaru</x-filament::button>
+                                    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Sintesis</button>
+                                @else
+                                    <p class="text-xs text-gray-500">Menunggu jawaban sebagai sumber sintesis.</p>
+                                @endif
                             </form>
                             @endif
                             <div class="mt-4 space-y-2">
@@ -350,8 +363,12 @@
                                 <div class="border dark:border-gray-600 rounded-lg p-3 my-2 text-sm">
                                     <div class="flex justify-between"><span>Versi {{ $synthesis->version }}</span><span>{{ $synthesis->status }}</span></div>
                                     <p class="whitespace-pre-wrap my-2">{{ $synthesis->content }}</p>
-                                    @if($canReview && $synthesis->status === 'pending_review' && $synthesis->author_id !== auth()->id())
-                                        <button wire:click="verifySynthesis({{ $synthesis->id }})" class="px-3 py-1 border rounded-lg">Verifikasi (jika berwenang)</button>
+                                    @if($synthesis->status === 'pending_review' && $selectedInstance->status === 'open')
+                                        @if(!\App\Services\RkaPlatform\SynthesisDraftService::sourcesCurrent($synthesis->source_answer_ids,$answers->pluck('id')->all()))
+                                            <p class="text-xs text-amber-700 dark:text-amber-300">Sumber jawaban sudah berubah. Penanggung jawab perlu menyusun ulang sintesis.</p>
+                                        @elseif($canReview && $synthesis->author_id !== auth()->id())
+                                            <button wire:click="verifySynthesis({{ $synthesis->id }})" class="px-3 py-1 border rounded-lg">Verifikasi (jika berwenang)</button>
+                                        @endif
                                     @endif
                                 </div>
                             @endforeach

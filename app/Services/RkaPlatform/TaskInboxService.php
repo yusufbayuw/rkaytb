@@ -42,6 +42,13 @@ class TaskInboxService
             }
         }
 
+        // Read only latest IDs, not answer contents, when routing narrative work.
+        $sourceIds = [];
+        $latestIds = static function (QuestionInstance $instance) use (&$sourceIds, $org): array {
+            return $sourceIds[$instance->id] ??= Answer::where('organization_id',$org)
+                ->where('instance_id',$instance->id)->orderBy('author_id')->orderByDesc('revision')
+                ->get(['id','author_id'])->unique('author_id')->pluck('id')->all();
+        };
         foreach (QuestionInstance::where('organization_id', $org)->where('cycle_id', $cycle)
             ->where('status', 'open')->where('owner_user_id', $user)->limit(40)->get() as $instance) {
             if (!Answer::where('instance_id', $instance->id)->where('author_id', $user)->exists()) {
@@ -49,10 +56,14 @@ class TaskInboxService
                     $instance->prompt_snapshot, 'open_question', $instance->id,
                     $instance->due_at?->toDateTimeString());
             }
-            if (Answer::where('instance_id', $instance->id)->exists() &&
-                !Synthesis::where('instance_id', $instance->id)->whereIn('status', ['pending_review', 'verified'])->exists()) {
-                $add('synthesis:'.$instance->id, 'Tinjau draf sintesis', $instance->prompt_snapshot,
-                    'open_question', $instance->id, $instance->due_at?->toDateTimeString());
+            $ids = $latestIds($instance);
+            if ($ids) {
+                $versions = Synthesis::where('organization_id',$org)->where('instance_id',$instance->id)
+                    ->whereIn('status',['pending_review','verified'])->get(['id','source_answer_ids']);
+                if (!$versions->contains(fn ($s) => SynthesisDraftService::sourcesCurrent($s->source_answer_ids,$ids))) {
+                    $add('synthesis:'.$instance->id, $versions->isEmpty() ? 'Tinjau draf sintesis' : 'Perbarui draf sintesis',
+                        $instance->prompt_snapshot,'open_question',$instance->id,$instance->due_at?->toDateTimeString());
+                }
             }
         }
 
@@ -61,8 +72,10 @@ class TaskInboxService
                 ->where('status', 'open')
                 ->when(!$manager, fn ($q) => $q->where('reviewer_user_id', $user))
                 ->limit(50)->get() as $instance) {
-                if (Synthesis::where('instance_id', $instance->id)->where('status', 'pending_review')
-                    ->where('author_id', '!=', $user)->exists()) {
+                $pending = Synthesis::where('organization_id',$org)->where('instance_id',$instance->id)
+                    ->where('status','pending_review')->where('author_id','!=',$user)->get(['id','source_answer_ids']);
+                if ($pending->isNotEmpty() && $pending->contains(fn ($s) =>
+                    SynthesisDraftService::sourcesCurrent($s->source_answer_ids,$latestIds($instance)))) {
                     $add('review:'.$instance->id, 'Periksa sintesis narasi', $instance->prompt_snapshot,
                         'open_question', $instance->id, $instance->due_at?->toDateTimeString());
                 }
