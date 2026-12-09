@@ -179,9 +179,13 @@ class FinancialClosingService
             if (!$approved && mb_strlen(trim($reason)) < 10) $this->fail('Penolakan wajib disertai alasan minimal 10 karakter.');
             if ($req->action === 'cycle.close') {
                 if ($cycle->status !== 'draft') $this->fail('Siklus tidak lagi terbuka.');
-                $run = $this->latestVerified($cycle);
-                if ($req->reconciliation_id !== $run->id || $req->source_hash !== $run->source_hash) {
-                    $this->fail('Rekonsiliasi berubah sejak pengajuan closing.');
+                // A changed source must block approval, not the independent rejection
+                // that releases the stale request for correction and resubmission.
+                if ($approved) {
+                    $run = $this->latestVerified($cycle);
+                    if ($req->reconciliation_id !== $run->id || $req->source_hash !== $run->source_hash) {
+                        $this->fail('Rekonsiliasi berubah sejak pengajuan closing.');
+                    }
                 }
             } elseif ($cycle->status !== 'closed') $this->fail('Siklus tidak sedang ditutup.');
 
