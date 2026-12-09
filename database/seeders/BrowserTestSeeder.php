@@ -250,7 +250,7 @@ class BrowserTestSeeder extends Seeder
             BudgetLine::create(['organization_id'=>$financeOrg->id,'cycle_id'=>$cycle->id,'unit_id'=>$unit->id,
                 'category'=>'REV','name'=>'Pendapatan uji','amount'=>'100.00','status'=>'approved']);
             $batch = \App\Models\RkaPlatform\JournalBatch::create(['organization_id'=>$financeOrg->id,'source'=>'handoff',
-                'fingerprint'=>hash('sha256',$fixture),'row_count'=>2,'status'=>'verified','imported_by'=>$financeMaker->id]);
+                'fingerprint'=>hash('sha256',$fixture),'row_count'=>2,'status'=>'staged','imported_by'=>$financeMaker->id]);
             foreach ([['CASH','100.00','0.00'],['REV','0.00','100.00']] as [$account,$debit,$credit]) {
                 \App\Models\RkaPlatform\JournalLine::create(['organization_id'=>$financeOrg->id,'batch_id'=>$batch->id,
                     'source'=>'handoff','external_line_id'=>$fixture.'-'.$account,'journal_no'=>$fixture,

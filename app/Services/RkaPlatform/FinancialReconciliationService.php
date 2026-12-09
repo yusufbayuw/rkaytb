@@ -145,8 +145,7 @@ class FinancialReconciliationService
     {
         $org = (int)$cycle->organization_id;
         $from = $cycle->starts_on->format('Y-m-d'); $until = $cycle->ends_on->format('Y-m-d');
-        $journal = JournalLine::where('organization_id', $org)->whereBetween('posted_on', [$from,$until])
-            ->orderBy('id')->get();
+        $journal = JournalLine::withinCycle($cycle)->orderBy('id')->get();
         $batchIds = $journal->pluck('batch_id')->unique()->all();
         $batches = JournalBatch::where('organization_id', $org)
             ->whereIn('id', $batchIds)->orderBy('id')->get();

@@ -1646,6 +1646,12 @@ class RkaPlatformWorkspace extends Page
         if ($this->cycleId) {
             $cycle = $this->cycle();
             $data['cycleCurrent'] = $cycle;
+            if ($data['isFinance']) {
+                // Use the same ordering and cap as the task inbox so older pending batches stay reachable.
+                $pendingBatches = JournalBatch::awaitingSourceReview($cycle, (int)auth()->id())
+                    ->oldest('id')->limit(12)->get();
+                $data['batches'] = $pendingBatches->concat($data['batches'])->unique('id')->take(12)->values();
+            }
             $planningHash = null;
             if ($this->bookId) {
                 $book = $this->book();

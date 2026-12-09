@@ -153,8 +153,7 @@ class BookPublishingService
                 ];
                 return $this->freeze($book, $actor, $snapshot);
             }
-            if (JournalLine::query()->where('organization_id', $book->organization_id)
-                ->whereBetween('posted_on', [$cycle->starts_on, $cycle->ends_on])
+            if (JournalLine::withinCycle($cycle)
                 ->where('entry_kind', 'unmapped')->where('posting_status', 'posted')->exists()) {
                 throw ValidationException::withMessages(['book' => 'Jurnal posted belum terpetakan.']);
             }
