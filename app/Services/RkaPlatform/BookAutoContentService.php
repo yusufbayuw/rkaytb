@@ -48,6 +48,9 @@ class BookAutoContentService
                     ...(($snapshot['reporting_schema_version'] ?? 0)>=12 ? [
                         ['Timeline program kerja',$report['program_timeline']['notice'] ?? 'Belum tersedia'],
                     ] : []),
+                    ...(($snapshot['reporting_schema_version'] ?? 0)>=13 ? [
+                        ['Narasi terverifikasi',$snapshot['verified_narratives']['notice'] ?? 'Belum tersedia'],
+                    ] : []),
                     ['Hash sumber anggaran',$snapshot['planning_source_hash']],
                     ['Cakupan',$report['note']],
                 ]];

@@ -48,7 +48,7 @@ class PlanningBookReport
         $budgets = $get(BudgetLine::where('organization_id', $cycle->organization_id)->where('cycle_id', $cycle->id)->orderBy('id'));
         $pools = $get(SharedPool::where('organization_id', $cycle->organization_id)->where('cycle_id', $cycle->id)->orderBy('id'));
         $syntheses = $get(Synthesis::where('organization_id', $cycle->organization_id)->where('status', 'verified')
-            ->whereHas('instance', fn ($q) => $q->where('cycle_id', $cycle->id))->orderBy('id'));
+            ->whereHas('instance', fn ($q) => $q->where('organization_id',$cycle->organization_id)->where('cycle_id', $cycle->id))->orderBy('id'));
         if (!$draft && $budgets->isEmpty()) $this->fail('Belum ada anggaran yang disetujui.');
         // A pending formal pool revision does not replace the approved baseline in a draft document.
         if ($draft) $pools = $pools->map(fn ($pool) => $poolRevisions->get($pool->id)?->baselinePool() ?? $pool);
@@ -144,8 +144,10 @@ class PlanningBookReport
                 ($closingPending ? ' Pengajuan closing masih berjalan.' : '');
             $report['note'] .= ' '.$report['draft_notice'];
         }
+        $narratives = app(VerifiedBookNarratives::class)->capture($cycle,$units,$syntheses,$lock);
+        $included = array_column($narratives['rows'],'synthesis_id');
         $data = [
-            'document_kind'=>'planning', 'reporting_schema_version'=>12,
+            'document_kind'=>'planning', 'reporting_schema_version'=>13,
             'organization_name'=>$org->name, 'brand_name'=>$org->brand_name ?: $org->name,
             'cycle_name'=>$cycle->name, 'organization_id'=>$org->id, 'cycle_id'=>$cycle->id,
             'currency'=>$org->currency, 'brand_color'=>$org->primary_color,
@@ -169,7 +171,8 @@ class PlanningBookReport
                     (int)$pool->approved_by !== (int)$pool->created_by ? 'Disetujui pusat' : 'Belum disetujui';
                 return $row;
             })->values()->all(),
-            'syntheses'=>$syntheses->map->only(['instance_id','content','version','verified_at'])->values()->all(),
+            'syntheses'=>$syntheses->whereIn('id',$included)->map->only(['instance_id','content','version','verified_at'])->values()->all(),
+            'verified_narratives'=>$narratives,
         ];
         $data['financial_report']['catalog'] = app(PlanningFinancialCatalog::class)->build($data);
         $data['financial_report']['note'] .= ' Rekap komponen mengikuti kategori yang dikonfigurasi; beban langsung tidak ditambah alokasi sharing dua kali. '.

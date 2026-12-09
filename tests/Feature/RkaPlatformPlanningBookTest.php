@@ -110,7 +110,7 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->assertSame('draft',$cycle->fresh()->status);
         $this->assertSame(0,DB::table('rka_journal_lines')->count());
         $this->assertSame(0,DB::table('rka_cycle_closings')->count());
-        $this->assertSame(12,$s['reporting_schema_version']);
+        $this->assertSame(13,$s['reporting_schema_version']);
         $this->assertSame(1,$s['planning_version']);
         $this->assertNull($s['supersedes_book_id']);
         $this->assertArrayNotHasKey('closing',$s);
@@ -1147,6 +1147,151 @@ class RkaPlatformPlanningBookTest extends TestCase
         $this->invalid(fn()=>$factory->standard($cycle,$users['editor']->id));
         Livewire::actingAs($users['publisher'])->test(RkaPlatformWorkspace::class)
             ->assertDontSee('Buka atau buat draf standar')->call('createStandardPlanningBook')->assertForbidden();
+    }
+
+
+    public function test_verified_unit_narratives_are_assembled_once_from_scoped_sources_and_frozen(): void
+    {
+        $f=$this->fixture(true,true);
+        extract($f);
+        $contribution=app(\App\Services\RkaPlatform\ContributionService::class);
+        $source=app(PlanningBookReport::class);
+        $question=\App\Models\RkaPlatform\Question::create(['organization_id'=>$org->id,'code'=>'PROGRAM',
+            'prompt'=>'Program dan sasaran unit','evidence_policy'=>[]]);
+        $secondUnit=Unit::create(['organization_id'=>$org->id,'code'=>'B','name'=>'Unit A']);
+        $instance=fn ($unitId,$c=null,$q=null)=>\App\Models\RkaPlatform\QuestionInstance::create([
+            'organization_id'=>$org->id,'cycle_id'=>($c ?? $cycle)->id,'question_id'=>($q ?? $question)->id,'unit_id'=>$unitId,
+            'owner_user_id'=>$users['owner']->id,'reviewer_user_id'=>$users['reviewer']->id,
+            'prompt_snapshot'=>'Pertanyaan beku: program dan sasaran.',
+        ]);
+        $createAnswer=fn ($i)=>$contribution->submitAnswer($i,$users['owner']->id,'RAW PRIVATE ANSWER',0);
+        $createSynthesis=fn ($i,$a,$text)=>$contribution->synthesize($i,$users['owner']->id,$text,[$a->id]);
+        $first=$instance($unit->id);
+        $answer=$createAnswer($first);
+        $old=$createSynthesis($first,$answer,'OLD NARRATIVE NOT USED');
+        $body="Program literasi dan numerasi.\n=1+2 bukan formula.\n".str_repeat("Kegiatan belajar yang terukur dan terencana. ",85)."\nAkhir narasi terverifikasi.";
+        $current=$createSynthesis($first,$answer,$body);
+        $pending=$createSynthesis($first,$answer,'PENDING PRIVATE NARRATIVE');
+        $contribution->verify($current,$users['reviewer']->id);
+        // Simulate a retained older verified record; latest verified is authoritative.
+        $old->update(['status'=>'verified','verified_by'=>$users['reviewer']->id,'verified_at'=>now()->subDay()]);
+        $second=$instance($secondUnit->id);
+        $secondAnswer=$createAnswer($second);
+        $secondSynthesis=$createSynthesis($second,$secondAnswer,'Program unit kedua terverifikasi.');
+        $unassigned=$instance(null);
+        $unassignedAnswer=$createAnswer($unassigned);
+        $unassignedSynthesis=$createSynthesis($unassigned,$unassignedAnswer,'Narasi tanpa unit terverifikasi.');
+        $contribution->verify($unassignedSynthesis,$users['reviewer']->id);
+        $bad=$instance($unit->id);
+        $badAnswer=$createAnswer($bad);
+        $badSynthesis=$createSynthesis($bad,$badAnswer,'INVALID SOURCE TEXT');
+        $contribution->verify($badSynthesis,$users['reviewer']->id);
+        $badSynthesis->update(['source_answer_ids'=>[$answer->id]]);
+        $foreign=Organization::create(['name'=>'Foreign','slug'=>'foreign-narrative']);
+        $foreignUnit=Unit::create(['organization_id'=>$foreign->id,'code'=>'F','name'=>'Foreign']);
+        $foreignQuestion=\App\Models\RkaPlatform\Question::create(['organization_id'=>$foreign->id,'code'=>'PRIVATE','prompt'=>'FOREIGN QUESTION']);
+        $foreignInstance=$instance($foreignUnit->id,$cycle,$foreignQuestion);
+        // Cross-scope legacy data must not be rendered even if marked verified.
+        $foreignAnswer=\App\Models\RkaPlatform\Answer::create(['organization_id'=>$org->id,'instance_id'=>$foreignInstance->id,
+            'author_id'=>$users['owner']->id,'revision'=>1,'content'=>'FOREIGN RAW ANSWER']);
+        \App\Models\RkaPlatform\Synthesis::create(['organization_id'=>$org->id,'instance_id'=>$foreignInstance->id,'version'=>1,
+            'content'=>'FOREIGN VERIFIED TEXT','source_answer_ids'=>[$foreignAnswer->id],
+            'author_id'=>$users['owner']->id,'verified_by'=>$users['reviewer']->id,'verified_at'=>now(),'status'=>'verified']);
+        $foreignInstance->update(['status'=>'verified']);
+        $otherCycle=Cycle::create(['organization_id'=>$org->id,'name'=>'RKA 2036','year'=>2036,'starts_on'=>'2036-01-01','ends_on'=>'2036-12-31']);
+        $otherInstance=$instance($unit->id,$otherCycle);
+        $otherAnswer=$createAnswer($otherInstance);
+        $otherSynthesis=$createSynthesis($otherInstance,$otherAnswer,'OTHER CYCLE TEXT');
+        $contribution->verify($otherSynthesis,$users['reviewer']->id);
+        $question->update(['prompt'=>'Pertanyaan baru, jangan tampilkan.']);
+        $initial=$source->capture($cycle);
+        $report=$initial['verified_narratives'];
+        $this->assertSame(['instances'=>5,'included'=>2,'unavailable'=>1,'invalid'=>2],$report['counts']);
+        $this->assertSame([$unassignedSynthesis->id,$current->id],array_column($report['rows'],'synthesis_id'));
+        $this->assertSame('Tanpa unit',$report['rows'][0]['unit']);
+        $this->assertSame('A · Unit A (#'.$unit->id.')',$report['rows'][1]['unit']);
+        $this->assertSame('Pertanyaan beku: program dan sasaran.',$report['rows'][1]['prompt']);
+        $this->assertSame($body,$report['rows'][1]['content']);
+        $this->assertCount(2,$initial['syntheses']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/',$report['rows'][1]['source_fingerprint']);
+        $current->update(['verified_by'=>$users['finance']->id]);
+        $this->assertNotSame($initial['planning_source_hash'],$source->capture($cycle)['planning_source_hash']);
+        $current->update(['verified_by'=>$users['reviewer']->id]);
+        foreach (['OLD NARRATIVE NOT USED','PENDING PRIVATE NARRATIVE','RAW PRIVATE ANSWER','INVALID SOURCE TEXT','FOREIGN VERIFIED TEXT','OTHER CYCLE TEXT','Pertanyaan baru, jangan tampilkan.'] as $needle)
+            $this->assertStringNotContainsString($needle,json_encode($initial,JSON_UNESCAPED_UNICODE));
+        $book=app(\App\Services\RkaPlatform\BookDraftFactory::class)->standard($cycle,$users['editor']->id);
+        $svc=app(BookPublishingService::class);
+        $svc->saveSection($book->sections()->where('code','intro')->sole(),$users['editor']->id,'Kebijakan penyusun.');
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        // New verification requires re-review; no additional approval stage is created.
+        $contribution->verify($secondSynthesis,$users['reviewer']->id);
+        $new=$source->capture($cycle);
+        $this->assertSame(['instances'=>5,'included'=>3,'unavailable'=>0,'invalid'=>2],$new['verified_narratives']['counts']);
+        $this->assertNotSame($initial['planning_source_hash'],$new['planning_source_hash']);
+        $this->assertSame($initial['financial_report']['consolidated'],$new['financial_report']['consolidated']);
+        config()->set('rka_platform.enable_official_publication',true);
+        $this->invalid(fn()=>$svc->publish($book,$users['publisher']->id,$expected));
+        $unitSection=$book->sections()->where('block_type','unit_budget')->sole();
+        Livewire::actingAs($users['reviewer'])->test(RkaPlatformWorkspace::class)
+            ->call('selectBook',$book->id)->call('selectSection',$unitSection->id)
+            ->assertSee('Narasi unit terverifikasi (3)')->assertSee('Program unit kedua terverifikasi.')
+            ->assertSee('Tinjau ulang')->assertDontSee('PENDING PRIVATE NARRATIVE');
+        // A draft with conflict omits the conflicted narrative; strict source already blocks publication.
+        $conflict=\App\Models\RkaPlatform\NarrativeConflict::create(['organization_id'=>$org->id,
+            'instance_id'=>$first->id,'kind'=>'source','description'=>'Konflik uji','status'=>'open']);
+        $draft=app(\App\Services\RkaPlatform\PlanningBookDraft::class)->capture($book,$users['editor']->id);
+        $this->assertSame(2,$draft['verified_narratives']['counts']['included']);
+        $this->assertNotContains($current->id,array_column($draft['verified_narratives']['rows'],'synthesis_id'));
+        $this->invalid(fn()=>$source->capture($cycle));
+        $conflict->update(['status'=>'resolved']);
+        $expected=$this->reviewAll($book,$cycle,$users['reviewer']->id);
+        $published=$svc->publish($book,$users['publisher']->id,$expected)->fresh();
+        $frozen=$published->snapshot;
+        $this->assertSame(3,$frozen['verified_narratives']['counts']['included']);
+        $this->assertSame(5,$book->sections()->count());
+        $pdf=$this->bytes($published,'pdf');
+        $this->assertStringStartsWith('%PDF-',$pdf);
+        if (getenv('RKA_EXPORT_QA')==='1') {
+            $directory=base_path('.tools/export-qa');
+            if (!is_dir($directory)) mkdir($directory,0775,true);
+            file_put_contents($directory.'/verified-narratives.pdf',$pdf);
+        }
+        $path=tempnam(sys_get_temp_dir(),'verified-narratives-');
+        try {
+            file_put_contents($path,$this->bytes($published,'docx'));
+            $zip=new \ZipArchive();
+            $this->assertTrue($zip->open($path)===true);
+            $xml=$zip->getFromName('word/document.xml');
+            foreach (['Narasi unit terverifikasi','Akhir narasi terverifikasi.','Program unit kedua terverifikasi.',
+                'Pertanyaan beku: program dan sasaran.','A · Unit A (#'.$unit->id.')','B · Unit A (#'.$secondUnit->id.')'] as $needle)
+                $this->assertStringContainsString($needle,$xml);
+            foreach (['OLD NARRATIVE NOT USED','PENDING PRIVATE NARRATIVE','RAW PRIVATE ANSWER','INVALID SOURCE TEXT','FOREIGN VERIFIED TEXT','OTHER CYCLE TEXT'] as $needle)
+                $this->assertStringNotContainsString($needle,$xml);
+            $this->assertTrue((new \DOMDocument())->loadXML($xml));
+            $zip->close();
+            file_put_contents($path,$this->bytes($published,'xlsx'));
+            $xlsx=(new Xlsx())->load($path);
+            $sheet=$xlsx->getSheetByName('Narasi Terverifikasi');
+            $this->assertNotNull($sheet);
+            $expectedRows=\App\Services\RkaPlatform\VerifiedBookNarratives::spreadsheetRows($frozen['verified_narratives']);
+            $rejoined='';
+            foreach ($expectedRows as $i=>$row) {
+                foreach ($row as $j=>$value) $this->assertSame($value,(string)$sheet->getCell([$j+1,$i+2])->getValue());
+                if ($row[0]==='A · Unit A (#'.$unit->id.')' && $row[2]==='Narasi') {
+                    $rejoined.=$sheet->getCell('E'.($i+2))->getValue();
+                    $this->assertSame('s',$sheet->getCell('E'.($i+2))->getDataType());
+                }
+            }
+            $this->assertSame($body,$rejoined);
+            $xlsx->disconnectWorksheets();
+        } finally { unlink($path); }
+        $legacy=$frozen;
+        $legacy['reporting_schema_version']=12;
+        $this->assertNull(\App\Services\RkaPlatform\VerifiedBookNarratives::report($legacy));
+        // A later source change never rewrites the published book.
+        $secondSynthesis->update(['content'=>'Changed live text']);
+        $this->assertSame($frozen,$published->fresh()->snapshot);
+        $this->assertStringNotContainsString('Changed live text',json_encode($published->fresh()->snapshot));
     }
 
 }

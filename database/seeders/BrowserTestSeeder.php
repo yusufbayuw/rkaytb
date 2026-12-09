@@ -169,6 +169,19 @@ class BrowserTestSeeder extends Seeder
                 'metadata'=>$category==='EXPENSE' ? ['activity_months'=>['2037-03','2037-07']] : null,
                 'created_by'=>$planOwner->id,'approved_by'=>$planReviewer->id,'approved_at'=>now()]);
         }
+        $planQuestion = \App\Models\RkaPlatform\Question::create([
+            'organization_id'=>$planOrg->id,'code'=>'PROGRAM-UJI','prompt'=>'Program unit untuk siklus ini','evidence_policy'=>[],
+        ]);
+        $planInstance = \App\Models\RkaPlatform\QuestionInstance::create([
+            'organization_id'=>$planOrg->id,'cycle_id'=>$planCycle->id,'unit_id'=>$planUnit->id,
+            'question_id'=>$planQuestion->id,'owner_user_id'=>$planOwner->id,'reviewer_user_id'=>$planReviewer->id,
+            'prompt_snapshot'=>$planQuestion->prompt,
+        ]);
+        $contribution = app(\App\Services\RkaPlatform\ContributionService::class);
+        $answer = $contribution->submitAnswer($planInstance,$planOwner->id,'Jawaban mentah khusus pengujian',0);
+        $verified = $contribution->synthesize($planInstance,$planOwner->id,'Narasi program unit terverifikasi untuk pengujian.',[$answer->id]);
+        $contribution->synthesize($planInstance,$planOwner->id,'Narasi belum terverifikasi khusus pengujian',[$answer->id]);
+        $contribution->verify($verified,$planReviewer->id);
         $planTemplate = \App\Models\RkaPlatform\BookTemplate::create(['organization_id'=>$planOrg->id,'name'=>'Template Perencanaan Uji',
             'sections'=>[['code'=>'intro','title'=>'Pengantar','block_type'=>'narrative','required'=>true]]]);
         // Frozen prior-year planning fixture; browser seeding never uses a production organization.
