@@ -60,6 +60,7 @@ class BudgetRevisionService
                 $this->fail('Unit baris anggaran telah berubah.');
             }
             $this->assertSchedule($cycle, $line, $row);
+            if (($row['activity_only'] ?? false) === true) $this->assertActivity($cycle,$line,$row,$destination);
             if (DB::table('rka_close_exceptions')->where('organization_id', $cycle->organization_id)
                 ->where('cycle_id', $cycle->id)->where('budget_line_id', $line->id)
                 ->whereIn('status', ['requested', 'approved'])->exists()) {
@@ -83,6 +84,25 @@ class BudgetRevisionService
         }
     }
 
+    private function assertActivity(Cycle $cycle,BudgetLine $line,array $row,?int $destination): void
+    {
+        $raw = $line->metadata[BudgetActivityPlan::KEY] ?? null;
+        $current = BudgetActivityPlan::read($cycle,$raw);
+        $invalid = $raw !== null && $current === null;
+        $proposed = $row['proposed_activity'] ?? null;
+        if ($destination !== null || !is_string($row['activity_base_hash'] ?? null) ||
+            !hash_equals($row['activity_base_hash'],BudgetDraftService::fingerprint($line)) || !array_key_exists('baseline_activity',$row) ||
+            !array_key_exists('proposed_activity',$row) || $row['baseline_activity'] !== $current ||
+            ($row['baseline_activity_invalid'] ?? false) !== $invalid ||
+            ($proposed !== null && BudgetActivityPlan::read($cycle,$proposed) !== $proposed) ||
+            (!$invalid && $current === $proposed) ||
+            $row['baseline'] !== $line->amount || $row['proposed'] !== $line->amount ||
+            $row['difference'] !== '0.00' ||
+            ($row['baseline_periods'] ?? null) !== ($row['proposed_periods'] ?? null)) {
+            $this->fail('Jadwal kegiatan atau dasar anggaran berubah/tidak valid. Ajukan ulang.');
+        }
+    }
+
     private function fingerprint(BudgetLine $line): string
     {
         $attributes = $line->getAttributes();
@@ -90,18 +110,18 @@ class BudgetRevisionService
         return hash('sha256', json_encode($attributes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
-    public function submit(Cycle $cycle, int $actor, int $unit, array $inputs, array $expected, string $reason, ?int $destination = null): BudgetRevision
+    public function submit(Cycle $cycle, int $actor, int $unit, array $inputs, array $expected, string $reason, ?int $destination = null, bool $activityOnly = false): BudgetRevision
     {
         $reason = trim($reason);
         if (mb_strlen($reason) < 5 || mb_strlen($reason) > 1000) $this->fail('Isi alasan revisi (5-1000 karakter).');
 
-        return DB::transaction(function () use ($cycle, $actor, $unit, $inputs, $expected, $reason, $destination) {
+        return DB::transaction(function () use ($cycle, $actor, $unit, $inputs, $expected, $reason, $destination, $activityOnly) {
             $cycle = $this->lockedCycle($cycle, $actor);
             $this->assertOpen($cycle);
-            $actual = $this->preview->preview($cycle, $actor, $unit, $inputs, $destination);
+            $actual = $this->preview->preview($cycle, $actor, $unit, $inputs, $destination, $activityOnly);
             if (!$expected || $actual !== $expected) $this->fail('Simulasi berubah. Jalankan simulasi kembali.');
             $rows = array_values(array_filter($actual['rows'], BudgetChangePreview::changed(...)));
-            if (!$rows) $this->fail('Tidak ada perubahan nominal atau rencana bulanan.');
+            if (!$rows) $this->fail('Tidak ada perubahan nominal, rencana bulanan atau jadwal kegiatan.');
             $lines = $this->lockedLines($cycle, $unit, $rows, $destination);
             $units = $destination === null ? [$unit] : [$unit, $destination];
             if (BudgetRevision::forCycle($cycle)->where('status', 'pending')
@@ -161,6 +181,20 @@ class BudgetRevisionService
                     $line = $lines[$row['id']];
                     if (!hash_equals($row['baseline_hash'], $this->fingerprint($line))) {
                         $this->fail('Anggaran telah berubah. Tolak atau batalkan, kemudian ajukan revisi baru.');
+                    }
+                    if (($row['activity_only'] ?? false) === true) {
+                        // Preserve the original financial approval and all monetary data.
+                        $metadata = $line->metadata ?? [];
+                        if ($row['proposed_activity'] === null) unset($metadata[BudgetActivityPlan::KEY]);
+                        else $metadata[BudgetActivityPlan::KEY] = $row['proposed_activity'];
+                        $before = $line->only(['amount','period_amounts','approved_by','approved_at','created_by','status']);
+                        $line->update(['metadata'=>$metadata ?: null]);
+                        $stored = $line->fresh();
+                        if ($before !== $stored->only(array_keys($before)) ||
+                            ($stored->metadata[BudgetActivityPlan::KEY] ?? null) !== $row['proposed_activity']) {
+                            $this->fail('Jadwal kegiatan tidak dapat disimpan tanpa mengubah anggaran.');
+                        }
+                        continue;
                     }
                     $changes = ['amount' => $row['proposed'], 'approved_by' => $actor, 'approved_at' => now()];
                     if (isset($row['proposed_periods'])) $changes['period_amounts'] = $row['proposed_periods'];

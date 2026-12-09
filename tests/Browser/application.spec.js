@@ -674,7 +674,7 @@ test('budget simulation compares signed IDR amounts without creating or changing
 });
 
 test('budget revision uses existing simulation and independent task review', async ({ page }, info) => {
-    test.setTimeout(120000);
+    test.setTimeout(180000);
     const selectFixtureCycle = async () => {
         if (!info.retry) return;
         const year = info.project.name === 'desktop' ? 2023 : 2024;
@@ -796,6 +796,39 @@ test('budget revision uses existing simulation and independent task review', asy
     await expect(transfer).toContainText('Diterapkan');
     await expect(page.locator('#rka-my-tasks').getByText(transferReason, { exact: true })).toHaveCount(0);
     await history.screenshot({ path: info.outputPath('budget-transfer-applied.png') });
+    // Same independent revision inbox, but no monetary controls in activity-only mode.
+    await opener.click();
+    await selectUnit();
+    await panel.getByRole('checkbox', { name: 'Hanya koreksi jadwal kegiatan', exact: true }).check();
+    await expect(panel.getByLabel('Transfer ke unit lain (opsional)')).toHaveCount(0);
+    await searchFor(name);
+    await expect(option).toHaveCount(1);
+    await line.selectOption(await option.getAttribute('value'));
+    await expect(panel.getByText('Nilai disetujui saat ini: Rp 250.000,00')).toBeVisible();
+    await expect(panel.getByLabel('Nilai baru setelah perubahan (IDR)')).toHaveCount(0);
+    const year = info.retry ? (info.project.name === 'desktop' ? 2023 : 2024) : 2026;
+    await panel.getByRole('checkbox', { name: 'Kegiatan 1 ' + year + '-03', exact: true }).check();
+    await panel.getByRole('checkbox', { name: 'Kegiatan 1 ' + year + '-07', exact: true }).check();
+    await panel.getByRole('button', { name: 'Lihat simulasi', exact: true }).click();
+    await expect(panel.getByRole('status', { name: 'Total simulasi anggaran' })).toContainText('Selisih Rp 0,00');
+    await expect(panel.getByText('Usulan: ' + year + '-03, ' + year + '-07', { exact: true })).toBeVisible();
+    const activityReason = 'Koreksi jadwal ' + info.project.name;
+    await panel.getByLabel('Alasan revisi (opsional bila hanya simulasi)').fill(activityReason);
+    await panel.getByRole('button', { name: 'Ajukan revisi', exact: true }).click();
+    const activity = history.getByRole('article').filter({ hasText: activityReason });
+    await expect(activity).toContainText('Menunggu keputusan');
+    await expect(activity).toContainText('Nominal dan jadwal pembayaran tetap.');
+    await switchUser(page, 'inbox-reviewer@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    await selectFixtureCycle();
+    const activityTask = page.locator('#rka-my-tasks').getByText(activityReason, { exact: true }).locator('../..');
+    await activityTask.getByRole('button', { name: 'Tinjau revisi', exact: true }).click();
+    await expect(activity).toBeFocused();
+    page.once('dialog', dialog => dialog.accept());
+    await activity.getByRole('button', { name: 'Setujui dan terapkan', exact: true }).click();
+    await expect(activity).toContainText('Diterapkan');
+    await expect(activityTask).toHaveCount(0);
+    await history.screenshot({ path: info.outputPath('activity-revision-applied.png') });
 });
 
 test('sharing revision keeps approved baseline and uses existing review inbox', async ({ page }, info) => {

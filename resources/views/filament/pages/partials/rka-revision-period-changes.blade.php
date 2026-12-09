@@ -1,4 +1,11 @@
-@if(isset($row['baseline_periods'], $row['proposed_periods']))
+@if(!empty($row['activity_only']))
+    <div class="mt-2 space-y-1 text-xs">
+        <p class="font-medium">Koreksi jadwal kegiatan saja</p>
+        <p>Semula: {{ !empty($row['baseline_activity_invalid']) ? 'Tidak valid' : (empty($row['baseline_activity']) ? 'Belum ditetapkan' : implode(', ',$row['baseline_activity'])) }}</p>
+        <p>Usulan: {{ empty($row['proposed_activity']) ? 'Belum ditetapkan' : implode(', ',$row['proposed_activity']) }}</p>
+        <p>Nominal dan jadwal pembayaran tetap.</p>
+    </div>
+@elseif(isset($row['baseline_periods'], $row['proposed_periods']))
     <div class="mt-2 space-y-1 text-xs">
         <p class="font-medium">Perubahan rencana bulanan</p>
         @foreach($row['proposed_periods'] as $month => $amount)

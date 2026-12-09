@@ -671,7 +671,13 @@
                                                 @error('budgetSimulationUnit') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                             </div>
                                             @if($budgetSimulationUnit)
-                                                @if($units->where('active', true)->contains(fn ($unit) => (string) $unit->id !== $budgetSimulationUnit) || $budgetSimulationDestination !== '')
+                                                <label class="flex items-start gap-2 text-sm">
+                                                    <input type="checkbox" wire:model.live="budgetSimulationActivityOnly" /> Hanya koreksi jadwal kegiatan
+                                                </label>
+                                                @if($budgetSimulationActivityOnly)
+                                                    <p class="text-xs text-gray-600 dark:text-gray-300">Nominal dan alokasi pembayaran tetap. Pilih kegiatan dan bulan pelaksanaan baru.</p>
+                                                @endif
+                                                @if(!$budgetSimulationActivityOnly && ($units->where('active', true)->contains(fn ($unit) => (string) $unit->id !== $budgetSimulationUnit) || $budgetSimulationDestination !== ''))
                                                 <div>
                                                     <label class="block text-sm font-medium" for="budget-simulation-destination">Transfer ke unit lain (opsional)</label>
                                                     <select id="budget-simulation-destination" wire:model.live="budgetSimulationDestination"
@@ -724,7 +730,32 @@
                                                                 @endif
                                                             </p>
                                                         </div>
-                                                        @if(($transferMode && $index === 0) || (!$transferMode && !$hasSchedule))
+                                                        @if($budgetSimulationActivityOnly && $approvedLine)
+                                                            @php
+                                                                $activityRaw = $approvedLine->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY] ?? null;
+                                                                $activityCurrent = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycleCurrent,$activityRaw);
+                                                            @endphp
+                                                            <div class="space-y-2 sm:col-span-2" wire:key="revision-activity-{{ $index }}-{{ $selectedId }}">
+                                                                <p class="text-xs">Pelaksanaan saat ini: {{ $activityCurrent ? implode(', ',$activityCurrent) : ($activityRaw !== null ? 'Tidak valid' : 'Belum ditetapkan') }}</p>
+                                                                <label class="block text-sm">Jadwal kegiatan baru {{ $index+1 }}
+                                                                    <select aria-label="Jadwal kegiatan baru {{ $index+1 }}" wire:model.live="budgetSimulationLines.{{ $index }}.activity_mode" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                                                        <option value="explicit">Pilih bulan pelaksanaan</option>
+                                                                        <option value="budget">Salin bulan alokasi anggaran</option>
+                                                                        <option value="none">Tidak ditetapkan</option>
+                                                                    </select>
+                                                                </label>
+                                                                @if(data_get($budgetSimulationLines,$index.'.activity_mode') === 'explicit')
+                                                                    <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                                                                        @foreach(\App\Services\RkaPlatform\BudgetPeriodPlan::months($cycleCurrent) as $month=>$label)
+                                                                            <label class="flex items-center gap-2 text-xs">
+                                                                                <input type="checkbox" wire:model="budgetSimulationLines.{{ $index }}.activity_months" value="{{ $month }}" aria-label="Kegiatan {{ $index+1 }} {{ $month }}" /> {{ $label }}
+                                                                            </label>
+                                                                        @endforeach
+                                                                    </div>
+                                                                @endif
+                                                            </div>
+                                                        @endif
+                                                        @if(!$budgetSimulationActivityOnly && (($transferMode && $index === 0) || (!$transferMode && !$hasSchedule)))
                                                         <div>
                                                             <label class="block text-xs font-medium" for="budget-simulation-amount-{{ $index }}">{{ $transferMode ? 'Nominal transfer (IDR)' : 'Nilai baru setelah perubahan (IDR)' }}</label>
                                                             <input id="budget-simulation-amount-{{ $index }}" type="text" inputmode="decimal" maxlength="18"
@@ -732,7 +763,7 @@
                                                                 class="w-full rounded-lg border p-2 dark:bg-gray-900" />
                                                         </div>
                                                         @endif
-                                                        @if($hasSchedule)
+                                                        @if($hasSchedule && !$budgetSimulationActivityOnly)
                                                             @if($schedule === null)
                                                                 <p class="text-xs text-amber-700 dark:text-amber-300 sm:col-span-2">Rencana bulanan belum valid. Baris ini tidak dapat direvisi hingga sumber dikoreksi.</p>
                                                             @elseif($transferMode)
@@ -769,6 +800,7 @@
                                             @endif
                                             @error('budgetSimulation') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                             @error('linePeriods') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+                                            @error('lineActivityMonths') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                             @foreach($errors->getMessages() as $field => $messages)
                                                 @if(str_starts_with($field, 'budgetSimulationLines.'))
                                                     @foreach($messages as $message)<p class="text-sm text-danger-600" role="alert">{{ $message }}</p>@endforeach
@@ -806,7 +838,7 @@
                                                             <label for="budget-revision-reason" class="block text-sm font-medium">Alasan revisi (opsional bila hanya simulasi)</label>
                                                             <textarea id="budget-revision-reason" wire:model="budgetRevisionReason" rows="2" maxlength="1000" class="w-full rounded-lg border p-2 dark:bg-gray-900" placeholder="Isi alasan hanya jika ingin mengajukan revisi"></textarea>
                                                             @error('budgetRevisionReason') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
-                                                            <p class="text-xs text-gray-600 dark:text-gray-300">Satu pemeriksa independen perlu menyetujui sebelum pagu berubah.</p>
+                                                            <p class="text-xs text-gray-600 dark:text-gray-300">Satu pemeriksa independen perlu menyetujui sebelum perubahan diterapkan.</p>
                                                             <x-filament::button type="submit" wire:loading.attr="disabled" wire:target="submitBudgetRevision">Ajukan revisi</x-filament::button>
                                                         </form>
                                                     @endif
@@ -858,7 +890,7 @@
                                                         <x-filament::button type="button" color="gray" wire:click="decideBudgetRevision({{ $revision->id }}, 'cancelled')" wire:confirm="Batalkan pengajuan ini?">Batalkan pengajuan</x-filament::button>
                                                     @else
                                                         @if($cycleCurrent?->status === 'draft')
-                                                            <x-filament::button type="button" wire:click="decideBudgetRevision({{ $revision->id }}, 'approved')" wire:confirm="Terapkan perubahan pagu ini?">Setujui dan terapkan</x-filament::button>
+                                                            <x-filament::button type="button" wire:click="decideBudgetRevision({{ $revision->id }}, 'approved')" wire:confirm="Terapkan perubahan yang ditinjau ini?">Setujui dan terapkan</x-filament::button>
                                                         @endif
                                                         <x-filament::button type="button" color="gray" wire:click="decideBudgetRevision({{ $revision->id }}, 'rejected')" wire:confirm="Tolak pengajuan revisi ini?">Tolak</x-filament::button>
                                                     @endif

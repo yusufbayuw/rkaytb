@@ -285,4 +285,101 @@ class RkaPlatformBudgetRevisionTest extends TestCase
             ->assertDontSee('Ubah rencana bulanan');
     }
 
+
+    public function test_activity_only_revision_preserves_financial_approval_and_reuses_independent_review(): void
+    {
+        extract($this->fixture());
+        $line->update(['period_amounts'=>['1'=>'60.00','2'=>'40.00'],'metadata'=>[
+            'budget_detail'=>['group'=>'Program','quantity'=>'2.0000','unit_price'=>'50.0000','calculated_amount'=>'100.00'],
+            'activity_months'=>['2036-03'],'budget_import_key'=>'original-import',
+        ],'approved_at'=>now()->subDays(2)]);
+        $line->refresh();
+        $financial=$line->only(['amount','period_amounts','approved_by','approved_at','created_by','status']);
+        $detail=$line->metadata['budget_detail'];
+        $recon=app(FinancialReconciliationService::class);
+        $initialRun=$recon->prepare($cycle,$maker->id);
+        $before=$recon->calculate($cycle);
+        $preview=app(BudgetChangePreview::class);
+        $service=app(BudgetRevisionService::class);
+        $inputs=[['id'=>(string)$line->id,'amount'=>'','activity_mode'=>'explicit','activity_months'=>['2036-07','2036-05']]];
+        $calculate=fn ($data)=>$preview->preview($cycle,$maker->id,$unit->id,$data,null,true);
+        $submit=fn ($data,$result)=>$service->submit($cycle,$maker->id,$unit->id,$data,$result,'Perubahan jadwal kegiatan',null,true);
+        foreach ([
+            ['activity_months'=>['2037-01']],
+            ['activity_months'=>['2036-05','2036-05']],
+            ['activity_months'=>[]],
+            ['amount'=>'101.00'],
+            ['periods'=>['2036-01'=>'100']],
+        ] as $bad) $this->denied(fn()=>$calculate([array_replace($inputs[0],$bad)]));
+        $this->denied(fn()=>$preview->preview($cycle,$maker->id,$unit->id,$inputs,(int)$other->unit_id,true));
+        $this->denied(fn()=>$preview->preview($cycle,$maker->id,$unit->id,$inputs));
+        $this->denied(fn()=>$preview->preview($cycle,$guest->id,$unit->id,$inputs,null,true),AuthorizationException::class);
+        $this->denied(fn()=>$calculate([array_replace($inputs[0],['id'=>(string)$other->id])]));
+        $same=[array_replace($inputs[0],['activity_months'=>['2036-03']])];
+        $this->denied(fn()=>$submit($same,$calculate($same)));
+        $page=Livewire::actingAs($maker)->test(RkaPlatformWorkspace::class)
+            ->set('budgetSimulationUnit',(string)$unit->id)->set('budgetSimulationActivityOnly',true)
+            ->set('budgetSimulationLines.0.id',(string)$line->id)
+            ->assertSet('budgetSimulationLines.0.activity_months',['2036-03'])
+            ->assertDontSee('Ubah rencana bulanan')
+            ->set('budgetSimulationLines.0.activity_months',['2036-07','2036-05'])
+            ->call('simulateBudgetChanges')->assertHasNoErrors()
+            ->assertSet('budgetSimulationResult.difference','0.00')
+            ->assertSet('budgetSimulationResult.rows.0.proposed_activity',['2036-05','2036-07'])
+            ->assertSee('Semula: 2036-03')->assertSee('Usulan: 2036-05, 2036-07')
+            ->set('budgetRevisionReason','Perubahan jadwal kegiatan')
+            ->call('submitBudgetRevision')->assertHasNoErrors();
+        $revision=BudgetRevision::sole();
+        $this->assertSame(['2036-03'],$line->fresh()->metadata['activity_months']);
+        $this->assertSame($financial,$line->fresh()->only(array_keys($financial)));
+        $this->assertSame($before,$recon->calculate($cycle));
+        $this->denied(fn()=>$submit($inputs,$calculate($inputs)));
+        $page->call('decideBudgetRevision',$revision->id,'approved')->assertForbidden();
+        $this->assertContains('budget-revision:'.$revision->id,array_column(app(TaskInboxService::class)->forCycle($org->id,$cycle->id,$checker->id),'key'));
+        Livewire::actingAs($checker)->test(RkaPlatformWorkspace::class)
+            ->call('focusBudgetRevision',$revision->id)->assertHasNoErrors()
+            ->assertSee('Nominal dan jadwal pembayaran tetap.')
+            ->call('decideBudgetRevision',$revision->id,'approved')->assertHasNoErrors();
+        $line->refresh();
+        $this->assertSame($financial,$line->only(array_keys($financial)));
+        $this->assertSame($detail,$line->metadata['budget_detail']);
+        $this->assertSame('original-import',$line->metadata['budget_import_key']);
+        $this->assertSame(['2036-05','2036-07'],$line->metadata['activity_months']);
+        $this->assertSame('approved',$revision->fresh()->status);
+        $this->assertSame($checker->id,$revision->fresh()->decided_by);
+        $after=$recon->calculate($cycle);
+        $this->assertSame($before['report'],$after['report']);
+        // Existing accounting digest binds all approved budget attributes.
+        $this->assertNotSame($before['source_hash'],$after['source_hash']);
+        $this->assertSame($before['source_hash'],DB::table('rka_reconciliation_runs')->where('id',$initialRun)->value('source_hash'));
+        $this->assertSame('draft',DB::table('rka_reconciliation_runs')->where('cycle_id',$cycle->id)->latest('version')->value('status'));
+
+        $copy=[array_replace($inputs[0],['activity_mode'=>'budget','activity_months'=>[]])];
+        $stale=$calculate($copy);
+        $this->assertSame(['2036-01','2036-02'],$stale['rows'][0]['proposed_activity']);
+        $line->update(['metadata'=>array_replace($line->metadata,['activity_months'=>['2036-06']])]);
+        $this->denied(fn()=>$submit($copy,$stale));
+        $pending=$submit($copy,$calculate($copy));
+        $line->update(['metadata'=>array_replace($line->fresh()->metadata,['activity_months'=>['2036-08']])]);
+        $this->denied(fn()=>$service->decide($cycle,$pending->id,$checker->id,'approved'));
+        $service->decide($cycle,$pending->id,$checker->id,'rejected');
+        $this->assertSame(['2036-08'],$line->fresh()->metadata['activity_months']);
+        $repaired=$submit($copy,$calculate($copy));
+        $service->decide($cycle,$repaired->id,$checker->id,'approved');
+        $this->assertSame(['2036-01','2036-02'],$line->fresh()->metadata['activity_months']);
+        $this->assertSame($financial,$line->fresh()->only(array_keys($financial)));
+        $this->denied(fn()=>$calculate([array_replace($copy[0],['id'=>(string)$second->id])]));
+        // Invalid legacy activity metadata can be explicitly repaired without changing valid finance.
+        $line->update(['metadata'=>array_replace($line->fresh()->metadata,['activity_months'=>['2037-01']])]);
+        $remove=[array_replace($inputs[0],['activity_mode'=>'none','activity_months'=>[]])];
+        $this->assertTrue($calculate($remove)['rows'][0]['baseline_activity_invalid']);
+        $r=$submit($remove,$calculate($remove));
+        $service->decide($cycle,$r->id,$checker->id,'approved');
+        $this->assertArrayNotHasKey('activity_months',$line->fresh()->metadata);
+        $this->assertSame($financial,$line->fresh()->only(array_keys($financial)));
+        $this->assertSame($detail,$line->fresh()->metadata['budget_detail']);
+        $cycle->update(['status'=>'closed']);
+        $this->denied(fn()=>$submit($inputs,$calculate($inputs)));
+    }
+
 }

@@ -44,6 +44,7 @@ class RkaPlatformWorkspace extends Page
     #[Locked]
     public string $reviewImportFingerprint = '';
     public string $budgetSimulationUnit = '';
+    public bool $budgetSimulationActivityOnly = false;
     public string $budgetSimulationDestination = '';
     public string $budgetSimulationSearch = '';
     public array $budgetSimulationLines = [
@@ -1045,6 +1046,12 @@ class RkaPlatformWorkspace extends Page
         $this->dispatch('rka-budget-review-focused', id: $this->reviewBudgetId);
     }
 
+    public function updatedBudgetSimulationActivityOnly(): void
+    {
+        $this->reset('budgetSimulationDestination','budgetSimulationLines','budgetSimulationSearch','budgetSimulationResult','budgetRevisionReason');
+        $this->resetValidation();
+    }
+
     public function updatedBudgetSimulationUnit(): void
     {
         $this->reset('budgetSimulationDestination', 'budgetSimulationLines', 'budgetSimulationSearch', 'budgetSimulationResult', 'budgetRevisionReason');
@@ -1081,6 +1088,12 @@ class RkaPlatformWorkspace extends Page
             ->where('cycle_id', $cycle->id)->where('unit_id', $unit)
             ->where('status', 'approved')->find($id);
         if (!$line) return;
+        if ($this->budgetSimulationActivityOnly) {
+            $months = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycle,$line->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY] ?? null);
+            $this->budgetSimulationLines[$index]['activity_mode'] = 'explicit';
+            $this->budgetSimulationLines[$index]['activity_months'] = $months ?? [];
+            return;
+        }
         $periods = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycle, $line->period_amounts, $line->amount);
         if ($periods !== null && $this->simulationDestination() === null) {
             $this->budgetSimulationLines[$index]['periods'] = $periods;
@@ -1094,16 +1107,19 @@ class RkaPlatformWorkspace extends Page
             'budgetSimulationUnit' => 'required|integer|min:1',
             'budgetSimulationDestination' => 'nullable|integer|min:1|different:budgetSimulationUnit',
             'budgetSimulationLines' => 'required|array|max:2',
-            'budgetSimulationLines.*' => 'required|array:id,amount,periods,month',
+            'budgetSimulationLines.*' => 'required|array:id,amount,periods,month,activity_mode,activity_months',
             'budgetSimulationLines.*.id' => 'nullable|string|max:18',
             'budgetSimulationLines.*.amount' => 'nullable|string|max:32',
             'budgetSimulationLines.*.periods' => 'nullable|array|max:24',
             'budgetSimulationLines.*.periods.*' => 'nullable|string|max:18',
             'budgetSimulationLines.*.month' => 'nullable|string|max:7',
+            'budgetSimulationLines.*.activity_mode' => 'sometimes|in:none,budget,explicit',
+            'budgetSimulationLines.*.activity_months' => 'sometimes|array|max:24',
+            'budgetSimulationLines.*.activity_months.*' => 'string|max:7',
         ]);
 
         $this->budgetSimulationResult = app(\App\Services\RkaPlatform\BudgetChangePreview::class)->preview(
-            $this->cycle(), (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationLines, $this->simulationDestination(),
+            $this->cycle(), (int) auth()->id(), (int) $this->budgetSimulationUnit, $this->budgetSimulationLines, $this->simulationDestination(), $this->budgetSimulationActivityOnly,
         );
         $this->dispatch('rka-budget-simulated');
     }
@@ -1115,17 +1131,20 @@ class RkaPlatformWorkspace extends Page
             'budgetSimulationUnit' => 'required|integer|min:1',
             'budgetSimulationDestination' => 'nullable|integer|min:1|different:budgetSimulationUnit',
             'budgetSimulationLines' => 'required|array|max:2',
-            'budgetSimulationLines.*' => 'required|array:id,amount,periods,month',
+            'budgetSimulationLines.*' => 'required|array:id,amount,periods,month,activity_mode,activity_months',
             'budgetSimulationLines.*.id' => 'nullable|string|max:18',
             'budgetSimulationLines.*.amount' => 'nullable|string|max:32',
             'budgetSimulationLines.*.periods' => 'nullable|array|max:24',
             'budgetSimulationLines.*.periods.*' => 'nullable|string|max:18',
             'budgetSimulationLines.*.month' => 'nullable|string|max:7',
+            'budgetSimulationLines.*.activity_mode' => 'sometimes|in:none,budget,explicit',
+            'budgetSimulationLines.*.activity_months' => 'sometimes|array|max:24',
+            'budgetSimulationLines.*.activity_months.*' => 'string|max:7',
             'budgetRevisionReason' => 'required|string|min:5|max:1000',
         ]);
         app(BudgetRevisionService::class)->submit($this->cycle(), (int) auth()->id(),
             (int) $this->budgetSimulationUnit, $this->budgetSimulationLines, $this->budgetSimulationResult,
-            $this->budgetRevisionReason, $this->simulationDestination());
+            $this->budgetRevisionReason, $this->simulationDestination(), $this->budgetSimulationActivityOnly);
         $this->reset('budgetSimulationResult', 'budgetRevisionReason', 'budgetSimulationLines');
         $this->dispatch('rka-budget-revision-submitted');
         \Filament\Notifications\Notification::make()->success()->title('Revisi diajukan. Anggaran belum berubah.')->send();
