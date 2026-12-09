@@ -42,13 +42,18 @@ class ContributionService
 
     public function accept(Invitation $invite, int $userId): void
     {
-        $this->access->membership($invite->organization_id, $userId);
-        if ($invite->invited_user_id !== $userId || $invite->status !== 'invited' ||
-            $invite->expires_at->isPast()) {
-            throw new AuthorizationException('Undangan tidak berlaku.');
-        }
-        $invite->update(['status' => 'accepted', 'accepted_at' => now()]);
-        $this->audit->record($invite->organization_id, $userId, 'invitation.accepted', 'invitation', $invite->id);
+        DB::transaction(function () use ($invite,$userId) {
+            $instance = QuestionInstance::whereKey($invite->instance_id)->lockForUpdate()->firstOrFail();
+            $locked = Invitation::where('instance_id',$instance->id)->lockForUpdate()->findOrFail($invite->id);
+            $this->access->membership($instance->organization_id,$userId);
+            if ($locked->organization_id !== $instance->organization_id || $instance->status !== 'open' ||
+                $locked->invited_user_id !== $userId || $locked->status !== 'invited' ||
+                !$locked->expires_at->isFuture()) {
+                throw new AuthorizationException('Undangan tidak berlaku atau pertanyaan sudah ditutup.');
+            }
+            $locked->update(['status'=>'accepted','accepted_at'=>now()]);
+            $this->audit->record($instance->organization_id,$userId,'invitation.accepted','invitation',$locked->id);
+        },3);
     }
 
     public function revoke(Invitation $invite, int $actorId): void

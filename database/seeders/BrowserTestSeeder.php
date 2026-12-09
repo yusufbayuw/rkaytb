@@ -201,6 +201,28 @@ class BrowserTestSeeder extends Seeder
             'snapshot'=>$snapshot,'published_at'=>now(),'approved_by'=>$planOwner->id]);
         app(\App\Services\RkaPlatform\AuditTrail::class)->record($planOrg->id,$planOwner->id,'book.published','book',$priorBook->id,
             ['sha256'=>$snapshot['sha256'],'kind'=>'planning']);
+        // Separate role-based narrative rehearsal; never touch the planning-book fixture.
+        $narrativeOrg = Organization::create(['name'=>'Organisasi Narasi Uji','slug'=>'narrative-handoff-browser']);
+        $narrativeCycle = Cycle::create(['organization_id'=>$narrativeOrg->id,'name'=>'Siklus Narasi Uji','year'=>2041,
+            'starts_on'=>'2041-01-01','ends_on'=>'2041-12-31']);
+        $narrativeUnit = OrganizationUnit::create(['organization_id'=>$narrativeOrg->id,'code'=>'NAR','name'=>'Unit Narasi']);
+        $narrativeOwner = User::create(['name'=>'Penanggung Jawab Narasi Uji','email'=>'narrative-owner@example.test','password'=>$password]);
+        $narrativeContributor = User::create(['name'=>'Kontributor Narasi Uji','email'=>'narrative-contributor@example.test','password'=>$password]);
+        $narrativeReviewer = User::create(['name'=>'Pemeriksa Narasi Uji','email'=>'narrative-reviewer@example.test','password'=>$password]);
+        foreach ([[$narrativeOwner,'unit_manager'],[$narrativeContributor,'contributor'],[$narrativeReviewer,'reviewer']] as [$person,$role]) {
+            Membership::create(['organization_id'=>$narrativeOrg->id,'user_id'=>$person->id,'roles'=>[$role],
+                'unit_id'=>$narrativeUnit->id,'active'=>true]);
+        }
+        $narrativeQuestion = \App\Models\RkaPlatform\Question::create(['organization_id'=>$narrativeOrg->id,
+            'code'=>'NARRATIVE','prompt'=>'Rencana program unit','evidence_policy'=>[]]);
+        foreach (['desktop-0','desktop-1','mobile-0','mobile-1'] as $fixture) {
+            $instance = \App\Models\RkaPlatform\QuestionInstance::create([
+                'organization_id'=>$narrativeOrg->id,'cycle_id'=>$narrativeCycle->id,'unit_id'=>$narrativeUnit->id,
+                'question_id'=>$narrativeQuestion->id,'owner_user_id'=>$narrativeOwner->id,'reviewer_user_id'=>$narrativeReviewer->id,
+                'prompt_snapshot'=>'Kontribusi '.$fixture.': jelaskan rencana kegiatan, sasaran, jadwal pelaksanaan, dan sumber data yang dapat diperiksa. Akhir pertanyaan lengkap.',
+            ]);
+            $contribution->invite($instance,$narrativeOwner->id,$narrativeContributor->id);
+        }
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $routes = [];
         foreach (\Filament\Facades\Filament::getPanel('admin')->getResources() as $resource) {

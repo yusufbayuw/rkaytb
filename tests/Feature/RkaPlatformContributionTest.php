@@ -94,4 +94,88 @@ class RkaPlatformContributionTest extends TestCase
         $this->expectException(AuthorizationException::class);
         app(TenantAccess::class)->requireRole($org->id, $user->id, ['owner']);
     }
+
+    public function test_contribution_handoff_returns_stale_sources_to_the_assigned_owner_and_preserves_scope(): void
+    {
+        $org=$this->createOrganization('handoff');
+        $owner=User::factory()->create();
+        $contributor=User::factory()->create();
+        $reviewer=User::factory()->create();
+        $this->enroll($org,$owner,'unit_manager');
+        $this->enroll($org,$contributor,'contributor');
+        $this->enroll($org,$reviewer,'reviewer');
+        $cycle=Cycle::create(['organization_id'=>$org->id,'name'=>'RKA 2040','year'=>2040,
+            'starts_on'=>'2040-01-01','ends_on'=>'2040-12-31']);
+        $previous=Cycle::create(['organization_id'=>$org->id,'name'=>'RKA 2039','year'=>2039,
+            'starts_on'=>'2039-01-01','ends_on'=>'2039-12-31']);
+        $question=Question::create(['organization_id'=>$org->id,'code'=>'HANDOFF','prompt'=>'Sumber program','evidence_policy'=>[]]);
+        $prompt=str_repeat('Jelaskan rencana kegiatan unit secara rinci. ',4).'Kalimat terakhir wajib tampil.';
+        $make=fn ($cycleId)=>QuestionInstance::create(['organization_id'=>$org->id,'cycle_id'=>$cycleId,
+            'question_id'=>$question->id,'owner_user_id'=>$owner->id,'reviewer_user_id'=>$reviewer->id,
+            'prompt_snapshot'=>$prompt]);
+        $instance=$make($cycle->id);
+        $oldInstance=$make($previous->id);
+        $closed=$make($cycle->id);
+        $svc=app(ContributionService::class);
+        $invite=$svc->invite($instance,$owner->id,$contributor->id);
+        $oldInvite=$svc->invite($oldInstance,$owner->id,$contributor->id);
+        $closedInvite=$svc->invite($closed,$owner->id,$contributor->id);
+        $closed->update(['status'=>'verified']);
+        $tasks=fn($user)=>collect(app(\App\Services\RkaPlatform\TaskInboxService::class)
+            ->forCycle($org->id,$cycle->id,$user->id))->keyBy('key');
+        $this->assertSame(['invite:'.$invite->id],$tasks($contributor)->keys()->all());
+        $page=\Livewire\Livewire::actingAs($contributor)->test(\App\Filament\Pages\RkaPlatformWorkspace::class)
+            ->call('acceptInvite',$oldInvite->id)->assertNotFound();
+        \Livewire\Livewire::actingAs($contributor)->test(\App\Filament\Pages\RkaPlatformWorkspace::class)
+            ->call('acceptInvite',$closedInvite->id)->assertForbidden();
+        $this->assertSame('invited',$oldInvite->fresh()->status);
+        $this->assertSame('invited',$closedInvite->fresh()->status);
+        $page=\Livewire\Livewire::actingAs($contributor)->test(\App\Filament\Pages\RkaPlatformWorkspace::class)
+            ->call('acceptInvite',$invite->id)->assertHasNoErrors()
+            ->assertSet('instanceId',$instance->id)->assertDispatched('rka-question-focused')
+            ->assertSee($prompt)->assertSee('Kirim Jawaban')->assertDontSee('Ajukan Sintesis')
+            ->set('answerText','Jawaban awal kontributor.')->call('submitAnswer')->assertHasNoErrors()
+            ->assertSet('answerRevision',1);
+        $answer=Answer::where('instance_id',$instance->id)->sole();
+        $this->assertCount(0,$tasks($contributor));
+        $this->assertSame('Tinjau draf sintesis',$tasks($owner)->get('synthesis:'.$instance->id)['title']);
+        $ownerPage=\Livewire\Livewire::actingAs($owner)->test(\App\Filament\Pages\RkaPlatformWorkspace::class)
+            ->call('selectInstance',$instance->id)->assertDispatched('rka-question-focused')
+            ->assertSet('synthesisAnswerIds',[$answer->id])->assertSee('Jawaban awal kontributor.')
+            ->set('synthesisText','Sintesis awal.')->call('synthesize')->assertHasNoErrors();
+        $first=\App\Models\RkaPlatform\Synthesis::where('instance_id',$instance->id)->sole();
+        $this->assertTrue($tasks($reviewer)->has('review:'.$instance->id));
+        $this->assertFalse($tasks($owner)->has('synthesis:'.$instance->id));
+        // The contributor legitimately revises their own answer while the instance is open.
+        $revision=$svc->submitAnswer($instance,$contributor->id,'Jawaban terbaru kontributor.',1);
+        $this->assertSame('Perbarui draf sintesis',$tasks($owner)->get('synthesis:'.$instance->id)['title']);
+        $this->assertFalse($tasks($reviewer)->has('review:'.$instance->id));
+        $this->assertSame('pending_review',$first->fresh()->status);
+        \Livewire\Livewire::actingAs($reviewer)->test(\App\Filament\Pages\RkaPlatformWorkspace::class)
+            ->call('selectInstance',$instance->id)->assertSee('Sumber jawaban sudah berubah.')
+            ->assertDontSee('Verifikasi (jika berwenang)')
+            ->call('verifySynthesis',$first->id)->assertHasErrors('synthesis')
+            ->assertSee('Jawaban sumber sudah diperbarui.');
+        \Livewire\Livewire::actingAs($owner)->test(\App\Filament\Pages\RkaPlatformWorkspace::class)
+            ->call('selectInstance',$instance->id)
+            ->assertSet('synthesisAnswerIds',[$revision->id])
+            ->call('refreshSynthesisDraft')->assertSet('synthesisAnswerIds',[$revision->id])
+            ->set('synthesisText','Sintesis terbaru terverifikasi.')->call('synthesize')->assertHasNoErrors();
+        $new=\App\Models\RkaPlatform\Synthesis::where('instance_id',$instance->id)->latest('version')->firstOrFail();
+        $this->assertTrue($tasks($reviewer)->has('review:'.$instance->id));
+        $this->assertFalse($tasks($owner)->has('synthesis:'.$instance->id));
+        \Livewire\Livewire::actingAs($reviewer)->test(\App\Filament\Pages\RkaPlatformWorkspace::class)
+            ->call('selectInstance',$instance->id)->assertSee('Sintesis terbaru terverifikasi.')
+            ->call('verifySynthesis',$new->id)->assertHasNoErrors()
+            ->assertDontSee('Verifikasi (jika berwenang)');
+        $this->assertSame('verified',$instance->fresh()->status);
+        $this->assertSame('pending_review',$first->fresh()->status);
+        $this->assertSame('verified',$new->fresh()->status);
+        $this->assertCount(0,$tasks($reviewer));
+        $this->assertCount(0,$tasks($owner));
+        \Livewire\Livewire::actingAs($contributor)->test(\App\Filament\Pages\RkaPlatformWorkspace::class)
+            ->call('selectInstance',$instance->id)->assertSee('Sintesis terbaru terverifikasi.')
+            ->assertDontSee('Sintesis awal.')->assertDontSee('Kirim Jawaban');
+    }
+
 }
