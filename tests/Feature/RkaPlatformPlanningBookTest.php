@@ -1028,6 +1028,21 @@ class RkaPlatformPlanningBookTest extends TestCase
         $oldSnapshot['reporting_schema_version']=11;
         $this->assertNull(app(\App\Services\RkaPlatform\ProgramTimeline::class)->table($oldSnapshot));
         $this->assertSame([] ,app(\App\Services\RkaPlatform\ProgramTimeline::class)->printGroups($oldSnapshot));
+        // Activity-only revisions update the next source, never the published version or cash.
+        $revisions=app(\App\Services\RkaPlatform\BudgetRevisionService::class);
+        $change=app(\App\Services\RkaPlatform\BudgetChangePreview::class);
+        $inputs=[['id'=>(string)$line->id,'amount'=>'','activity_mode'=>'explicit','activity_months'=>['2037-11']]];
+        $result=$change->preview($cycle,$users['owner']->id,$unit->id,$inputs,null,true);
+        $request=$revisions->submit($cycle,$users['owner']->id,$unit->id,$inputs,$result,'Pindah waktu kegiatan',null,true);
+        $pending=$capture->capture($cycle,false,true);
+        $this->assertSame(['2037-03','2037-07'],$pending['financial_report']['program_timeline']['rows'][0]['months']);
+        $this->invalid(fn()=>$capture->capture($cycle));
+        $revisions->decide($cycle,$request->id,$users['finance']->id,'approved');
+        $fresh=$capture->capture($cycle);
+        $this->assertSame(['2037-11'],$fresh['financial_report']['program_timeline']['rows'][0]['months']);
+        $this->assertSame($source['financial_report']['consolidated'],$fresh['financial_report']['consolidated']);
+        $this->assertSame($source['financial_report']['cash_projection'],$fresh['financial_report']['cash_projection']);
+        $this->assertNotSame($source['planning_source_hash'],$fresh['planning_source_hash']);
         $this->assertSame($frozen,$published->fresh()->snapshot);
     }
 

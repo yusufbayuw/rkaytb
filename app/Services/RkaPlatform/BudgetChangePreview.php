@@ -44,11 +44,12 @@ class BudgetChangePreview
         }
 
         return $query->orderByDesc('id')->limit(30)->get(['id', 'name', 'category'])
-            ->merge($approved->whereKey($selected)->get(['id', 'name', 'category', 'amount', 'period_amounts']));
+            ->merge($approved->whereKey($selected)->get(['id', 'name', 'category', 'amount', 'period_amounts', 'metadata']));
     }
 
-    public function preview(Cycle $cycle, int $actor, int $unit, array $lines, ?int $destination = null): array
+    public function preview(Cycle $cycle, int $actor, int $unit, array $lines, ?int $destination = null, bool $activityOnly = false): array
     {
+        if ($activityOnly && $destination !== null) $this->fail('Koreksi jadwal kegiatan tidak dapat digabung dengan transfer.');
         if ($destination !== null) return $this->transfer($cycle, $actor, $unit, $destination, $lines);
         $scope = $this->approved($cycle, $actor, $unit);
         $chosen = [];
@@ -58,7 +59,7 @@ class BudgetChangePreview
         foreach ($lines as $line) {
             $id = $line['id'] ?? '';
             $amount = $line['amount'] ?? '';
-            if ($id === '' && $amount === '' && empty($line['periods']) && empty($line['month'])) {
+            if ($id === '' && $amount === '' && empty($line['periods']) && empty($line['month']) && empty($line['activity_mode']) && empty($line['activity_months'])) {
                 continue;
             }
             if (!preg_match('/^[1-9][0-9]{0,17}$/D', (string) $id) || isset($chosen[(int) $id])) {
@@ -82,7 +83,25 @@ class BudgetChangePreview
             $base = (string) $line->amount;
             $schedule = $this->baselineSchedule($cycle, $line);
             $fields = [];
-            if ($schedule !== null) {
+            if ($activityOnly) {
+                if (($input['amount'] ?? '') !== '' || !empty($input['periods']) || !empty($input['month'])) {
+                    $this->fail('Koreksi kegiatan tidak menerima perubahan nominal atau jadwal pembayaran.');
+                }
+                $mode = $input['activity_mode'] ?? '';
+                if (!is_string($mode) || !in_array($mode,['none','budget','explicit'],true)) {
+                    $this->fail('Pilih perlakuan jadwal kegiatan.');
+                }
+                $raw = $line->metadata[BudgetActivityPlan::KEY] ?? null;
+                $old = BudgetActivityPlan::read($cycle,$raw);
+                $next = BudgetActivityPlan::normalize($cycle,$mode,$input['activity_months'] ?? [],$schedule);
+                $proposed = $base;
+                $fields = ['activity_only'=>true,'baseline_activity'=>$old,'proposed_activity'=>$next,
+                    'baseline_activity_invalid'=>$raw !== null && $old === null,
+                    'activity_base_hash'=>BudgetDraftService::fingerprint($line)];
+                if ($schedule !== null) $fields += ['baseline_periods'=>$schedule,'proposed_periods'=>$schedule];
+            } elseif (array_key_exists('activity_mode',$input) || array_key_exists('activity_months',$input)) {
+                $this->fail('Gunakan mode koreksi jadwal kegiatan untuk mengubah waktu pelaksanaan.');
+            } elseif ($schedule !== null) {
                 $plan = BudgetPeriodPlan::revision($cycle, $input['periods'] ?? null);
                 $proposed = $plan['amount'];
                 if (($input['amount'] ?? '') !== '' &&
@@ -139,6 +158,9 @@ class BudgetChangePreview
             $month = $lines[$index]['month'] ?? '';
             $fields = [];
             if (!empty($lines[$index]['periods'])) $this->fail('Untuk transfer, pilih bulan penyesuaian saja.');
+            if (array_key_exists('activity_mode',$lines[$index]) || array_key_exists('activity_months',$lines[$index])) {
+                $this->fail('Koreksi jadwal kegiatan tidak dapat digabung dengan transfer.');
+            }
             if ($schedule !== null) {
                 if (!is_string($month) || !array_key_exists($month, $schedule)) $this->fail('Pilih bulan penyesuaian transfer untuk baris yang memiliki rencana bulanan.');
                 $adjusted = $schedule;
@@ -174,7 +196,9 @@ class BudgetChangePreview
     public static function changed(array $row): bool
     {
         return bccomp($row['difference'], '0', 2) !== 0 ||
-            ($row['baseline_periods'] ?? null) !== ($row['proposed_periods'] ?? null);
+            ($row['baseline_periods'] ?? null) !== ($row['proposed_periods'] ?? null) ||
+            (($row['activity_only'] ?? false) === true &&
+                (($row['baseline_activity_invalid'] ?? false) || ($row['baseline_activity'] ?? null) !== ($row['proposed_activity'] ?? null)));
     }
 
 }
