@@ -1560,6 +1560,9 @@
                                                     </div>
                                                     @if(!empty($table['detail_history']))</details>@endif
                                                 @endforeach
+                                                @if(in_array($selectedSection->block_type,['unit_budget','unit_kpi'],true))
+                                                    @include('filament.pages.partials.rka-book-verified-narratives')
+                                                @endif
                                             </div>
                                         @else
                                             <p class="mt-3 text-sm text-gray-500">Tabel otomatis tersedia setelah sumber data siap.</p>

@@ -1050,6 +1050,17 @@ test('planning book reviews approved budget without closing or journal data', as
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
     await workspace.getByRole('button', { name: 'Ringkasan Anggaran per Unit', exact: true }).click();
+    const narrativeSummary = workspace.locator('summary').filter({ hasText: /^Narasi unit terverifikasi \(1\)$/ });
+    await expect(narrativeSummary).toBeVisible();
+    await narrativeSummary.click();
+    const narrativePanel = narrativeSummary.locator('..');
+    await expect(narrativePanel.getByText('Narasi program unit terverifikasi untuk pengujian.', { exact: true })).toBeVisible();
+    await expect(narrativePanel.getByText('Program unit untuk siklus ini', { exact: true })).toBeVisible();
+    await expect(narrativePanel.getByText(/PROGRAM-UJI · pertanyaan #/)).toBeVisible();
+    await expect(narrativePanel).not.toContainText('Jawaban mentah khusus pengujian');
+    await expect(narrativePanel).not.toContainText('Narasi belum terverifikasi khusus pengujian');
+    await narrativePanel.screenshot({ path: info.outputPath('verified-unit-narrative.png') });
+    await narrativeSummary.click();
     const ratios = workspace.locator('[aria-label="Isi bagian otomatis"]').locator('table').filter({ has: page.getByText('Beban tanpa investasi / pendapatan (%)', { exact: true }) });
     await expect(ratios).toContainText('25,05');
     await expect(ratios).toContainText('74,95');

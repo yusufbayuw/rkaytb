@@ -266,6 +266,7 @@ class BookExportService
             foreach (array_values($snapshot['sections']) as $i => $section) {
                 $html .= '<p>'.$this->esc($this->sectionTitle($snapshot, $section, $i)).'</p>';
             }
+            if (VerifiedBookNarratives::report($snapshot)) $html .= '<p>Narasi unit terverifikasi</p>';
             if ($timeline) $html .= '<p>Lampiran · Rencana bulanan</p>';
             if (app(ProgramTimeline::class)->table($snapshot)) $html .= '<p>Lampiran · Timeline program kerja</p>';
             if ($appendix) $html .= '<p>Lampiran · Rincian anggaran dan matriks bulanan (landscape)</p>';
@@ -307,6 +308,21 @@ class BookExportService
                         $hasChart = true;
                     }
                 }
+            }
+            $html .= '</section>';
+        }
+        if ($narratives = VerifiedBookNarratives::report($snapshot)) {
+            $html .= '<section><h2>Narasi unit terverifikasi</h2><p class="small">'.$this->esc($narratives['notice']).'</p>';
+            $unitId = false;
+            foreach ($narratives['rows'] as $row) {
+                if ($unitId !== $row['unit_id']) {
+                    $unitId = $row['unit_id'];
+                    $html .= '<h3>'.$this->esc($row['unit']).'</h3>';
+                }
+                $html .= '<h4 style="page-break-after:avoid">'.$this->esc($row['question_code']).'</h4>'.
+                    '<p class="small">'.$this->esc(VerifiedBookNarratives::source($row)).'</p>'.
+                    '<p style="white-space:pre-wrap;overflow-wrap:break-word">'.$this->esc($row['prompt']).'</p>'.
+                    '<p style="white-space:pre-wrap;overflow-wrap:break-word">'.$this->esc($row['content']).'</p>';
             }
             $html .= '</section>';
         }
@@ -471,6 +487,22 @@ class BookExportService
                         $appendix->getStyle('A'.($index + 2).':'.$end.($index + 2))->getFont()->setBold(true);
                     }
                 }
+            }
+            if ($verified = VerifiedBookNarratives::report($snapshot)) {
+                $unitNarrative = $book->createSheet(); $unitNarrative->setTitle('Narasi Terverifikasi');
+                $rows = VerifiedBookNarratives::spreadsheetRows($verified);
+                $this->fill($unitNarrative,['headers'=>['Unit','Sumber','Bagian','Potongan','Isi'],'rows'=>$rows],[]);
+                foreach (['A'=>30,'B'=>48,'C'=>18,'D'=>12,'E'=>88] as $column=>$width) {
+                    $unitNarrative->getColumnDimension($column)->setWidth($width);
+                }
+                if ($rows) {
+                    $unitNarrative->getStyle('A2:E'.(count($rows)+1))->getAlignment()->setWrapText(true)->setVertical('top');
+                    foreach ($rows as $index=>$row) {
+                        $lines = array_sum(array_map(fn ($line)=>max(1,(int)ceil(mb_strlen($line)/80)),preg_split('/\\R/u',$row[4])));
+                        $unitNarrative->getRowDimension($index+2)->setRowHeight(min(390,max(60,15*($lines+1))));
+                    }
+                }
+                $unitNarrative->getComment('A1')->getText()->createTextRun($verified['notice'].' Isi yang panjang dipecah menjadi potongan berurutan.');
             }
             $narrative = $book->createSheet(); $narrative->setTitle('Narasi');
             $narrative->fromArray(['Bagian','Jenis','Isi', ...(!empty($snapshot['is_draft']) ? ['Status review terakhir'] : [])], null, 'A1');
@@ -652,6 +684,7 @@ class BookExportService
             foreach (array_values($snapshot['sections']) as $i => $section) {
                 $xml .= $this->wordParagraph($this->sectionTitle($snapshot, $section, $i));
             }
+            if (VerifiedBookNarratives::report($snapshot)) $xml .= $this->wordParagraph('Narasi unit terverifikasi');
             if ($timeline) $xml .= $this->wordParagraph('Lampiran · Rencana bulanan');
             if (app(ProgramTimeline::class)->table($snapshot)) $xml .= $this->wordParagraph('Lampiran · Timeline program kerja');
             if ($appendix) $xml .= $this->wordParagraph('Lampiran · Rincian anggaran dan matriks bulanan (landscape)');
@@ -676,6 +709,21 @@ class BookExportService
                             $xml .= $this->wordParagraph('Grafik menampilkan 12 unit pertama; seluruh unit tersedia pada tabel.');
                         }
                     }
+                }
+            }
+        }
+        if ($verified = VerifiedBookNarratives::report($snapshot)) {
+            $xml .= $this->wordParagraph('Narasi unit terverifikasi','<w:pStyle w:val="Heading1"/>');
+            $xml .= $this->wordParagraph($verified['notice']);
+            $unitId = false;
+            foreach ($verified['rows'] as $row) {
+                if ($unitId !== $row['unit_id']) {
+                    $unitId = $row['unit_id'];
+                    $xml .= $this->wordParagraph($row['unit'],'<w:pStyle w:val="Heading2"/>');
+                }
+                $xml .= $this->wordParagraph(VerifiedBookNarratives::source($row),'<w:keepNext/>');
+                foreach (['prompt','content'] as $key) {
+                    foreach (preg_split('/\\R/u',$row[$key]) as $line) $xml .= $this->wordParagraph($line);
                 }
             }
         }
