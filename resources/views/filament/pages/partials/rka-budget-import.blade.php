@@ -20,7 +20,20 @@
         </label>
         <p wire:loading wire:target="budgetFile" class="text-sm text-gray-500">Mengunggah berkas...</p>
         <x-filament::button type="button" wire:click="previewBudgetImport" wire:loading.attr="disabled" wire:target="budgetFile,budgetImportUnitId,previewBudgetImport,commitBudgetImport">Periksa pratinjau</x-filament::button>
-        @foreach(['budgetFile','budgetImportUnitId','cycle'] as $field)
+        @if(count($errors->get('budgetFile')) > 1)
+            <div class="rounded-lg border border-red-400 p-3 text-sm text-danger-600" role="alert">
+                <p class="font-semibold">{{ count($errors->get('budgetFile')) }} baris perlu diperbaiki. Tidak ada rincian yang diimpor.</p>
+                <ul aria-label="Daftar baris bermasalah" class="mt-2 max-h-64 space-y-1 overflow-y-auto list-disc ps-5">
+                    @foreach($errors->get('budgetFile') as $message)
+                        <li>{{ $message }}</li>
+                    @endforeach
+                </ul>
+                <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">Koreksi baris pada file Excel, unggah kembali, lalu periksa pratinjau.</p>
+            </div>
+        @else
+            @error('budgetFile') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
+        @endif
+        @foreach(['budgetImportUnitId','cycle'] as $field)
             @error($field) <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
         @endforeach
         @if($budgetImportPreview)
