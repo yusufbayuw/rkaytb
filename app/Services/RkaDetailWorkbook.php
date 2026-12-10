@@ -20,7 +20,7 @@ class RkaDetailWorkbook
         $nodes = $children = [];
         $total = '0.00';
         foreach ($rows as $number=>$row) {
-            $id = $row['root']; $parent = $row['child'];
+            $id = $row['root']; $parent = $row['child']===''?'0':$row['child'];
             if (!preg_match('/^[1-9][0-9]{0,8}$/D',$id) || !preg_match('/^(0|[1-9][0-9]{0,8})$/D',$parent)
                 || isset($nodes[$id])) $this->fail('Baris '.$number.': root/child tidak valid atau ID berulang.');
             if ($row['URAIAN']==='' || mb_strlen($row['URAIAN'])>255 || mb_strlen($row[''])>255) {

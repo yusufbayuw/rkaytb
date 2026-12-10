@@ -15,6 +15,11 @@ class ManageRkas extends ManageRecords
     use \Filament\Pages\Concerns\ExposesTableToWidgets;
     protected static string $resource = RkaResource::class;
 
+    public function getSubheading(): string
+    {
+        return 'Data RKA lama tanpa siklus tahun. Susun anggaran baru di Anggaran RKA; pertahankan data lama sampai pemetaan terverifikasi.';
+    }
+
     public function getTabs(): array
     {
         $tabs = ['all' => Tab::make('Semua')];
@@ -28,7 +33,8 @@ class ManageRkas extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
-            ...\App\Filament\Actions\RkaDetailActions::actions(),
+            Actions\Action::make('openWorkspaceBudget')->label('Buka Anggaran RKA')->icon('heroicon-o-table-cells')
+                ->visible(fn()=>\App\Filament\Pages\RkaBudget::canAccess())->url(fn()=>\App\Filament\Pages\RkaBudget::getUrl()),
             Actions\Action::make('toggleEditMode')->label(fn () => auth()->user()->is_editmode ? 'Mode: Edit' : 'Mode: Normal')
                 ->visible(fn () => RkaEntryAccess::canWrite())->action(function (): void {
                     abort_unless(RkaEntryAccess::canWrite(), 403);

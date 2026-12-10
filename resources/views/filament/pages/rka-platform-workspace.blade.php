@@ -3,6 +3,9 @@
         <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
             <h2 class="text-xl font-semibold">Workspace RKA</h2>
             <p class="text-sm text-gray-500">Perencanaan dan Buku RKA lintas organisasi. Nama, unit, jabatan, pertanyaan dan template dikelola oleh pengguna, tanpa organisasi contoh.</p>
+            @if(\App\Filament\Pages\RkaBudget::canAccess())
+                <div class="mt-3"><x-filament::button tag="a" href="{{ \App\Filament\Pages\RkaBudget::getUrl(['organization'=>$organizationId,'cycle'=>$cycleId]) }}" icon="heroicon-o-table-cells">Buka tabel Anggaran RKA</x-filament::button></div>
+            @endif
             @if($organizations->count())
                 <div class="flex flex-wrap gap-2 mt-4">
                     @foreach($organizations as $organization)

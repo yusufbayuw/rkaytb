@@ -1,4 +1,4 @@
-<details wire:ignore.self class="mt-3 rounded-lg border p-3 dark:border-gray-600">
+<details @if($openBudgetImport ?? false) open @endif wire:ignore.self class="mt-3 rounded-lg border p-3 dark:border-gray-600">
     <summary class="min-h-11 cursor-pointer py-2 font-medium">Impor anggaran dari Excel</summary>
     <div class="space-y-3">
         <p class="text-sm text-gray-600 dark:text-gray-300">Gunakan satu file untuk satu unit. Hanya rincian anggaran, tanpa subtotal. Sistem menghitung nominal, memeriksa bulan, dan menambahkan draf tanpa menimpa anggaran existing.</p>
@@ -12,6 +12,12 @@
                 </select>
             </label>
         @endif
+        <label class="block text-sm">Format Excel
+            <select aria-label="Format Excel" wire:model.live="budgetImportFormat" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                <option value="standard">Template Anggaran (lengkap)</option>
+                <option value="detail">Detail (format Excel lama, Januari–Desember)</option>
+            </select>
+        </label>
         <div class="flex flex-wrap gap-2">
             <x-filament::button type="button" color="gray" wire:click="downloadBudgetTemplate" wire:loading.attr="disabled" wire:target="downloadBudgetTemplate">Unduh template</x-filament::button>
         </div>
@@ -19,7 +25,33 @@
             <input aria-label="File anggaran (XLSX, maksimal 5 MB)" type="file" accept=".xlsx" wire:model="budgetFile" class="block w-full rounded-lg border p-2 dark:bg-gray-900" />
         </label>
         <p wire:loading wire:target="budgetFile" class="text-sm text-gray-500">Mengunggah berkas...</p>
+        @if($budgetImportFormat==='detail')
+            <p class="text-sm text-gray-500">Detail menggunakan root, child, kode akun, URAIAN dan bulan 1–12. Hanya kategori tujuan kosong; tahun mengikuti siklus yang dipilih.</p>
+            <x-filament::button type="button" color="gray" wire:click="inspectDetailImport" wire:loading.attr="disabled" wire:target="budgetFile,inspectDetailImport">Baca kelompok Detail</x-filament::button>
+            @if($detailInspection)
+                <div class="rounded-lg border p-3 space-y-2">
+                    <p class="font-medium">{{ $detailInspection['root'] }} · {{ $detailInspection['count'] }} rincian</p>
+                    @foreach($detailInspection['groups'] as $group)
+                        <label class="block text-sm" wire:key="detail-group-{{ $group['id'] }}">{{ $group['name'] }} ({{ \App\Support\RkaDecimal::display($group['total']) }})
+                            <select wire:model.live="detailMapping.{{ $group['id'] }}" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                                <option value="">Pilih kategori tujuan</option>
+                                @foreach($budgetCategories as $category)<option value="{{ $category }}">{{ $category }}</option>@endforeach
+                            </select>
+                        </label>
+                    @endforeach
+                    @if($detailInspection['mixed'])
+                        <p class="text-sm font-medium">Baris induk bernominal langsung:</p>
+                        <ul class="list-disc ps-5 text-sm max-h-48 overflow-y-auto">
+                            @foreach($detailInspection['mixed'] as $mixed)<li>Baris {{ $mixed['row'] }} · {{ $mixed['name'] }} · {{ \App\Support\RkaDecimal::display($mixed['amount']) }}</li>@endforeach
+                        </ul>
+                        <label class="flex gap-2 items-start text-sm"><input type="checkbox" wire:model.live="acceptDetailMixed" /> Nominal tersebut merupakan anggaran tambahan tersendiri, bukan subtotal. Simpan sebagai rincian terpisah.</label>
+                    @endif
+                </div>
+            @endif
+        @endif
+        @if($budgetImportFormat==='standard' || $detailInspection)
         <x-filament::button type="button" wire:click="previewBudgetImport" wire:loading.attr="disabled" wire:target="budgetFile,budgetImportUnitId,previewBudgetImport,commitBudgetImport">Periksa pratinjau</x-filament::button>
+        @endif
         @if(count($errors->get('budgetFile')) > 1)
             <div class="rounded-lg border border-red-400 p-3 text-sm text-danger-600" role="alert">
                 <p class="font-semibold">{{ count($errors->get('budgetFile')) }} baris perlu diperbaiki. Tidak ada rincian yang diimpor.</p>

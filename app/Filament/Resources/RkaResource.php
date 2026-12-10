@@ -21,7 +21,7 @@ class RkaResource extends Resource
     protected static ?string $slug = 'rka';
     protected static ?string $modelLabel = 'RKA';
     protected static ?string $pluralModelLabel = 'RKA';
-    protected static ?string $navigationLabel = 'RKA';
+    protected static ?string $navigationLabel = 'RKA Lama';
     protected static string|\UnitEnum|null $navigationGroup = 'Rencana Kerja & Anggaran';
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-table-cells';
 

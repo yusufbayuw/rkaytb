@@ -78,11 +78,10 @@ class LegacyExportService
                 fclose($stream);
             }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
         }
-        return response()->streamDownload(function () use ($dataset, $options) {
+        return response()->streamDownload(function () use ($dataset) {
             $workbook = new Spreadsheet();
             try {
                 $sheet = $workbook->getActiveSheet();
-                if (isset($options['sheet_name'])) $sheet->setTitle($options['sheet_name']);
                 foreach ([$dataset['headers'], ...$dataset['rows']] as $r => $row) {
                     foreach ($row as $c => $value) {
                         $sheet->setCellValueExplicit([$c + 1, $r + 1], $value ?? '',

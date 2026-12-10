@@ -23,6 +23,12 @@ class BudgetSpreadsheetImporter
 
     public function __construct(private BudgetDraftService $drafts, private AuditTrail $audit) {}
 
+    public static function headers(Cycle $cycle): array
+    {
+        return [...self::HEADERS,...array_keys(BudgetPeriodPlan::months($cycle)),self::ACTIVITY_HEADER];
+    }
+
+
     public function template(Cycle $cycle, int $actor, ?int $unitId): StreamedResponse
     {
         $scope = $this->drafts->scope($cycle, $actor, $unitId, true);
@@ -67,22 +73,22 @@ class BudgetSpreadsheetImporter
         }, 'template-anggaran-'.$cycle->id.'.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
     }
 
-    public function preview(Cycle $cycle, int $actor, ?int $unitId, UploadedFile $file): array
+    public function preview(Cycle $cycle, int $actor, ?int $unitId, UploadedFile $file, ?array $detailMapping = null, bool $acceptMixed = false): array
     {
         $cycle = Cycle::where('organization_id', $cycle->organization_id)->whereKey($cycle->id)->firstOrFail();
         $scope = $this->drafts->scope($cycle, $actor, $unitId, true);
-        $rows = $this->read($cycle, $scope, $file);
+        $rows = $detailMapping === null ? $this->read($cycle, $scope, $file) : app(DetailBudgetFormat::class)->rows($cycle,$scope,$file,$detailMapping,$acceptMixed);
         $this->assertDistinct($cycle, $scope['unit_id'], $rows);
         return $this->summary($cycle, $actor, $scope, $rows);
     }
 
-    public function commit(Cycle $cycle, int $actor, ?int $unitId, UploadedFile $file, string $expected): int
+    public function commit(Cycle $cycle, int $actor, ?int $unitId, UploadedFile $file, string $expected, ?array $detailMapping = null, bool $acceptMixed = false): int
     {
-        return DB::transaction(function () use ($cycle, $actor, $unitId, $file, $expected) {
+        return DB::transaction(function () use ($cycle, $actor, $unitId, $file, $expected, $detailMapping, $acceptMixed) {
             $cycle = Cycle::where('organization_id', $cycle->organization_id)->whereKey($cycle->id)
                 ->lockForUpdate()->firstOrFail();
             $scope = $this->drafts->scope($cycle, $actor, $unitId, true);
-            $rows = $this->read($cycle, $scope, $file);
+            $rows = $detailMapping === null ? $this->read($cycle, $scope, $file) : app(DetailBudgetFormat::class)->rows($cycle,$scope,$file,$detailMapping,$acceptMixed);
             $summary = $this->summary($cycle, $actor, $scope, $rows);
             if ($expected === '' || !hash_equals($summary['fingerprint'], $expected)) {
                 $this->fail('Isi berkas atau unit berubah. Periksa pratinjau kembali.');

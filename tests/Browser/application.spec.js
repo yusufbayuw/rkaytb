@@ -88,6 +88,57 @@ test('all resources, dashboard, and profile load with working Livewire and both 
     await page.screenshot({ path: info.outputPath('profile-light.png'), fullPage: true });
 });
 
+test('unified budget views edit monthly amounts paste Detail XLSX and export', async ({ page }, info) => {
+    test.setTimeout(150000);
+    await login(page, 'grid-maker@example.test');
+    await page.goto('/admin/rka-budget');
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
+    const cycle = page.getByRole('combobox', { name: 'Siklus RKA', exact: true });
+    const name = 'Tabel ' + info.project.name + '-' + info.retry;
+    const year = 2050 + (info.project.name === 'mobile' ? 2 : 0) + info.retry;
+    await cycle.selectOption({ label: name + ' — ' + year });
+    await expect(page.getByRole('table', { name: 'Tabel anggaran bulanan' })).toBeVisible();
+    const row = page.getByRole('row').filter({ has: page.getByText('Internet contoh', { exact: true }) });
+    await expect(row).toContainText('30,00');
+    await row.getByRole('button', { name: 'Edit bulan', exact: true }).click();
+    await page.getByLabel('Tempel sel bulan', { exact: true }).fill(['12.25','21.75',...Array(10).fill('0')].join('\t'));
+    await page.getByRole('button', { name: 'Terapkan ke sel', exact: true }).click();
+    await expect(page.getByText('Total baru: 34,00', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Simpan bulan', exact: true }).click();
+    await expect(row).toContainText('34,00');
+    await page.getByRole('button', { name: 'Rincian', exact: true }).click();
+    await expect(page.getByRole('table', { name: 'Tabel rincian anggaran' })).toBeVisible();
+    await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();
+    await expect(page.getByRole('table', { name: 'Ringkasan anggaran' })).toContainText('34,00');
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Ringkasan', exact: true })).toHaveAttribute('aria-pressed','true');
+    await page.getByRole('button', { name: 'Bulanan', exact: true }).click();
+    const widths = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, page: document.documentElement.scrollWidth }));
+    expect(widths.page).toBeLessThanOrEqual(widths.viewport + 1);
+    await page.screenshot({ path: info.outputPath('anggaran-bulanan.png'), fullPage: true });
+    await page.getByRole('button', { name: 'Impor XLSX', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Format Excel', exact: true }).selectOption('detail');
+    const file = info.outputPath('detail.xlsx');
+    execFileSync(process.env.PHP_BINARY || 'php', ['-r',
+        'require "vendor/autoload.php"; $w=new PhpOffice\\PhpSpreadsheet\\Spreadsheet(); $s=$w->getActiveSheet()->setTitle("Detail"); $s->fromArray([["root","child"," ","URAIAN",1,2,3,4,5,6,7,8,9,10,11,12],[1,0,null,"QA Root"],[2,1,null,"CAPEX"],[3,2,"0042","Induk langsung QA",10],[4,3,"0042","Anak QA",5]]); $s->setCellValueExplicit("C4","0042",PhpOffice\\PhpSpreadsheet\\Cell\\DataType::TYPE_STRING); $s->setCellValueExplicit("C5","0042",PhpOffice\\PhpSpreadsheet\\Cell\\DataType::TYPE_STRING); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        file]);
+    await page.getByLabel('File anggaran (XLSX, maksimal 5 MB)', { exact: true }).setInputFiles(file);
+    await page.getByRole('button', { name: 'Baca kelompok Detail', exact: true }).click();
+    await expect(page.getByText('QA Root · 2 rincian', { exact: true })).toBeVisible();
+    await expect(page.getByText('Baris 4 · Induk langsung QA · 10,00', { exact: true })).toBeVisible();
+    await page.getByLabel(/Nominal tersebut merupakan anggaran tambahan/).check();
+    await page.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
+    await expect(page.getByText('2 rincian untuk Unit Tabel Uji', { exact: true })).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Impor sebagai draf', exact: true }).click();
+    await expect(page.getByText('3 rincian sesuai filter', { exact: false })).toBeVisible();
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Ekspor Detail', exact: true }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^detail-\d+-unit-\d+\.xlsx$/);
+    await download.saveAs(info.outputPath('detail-export.xlsx'));
+});
+
 test('workspace switches organizations and live advanced form options', async ({ page }, info) => {
     await login(page);
     await page.goto('/admin/rka-platform-workspace');
@@ -222,46 +273,6 @@ test('permission upload supports column mapping and duplicate reporting', async 
     await expect(page.getByText('1 permission dibuat; 1 duplikat dilewati.', { exact: true })).toBeVisible();
     await page.getByRole('searchbox', { name: 'Cari', exact: true }).fill(`browser:${info.project.name}`);
     await expect(page.getByText(`browser:${info.project.name}`, { exact: true }).first()).toBeVisible();
-});
-
-test('legacy Detail XLSX upload previews explicit category mapping and mixed parent totals', async ({ page }, info) => {
-    test.setTimeout(120000);
-    await login(page);
-    const unit = 'Detail QA ' + info.project.name + '-' + info.retry;
-    await page.goto(routes().UnitResource);
-    await page.getByRole('button', { name: /^(Buat|Create) Unit$/i }).click();
-    let dialog = page.locator('[role="dialog"][aria-modal="true"].fi-modal-open');
-    await dialog.getByRole('textbox', { name: /^Nama/ }).fill(unit);
-    await dialog.getByRole('button', { name: /^(Buat|Create)$/ }).click();
-    await expect(page.getByRole('row').filter({ hasText: unit })).toBeVisible();
-    await page.goto(routes().RkaResource);
-    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
-    const file = info.outputPath('detail-qa.xlsx');
-    execFileSync(process.env.PHP_BINARY || 'php', ['-r',
-        'require "vendor/autoload.php"; $w=new PhpOffice\\PhpSpreadsheet\\Spreadsheet(); $s=$w->getActiveSheet()->setTitle("Detail"); $s->fromArray([["root","child"," ","URAIAN",1,2,3,4,5,6,7,8,9,10,11,12],[1,0,null,"QA Root"],[2,1,null,"QA Maintenance"],[3,2,"Akun Uji","QA Mixed",10,20],[4,3,"Akun Uji","QA Child",5,15],[5,1,null,"QA Salary"],[6,5,"Akun Uji","QA Salary leaf",25]]); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
-        file]);
-    await page.getByRole('button', { name: 'Impor Detail XLSX', exact: true }).click();
-    dialog = page.locator('[role="dialog"][aria-modal="true"].fi-modal-open');
-    await dialog.getByRole('combobox', { name: /^Unit tujuan/ }).selectOption({ label: unit });
-    await dialog.locator('input[type=file]').setInputFiles(file);
-    await dialog.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
-    await expect(dialog.getByText(/6 baris.*75,00.*1 induk bernominal langsung/)).toBeVisible();
-    await expect(dialog.getByText(/QA Maintenance.*50,00/)).toBeVisible();
-    const category = dialog.getByRole('combobox', { name: /^Kategori tujuan/ });
-    await expect(category).toHaveCount(2);
-    await category.nth(0).selectOption({ label: 'Maintenance' });
-    await category.nth(1).selectOption({ label: 'Gaji' });
-    await dialog.getByRole('switch', { name: /Nominal langsung induk/ }).click();
-    await dialog.locator('button[type=submit]').click();
-    await expect(page.getByText('6 baris RKA dibuat.', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Ekspor Detail XLSX', exact: true }).click();
-    dialog = page.locator('[role="dialog"][aria-modal="true"].fi-modal-open');
-    await dialog.getByRole('combobox', { name: /^Unit/ }).selectOption({ label: unit });
-    const downloadPromise = page.waitForEvent('download');
-    await dialog.locator('button[type=submit]').click();
-    const download = await downloadPromise;
-    expect(download.suggestedFilename()).toMatch(/^rka-detail-unit-\d+\.xlsx$/);
-    await download.saveAs(info.outputPath('detail-export.xlsx'));
 });
 
 test('legacy export retains preview, column selection, XLSX download, and printing', async ({ page }) => {
@@ -423,7 +434,7 @@ test('wide financial tables keep sticky headers, drag scrolling, decimal editing
 test('dynamic RKA categories support manual input, exact large cents, filtered export and deactivation', async ({ page }, info) => {
     test.setTimeout(240000);
     await login(page);
-    expect(await page.getByRole('link', { name: 'RKA', exact: true }).count()).toBe(1);
+    expect(await page.getByRole('link', { name: 'RKA Lama', exact: true }).count()).toBe(1);
     for (const name of ['RKA Investasi', 'RKA Maintenance', 'RKA Consumable', 'RKA Operasional', 'RKA Gaji', 'RKA Pendapatan']) {
         expect(await page.getByRole('link', { name, exact: true }).count()).toBe(0);
     }
