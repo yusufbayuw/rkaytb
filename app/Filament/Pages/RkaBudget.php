@@ -12,9 +12,9 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\WithFileUploads;
 
-class RkaBudget extends Page
+class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
 {
-    use WithFileUploads, InteractsWithBudgetDrafts;
+    use WithFileUploads, InteractsWithBudgetDrafts, \Filament\Tables\Concerns\InteractsWithTable;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-table-cells';
     protected static ?string $navigationLabel = 'Anggaran';
@@ -133,6 +133,7 @@ class RkaBudget extends Page
         $this->cancelMonthly();
         $this->reset('budgetFile','budgetImportPreview','budgetImportUnitId','detailInspection','detailMapping','acceptDetailMixed','budgetImportFormat','budgetDraftSearch','categoryFilter','statusFilter','budgetPage','authorOpen','authorMode');
         $this->resetValidation();
+        $this->resetDetailTable();
     }
 
     public function setBudgetView(string $view): void
@@ -141,15 +142,87 @@ class RkaBudget extends Page
         $this->budgetView = $view;
         session()->put('rka.budget.view.'.auth()->id(),$view);
         $this->cancelMonthly();
+        $this->resetDetailTable();
     }
 
     public function updatedUnitFilter(): void
     {
         $this->clearContext();
     }
-    public function updatedCategoryFilter(): void { $this->budgetPage=1; $this->cancelMonthly(); }
-    public function updatedStatusFilter(): void { $this->budgetPage=1; $this->cancelMonthly(); }
-    public function updatedBudgetDraftSearch(): void { $this->budgetPage=1; $this->cancelMonthly(); }
+    public function updatedCategoryFilter(): void { $this->budgetPage=1; $this->cancelMonthly(); $this->resetDetailTable(); }
+    public function updatedStatusFilter(): void { $this->budgetPage=1; $this->cancelMonthly(); $this->resetDetailTable(); }
+    public function updatedBudgetDraftSearch(): void { $this->budgetPage=1; $this->cancelMonthly(); $this->resetDetailTable(); }
+
+    private array $detailUnitNames = [];
+
+    private function detailTableQuery()
+    {
+        if (!$this->cycleId || !$this->organizationId) return BudgetLine::query()->whereRaw('1=0');
+        $member=$this->membership();
+        if (!$this->isFinance($member) && !Unit::where('organization_id',$this->organizationId)
+            ->whereKey($member->unit_id)->where('active',true)->exists()) {
+            return BudgetLine::query()->whereRaw('1=0');
+        }
+        return $this->query($this->cycle());
+    }
+
+    private function canWriteDetail(): bool
+    {
+        if ($this->budgetView!=='detail' || !$this->cycleId || $this->authorOpen || $this->monthlyEditId) return false;
+        $cycle=$this->cycle();
+        return $cycle->status==='draft' && !ApprovalRequest::where('organization_id',$cycle->organization_id)
+            ->where('subject_type','cycle')->where('subject_id',$cycle->id)->where('status','pending')->exists();
+    }
+
+    private function detailUnitLabel(BudgetLine $line): string
+    {
+        if (!$this->detailUnitNames) {
+            $this->detailUnitNames=Unit::where('organization_id',$this->cycle()->organization_id)->pluck('name','id')->all();
+        }
+        return $this->detailUnitNames[$line->unit_id]??'Tanpa unit';
+    }
+
+    public function table(\Filament\Tables\Table $table): \Filament\Tables\Table
+    {
+        $detail=fn(BudgetLine $record)=>BudgetDetail::effective($record->metadata,$record->amount);
+        return $table->query(fn()=>$this->detailTableQuery())
+            ->heading('Tabel rincian anggaran')->description('Gunakan tampilan Bulanan untuk mengubah alokasi per bulan.')
+            ->columns([
+                \Filament\Tables\Columns\TextColumn::make('name')->label('Uraian')->searchable()->sortable()
+                    ->description(fn(BudgetLine $record)=>implode(' · ',array_filter([$record->account_code,$detail($record)['group'],$detail($record)['subgroup']])))->wrap(),
+                \Filament\Tables\Columns\TextColumn::make('unit_label')->label('Unit')->state(fn(BudgetLine $record)=>$this->detailUnitLabel($record)),
+                \Filament\Tables\Columns\TextColumn::make('category')->label('Kategori')->sortable()->badge()->color('gray'),
+                \Filament\Tables\Columns\TextColumn::make('measure')->label('Satuan')->state(fn(BudgetLine $record)=>$detail($record)['measure']?:'—'),
+                \Filament\Tables\Columns\TextColumn::make('quantity')->label('Volume')->state(fn(BudgetLine $record)=>$detail($record)['quantity']?:'—'),
+                \Filament\Tables\Columns\TextColumn::make('unit_price')->label('Harga satuan')->state(fn(BudgetLine $record)=>$detail($record)['unit_price']?:'—'),
+                \Filament\Tables\Columns\TextColumn::make('amount')->label('Nominal tahunan')->sortable()->alignEnd()->formatStateUsing(fn($state)=>RkaDecimal::display($state)),
+                \Filament\Tables\Columns\TextColumn::make('status')->label('Status')->badge()
+                    ->formatStateUsing(fn($state)=>$state==='approved'?'Disetujui':'Draf')->color(fn($state)=>$state==='approved'?'success':'gray'),
+            ])->defaultSort('id')->striped()->paginationPageOptions([10,25,50])->emptyStateHeading('Belum ada anggaran sesuai filter')
+            ->recordActions([
+                \Filament\Actions\Action::make('editDraft')->label('Koreksi rincian')->icon('heroicon-o-pencil-square')
+                    ->visible(fn(BudgetLine $record)=>$this->canWriteDetail() && $record->status==='draft')
+                    ->action(fn(BudgetLine $record)=>$this->editLine($record->id)),
+                \Filament\Actions\Action::make('duplicateDraft')->label('Duplikat')->icon('heroicon-o-document-duplicate')
+                    ->visible(fn()=>$this->canWriteDetail())->action(fn(BudgetLine $record)=>$this->duplicateLine($record->id)),
+                \Filament\Actions\Action::make('approveDraft')->label('Setujui')->icon('heroicon-o-check-circle')->color('success')
+                    ->visible(fn(BudgetLine $record)=>$this->canWriteDetail() && $this->isFinance($this->membership()) && $record->status==='draft' && !$record->isMaker((int)auth()->id()))
+                    ->requiresConfirmation()->modalDescription('Setujui versi anggaran yang sedang ditinjau?')
+                    ->schema([\Filament\Forms\Components\Hidden::make('fingerprint')->required()])
+                    ->fillForm(fn(BudgetLine $record)=>['fingerprint'=>FinancialApprovalService::reviewFingerprint($record,$this->cycle())])
+                    ->action(fn(BudgetLine $record,array $data)=>$this->approveLine($record->id,$data['fingerprint'])),
+            ]);
+    }
+
+    private function resetDetailTable(): void
+    {
+        if (isset($this->table)) {
+            $this->resetTableSearch();
+            $this->resetPage();
+            $this->flushCachedTableRecords();
+        }
+        $this->detailUnitNames=[];
+    }
 
     private function query(Cycle $cycle)
     {
@@ -371,7 +444,7 @@ class RkaBudget extends Page
                 $data['summary'][$key]=$row;
             }
             uasort($data['summary'],fn($a,$b)=>[$a['unit'],$a['category']]<=>[$b['unit'],$b['category']]);
-        } else {
+        } elseif ($this->budgetView==='monthly') {
             $data['lines']=$query->orderBy('unit_id')->orderBy('category')->orderBy('metadata->budget_detail->group')
                 ->orderBy('metadata->budget_detail->subgroup')->orderBy('id')
                 ->forPage(min($this->budgetPage,$data['lastPage']),self::PAGE_SIZE)->get();

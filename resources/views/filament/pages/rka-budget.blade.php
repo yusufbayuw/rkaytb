@@ -115,7 +115,9 @@
                             @endforeach
                         </div>
                     @endif
-                    @if($budgetView==='summary')
+                    @if($budgetView==='detail')
+                        <div aria-label="Tabel rincian anggaran">{{ $this->table }}</div>
+                    @elseif($budgetView==='summary')
                         <div class="overflow-auto">
                             <table class="w-full text-sm" aria-label="Ringkasan anggaran">
                                 <thead class="bg-gray-50 dark:bg-gray-800"><tr><th class="p-3 text-left">Unit / kategori</th><th class="p-3 text-right">Rincian</th><th class="p-3 text-right">Draf</th><th class="p-3 text-right">Disetujui</th><th class="p-3 text-right">Rencana bulan belum lengkap</th></tr></thead>

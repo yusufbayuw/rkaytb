@@ -104,6 +104,28 @@ class RkaUnifiedBudgetTest extends TestCase
             ->set('unitFilter',(string)$a->id)->assertDontSee('Private Unit B');
     }
 
+    public function test_native_detail_table_actions_keep_scope_and_stale_approval_guard(): void
+    {
+        extract($this->fixture());
+        $line=$this->line($cycle,$maker,$a);
+        $private=$this->line($cycle,$finance,$b,['lineName'=>'Other unit private']);
+        $ownerPage=Livewire::actingAs($maker)->test(RkaBudget::class)->call('setBudgetView','detail');
+        $ownerPage->assertCanSeeTableRecords([$line])->assertCanNotSeeTableRecords([$private])
+            ->assertTableActionHidden('approveDraft',$line)
+            ->callTableAction('editDraft',$line)->assertSet('editBudgetDraftId',$line->id)
+            ->call('closeAuthor');
+        $review=Livewire::actingAs($finance)->test(RkaBudget::class)->call('setBudgetView','detail');
+        $review->assertCanSeeTableRecords([$line,$private])->assertTableActionHidden('approveDraft',$private)
+            ->mountTableAction('approveDraft',$line)
+            ->assertTableActionDataSet(['fingerprint'=>FinancialApprovalService::reviewFingerprint($line->fresh(),$cycle->fresh())]);
+        $line->update(['name'=>'Changed after modal']);
+        $review->callMountedTableAction()->assertHasErrors('budget');
+        $this->assertSame('draft',$line->fresh()->status);
+        $review->unmountTableAction()->mountTableAction('approveDraft',$line->fresh())->callMountedTableAction()->assertHasNoActionErrors();
+        $this->assertSame('approved',$line->fresh()->status);
+        $this->assertSame('draft',$private->fresh()->status);
+    }
+
     public function test_month_edit_paste_uses_existing_draft_and_independent_approval(): void
     {
         extract($this->fixture());

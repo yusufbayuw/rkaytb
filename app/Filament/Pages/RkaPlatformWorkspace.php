@@ -22,9 +22,11 @@ use Livewire\Attributes\Locked;
 use Livewire\WithFileUploads;
 use App\Models\RkaPlatform\EvidenceRecord;
 
-class RkaPlatformWorkspace extends Page
+class RkaPlatformWorkspace extends Page implements \Filament\Tables\Contracts\HasTable
 {
-    use WithFileUploads, \App\Filament\Concerns\InteractsWithBudgetDrafts;
+    use WithFileUploads, \App\Filament\Concerns\InteractsWithBudgetDrafts, \App\Filament\Concerns\WorkspaceNativeForms, \Filament\Tables\Concerns\InteractsWithTable {
+        \App\Filament\Concerns\WorkspaceNativeForms::table insteadof \Filament\Tables\Concerns\InteractsWithTable;
+    }
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-document-text';
     protected static ?string $navigationLabel = 'Workspace RKA';
@@ -200,6 +202,9 @@ class RkaPlatformWorkspace extends Page
     private function resetWorkspaceDrafts(): void
     {
         $keep = ['organizationId', 'cycleId', 'orgBrand', 'orgCurrency', 'orgLocale', 'orgTimezone', 'orgColor'];
+        // Framework table state is not part of the editable business form state.
+        $frameworkFields=array_map(fn($p)=>$p->getName(),(new \ReflectionClass(\Filament\Tables\Concerns\InteractsWithTable::class))->getProperties());
+        $keep=array_merge($keep,$frameworkFields);
         $fields = [];
         foreach ((new \ReflectionClass(self::class))->getProperties(\ReflectionProperty::IS_PUBLIC) as $property) {
             if ($property->getDeclaringClass()->getName() === self::class && !$property->isStatic() && !in_array($property->getName(), $keep, true)) {
@@ -208,6 +213,11 @@ class RkaPlatformWorkspace extends Page
         }
         $this->reset($fields);
         $this->resetValidation();
+        if (isset($this->table)) {
+            $this->resetTableSearch();
+            $this->resetPage();
+            $this->flushCachedTableRecords();
+        }
     }
 
     private function orgId(): int

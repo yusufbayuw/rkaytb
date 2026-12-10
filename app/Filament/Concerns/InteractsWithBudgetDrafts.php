@@ -38,6 +38,84 @@ trait InteractsWithBudgetDrafts
     public bool $acceptDetailMixed = false;
 
 
+    private function nativeBudgetAllowed(): bool
+    {
+        return $this->organizationId && $this->cycleId && $this->access()->hasRole(
+            $this->cycle()->organization_id,(int)auth()->id(),['owner','admin','finance','unit_manager']);
+    }
+
+    private function nativeBudgetFinance(): bool
+    {
+        return $this->nativeBudgetAllowed() && $this->access()->hasRole(
+            $this->cycle()->organization_id,(int)auth()->id(),['owner','admin','finance']);
+    }
+
+    public function budgetDraftForm(\Filament\Schemas\Schema $schema): \Filament\Schemas\Schema
+    {
+        return $schema->components([
+            \Filament\Forms\Components\TextInput::make('lineName')->label('Nama anggaran')->placeholder('Nama anggaran')
+                ->id('budget-draft-name')->required()->maxLength(180)->columnSpanFull(),
+            ...($this->nativeBudgetFinance()?[
+                \Filament\Forms\Components\TextInput::make('lineCategory')->label('Kategori anggaran')->placeholder('Kategori anggaran')
+                    ->required()->visible(fn()=>!$this->editBudgetDraftId),
+            ]:[
+                \Filament\Forms\Components\Select::make('lineCategory')->label('Kategori anggaran')->options(function () {
+                    $p=\App\Services\RkaPlatform\BudgetSummaryService::profileFor($this->cycle())??[];
+                    $codes=array_merge($p['income_categories']??[],$p['expense_categories']??[]);
+                    return array_combine($codes,$codes);
+                })->placeholder('Pilih kategori')->required()->visible(fn()=>!$this->editBudgetDraftId),
+            ]),
+            \Filament\Forms\Components\Select::make('lineCalculationMode')->label('Cara menghitung')->options([
+                'manual'=>'Nominal langsung','quantity_price'=>'Volume × harga satuan',
+            ])->selectablePlaceholder(false)->required()->live(),
+            \Filament\Forms\Components\TextInput::make('lineMeasure')->label('Satuan')->placeholder('Paket')
+                ->visible(fn()=>$this->lineCalculationMode==='quantity_price'),
+            \Filament\Forms\Components\TextInput::make('lineQuantity')->label('Volume')->inputMode('decimal')->live(onBlur:true)
+                ->visible(fn()=>$this->lineCalculationMode==='quantity_price'),
+            \Filament\Forms\Components\TextInput::make('lineUnitPrice')->label('Harga satuan')->inputMode('decimal')->live(onBlur:true)
+                ->visible(fn()=>$this->lineCalculationMode==='quantity_price'),
+            \Filament\Forms\Components\TextInput::make('lineAmount')->label('Nominal')->placeholder('Nominal')->numeric()->minValue(0)->step('0.01')
+                ->visible(fn()=>$this->lineCalculationMode!=='quantity_price'),
+            \Filament\Forms\Components\Select::make('lineUnitId')->label('Unit anggaran')->placeholder('Tanpa unit')
+                ->options(fn()=>\App\Models\RkaPlatform\Unit::where('organization_id',$this->cycle()->organization_id)->where('active',true)->orderBy('name')->pluck('name','id')->all())
+                ->visible(fn()=>$this->nativeBudgetFinance() && !$this->editBudgetDraftId),
+        ])->columns(2)->hidden(fn()=>!$this->nativeBudgetAllowed());
+    }
+
+    public function budgetAccountForm(\Filament\Schemas\Schema $schema): \Filament\Schemas\Schema
+    {
+        return $schema->components([
+            \Filament\Forms\Components\TextInput::make('lineAccountCode')->label('Kode akun'),
+            \Filament\Forms\Components\TextInput::make('lineGroup')->label('Kelompok'),
+            \Filament\Forms\Components\TextInput::make('lineSubgroup')->label('Subkelompok'),
+        ])->columns(3)->hidden(fn()=>!$this->nativeBudgetAllowed());
+    }
+
+    public function budgetPeriodForm(\Filament\Schemas\Schema $schema): \Filament\Schemas\Schema
+    {
+        return $schema->components(function () {
+            if (!$this->nativeBudgetAllowed()) return [];
+            $fields=[];
+            foreach (\App\Services\RkaPlatform\BudgetPeriodPlan::months($this->cycle()) as $month=>$label) {
+                $fields[]=\Filament\Forms\Components\TextInput::make('linePeriods.'.$month)->label($label)
+                    ->id('line-period-'.$month)->inputMode('decimal')->maxLength(18)->placeholder('0');
+            }
+            return $fields;
+        })->columns(['default'=>2,'sm'=>3,'lg'=>4]);
+    }
+
+    public function budgetActivityForm(\Filament\Schemas\Schema $schema): \Filament\Schemas\Schema
+    {
+        return $schema->components([
+            \Filament\Forms\Components\Select::make('lineActivityMode')->label('Jadwal kegiatan')->options([
+                'none'=>'Tidak ditetapkan','budget'=>'Salin bulan alokasi anggaran saat simpan','explicit'=>'Pilih bulan pelaksanaan',
+            ])->selectablePlaceholder(false)->required()->live(),
+            \Filament\Forms\Components\CheckboxList::make('lineActivityMonths')->label('Bulan pelaksanaan')
+                ->options(fn()=>collect(\App\Services\RkaPlatform\BudgetPeriodPlan::months($this->cycle()))->mapWithKeys(fn($label,$month)=>[$month=>'Kegiatan '.$month])->all())
+                ->columns(['default'=>2,'sm'=>3,'lg'=>4])->visible(fn()=>$this->lineActivityMode==='explicit'),
+        ])->hidden(fn()=>!$this->nativeBudgetAllowed());
+    }
+
     public function addBudget(): void
     {
         $this->resetValidation();
