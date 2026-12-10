@@ -4,6 +4,9 @@
         <p class="text-sm text-gray-600 dark:text-gray-300">Unit dan kategori tetap. Jika rincian diubah, pemeriksa lain harus menyetujui hasil koreksi.</p>
     @endif
     @if($editBudgetDraftId)<p class="text-sm">Kategori: {{ $lineCategory }}</p>@endif
+    @if(!$editBudgetDraftId && $lineGroup!=='')
+        <p class="text-sm font-medium">Kelompok tujuan: {{ $lineGroup }}{{ $lineSubgroup!==''?' / '.$lineSubgroup:'' }}</p>
+    @endif
     {{ $this->budgetDraftForm }}
     @if($lineCalculationMode === 'quantity_price')
         <p class="text-sm font-medium">Nominal otomatis: {{ \App\Support\RkaDecimal::display($this->calculatedLineAmount()) ?: '—' }}</p>

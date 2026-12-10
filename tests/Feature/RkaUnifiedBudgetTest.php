@@ -104,6 +104,107 @@ class RkaUnifiedBudgetTest extends TestCase
             ->set('unitFilter',(string)$a->id)->assertDontSee('Private Unit B');
     }
 
+    public function test_workbench_category_tabs_context_columns_and_filtered_group_totals(): void
+    {
+        extract($this->fixture());
+        $line=$this->line($cycle,$maker,$a);
+        for ($i=0;$i<51;$i++) {
+            $this->line($cycle,$maker,$a,['lineName'=>'Rincian '.$i,'lineAmount'=>'1.00','linePeriods'=>['2037-01'=>'1']]);
+        }
+        $this->line($cycle,$maker,$a,['lineName'=>'Capital QA','lineCategory'=>'CAPEX']);
+        $this->line($cycle,$finance,$b,['lineName'=>'Private unit B','lineCategory'=>'UNCONFIGURED-PRIVATE']);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->assertSee('Kategori anggaran')->assertSee('Harga satuan')
+            ->assertDontSee('UNCONFIGURED-PRIVATE')
+            ->call('selectBudgetCategory','COST')->assertSet('categoryFilter','COST')
+            ->assertSee('52 rincian sesuai filter')->assertDontSee('Capital QA')
+            ->assertSee('81,00')->call('changePage',1)->assertSet('budgetPage',2)
+            ->assertSee('81,00')->assertSee('Subtotal sesuai filter')
+            ->call('toggleBudgetColumn','basis')->assertDontSee('Harga satuan')
+            ->call('toggleBudgetColumn','months')->assertDontSee('Jan 2037');
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->assertSet('categoryFilter','COST')->assertSet('budgetColumns',[])
+            ->call('openAuthor')->assertSet('lineCategory','COST')->assertSet('lineUnitId',$a->id)
+            ->call('closeAuthor')->call('addChild',$line->id,true)
+            ->assertSet('lineGroup','Operasional')->assertSet('lineSubgroup','IT')
+            ->assertSet('lineCategory','COST')->assertSet('lineUnitId',$a->id)
+            ->assertSet('lineName','')->assertSet('lineAmount','')->assertSee('Kelompok tujuan: Operasional / IT');
+        $this->assertSame(54,BudgetLine::count(),'Add child prefills a form and does not create a financial parent.');
+        $page->set('lineName','Anak baru QA')->set('lineAmount','12.50')->call('addBudget')->assertHasNoErrors();
+        $child=BudgetLine::where('name','Anak baru QA')->sole();
+        $this->assertSame($a->id,$child->unit_id);
+        $this->assertSame('COST',$child->category);
+        $this->assertSame('IT',$child->metadata['budget_detail']['subgroup']);
+        $this->assertSame('12.50',$child->amount);
+        $this->assertSame(55,BudgetLine::count());
+        $page->call('closeAuthor')->call('addChild',$line->id,false)->assertSet('lineGroup','Operasional')->assertSet('lineSubgroup','');
+        $other=BudgetLine::where('category','UNCONFIGURED-PRIVATE')->sole();
+        Livewire::actingAs($maker)->test(RkaBudget::class)->call('addChild',$other->id)->assertNotFound();
+        Livewire::actingAs($finance)->test(RkaBudget::class)->set('unitFilter',(string)$b->id)
+            ->call('selectBudgetCategory','UNCONFIGURED-PRIVATE')->assertSee('Private unit B');
+        Livewire::actingAs($finance)->test(RkaBudget::class)
+            ->assertSet('unitFilter',(string)$b->id)->assertSet('categoryFilter','UNCONFIGURED-PRIVATE');
+    }
+
+    public function test_inline_row_updates_description_basis_and_schedule_atomically_and_preserves_metadata(): void
+    {
+        extract($this->fixture());
+        $line=$this->line($cycle,$maker,$a,['lineCalculationMode'=>'quantity_price','lineQuantity'=>'3','lineUnitPrice'=>'10','lineMeasure'=>'paket']);
+        $line->update(['metadata'=>array_merge($line->metadata,['legacy_entry_id'=>42,'test_provenance'=>'preserve'])]);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)->call('beginInline',$line->id)
+            ->assertSet('inlineRow',true)->assertSet('inlineFields.lineName','QA Internet')
+            ->assertSee('Simpan baris')->assertSee('Volume baris')
+            ->set('inlineFields.lineName','Internet diperbarui')
+            ->set('inlineFields.lineAccountCode','0011')
+            ->set('inlineFields.lineQuantity','4')
+            ->set('inlineFields.lineUnitPrice','10')
+            ->set('inlineFields.lineGroup','Operasional baru')
+            ->set('inlineFields.lineSubgroup','IT baru')
+            ->call('saveInline')->assertHasErrors('linePeriods');
+        $this->assertSame('QA Internet',$line->fresh()->name);
+        $this->assertSame('30.00',$line->fresh()->amount);
+        $page->set('monthlyAmounts.2037-01','20')->call('saveInline')->assertHasNoErrors()->assertSet('inlineRow',false);
+        $line->refresh();
+        $this->assertSame('Internet diperbarui',$line->name);
+        $this->assertSame('40.00',$line->amount);
+        $this->assertSame('0011',$line->account_code);
+        $this->assertSame('20.00',$line->period_amounts['2037-01']);
+        $this->assertSame('4.0000',$line->metadata['budget_detail']['quantity']);
+        $this->assertSame('IT baru',$line->metadata['budget_detail']['subgroup']);
+        $this->assertSame(['2037-03'],$line->metadata['activity_months']);
+        $this->assertSame(42,$line->metadata['legacy_entry_id']);
+        $this->assertSame('preserve',$line->metadata['test_provenance']);
+        $page->call('beginInline',$line->id)->set('inlineFields.lineName','Canceled')->call('cancelMonthly');
+        $this->assertSame('Internet diperbarui',$line->fresh()->name);
+        $page->call('beginInline',$line->id);
+        $line->update(['name'=>'Changed independently']);
+        $page->set('inlineFields.lineName','Stale')->call('saveInline')->assertHasErrors('budgetDraft');
+        $this->assertSame('Changed independently',$line->fresh()->name);
+        $page->call('cancelMonthly');
+        app(FinancialApprovalService::class)->approveBudget($line->fresh(),$finance->id);
+        $page->call('beginInline',$line->id)->assertHasErrors('budgetDraft');
+        $other=$this->line($cycle,$finance,$b);
+        $page->call('beginInline',$other->id)->assertNotFound();
+        $cycle->update(['status'=>'closed']);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)->assertDontSee('Edit baris');
+        $page->call('beginInline',$line->id)->assertHasErrors('cycle');
+    }
+
+    public function test_inline_manual_amount_without_schedule_and_paste_derive_total_without_losing_activity(): void
+    {
+        extract($this->fixture());
+        $line=$this->line($cycle,$maker,$a,['linePeriods'=>[]]);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)->call('beginInline',$line->id)
+            ->set('inlineFields.lineAmount','25.50')->call('saveInline')->assertHasNoErrors();
+        $this->assertSame('25.50',$line->fresh()->amount);
+        $this->assertNull($line->fresh()->period_amounts);
+        $page->call('beginInline',$line->id)->set('pasteMonths',implode("\t",['10.25','21.75',...array_fill(0,10,'0')]))
+            ->call('applyMonthPaste')->assertHasNoErrors()->assertSee('32,00')
+            ->call('saveInline')->assertHasNoErrors();
+        $this->assertSame('32.00',$line->fresh()->amount);
+        $this->assertSame(['2037-03'],$line->fresh()->metadata['activity_months']);
+    }
+
     public function test_native_detail_table_actions_keep_scope_and_stale_approval_guard(): void
     {
         extract($this->fixture());
