@@ -89,6 +89,19 @@ class RkaLegacyTransitionTest extends TestCase
         $this->assertSame($before,LegacyUnit::findOrFail($source->id)->getAttributes());
     }
 
+    public function test_native_master_unit_table_only_reads_selected_organization_for_managers(): void
+    {
+        extract($this->fixture());
+        $private=Unit::create(['organization_id'=>$other->id,'code'=>'PRIVATE','name'=>'Private other organization']);
+        $page=Livewire::actingAs($admin)->test(RkaPlatformWorkspace::class);
+        $page->assertCanSeeTableRecords([$target,$otherTarget])->assertCanNotSeeTableRecords([$private])
+            ->searchTable($target->name)->assertCanSeeTableRecords([$target])->assertCanNotSeeTableRecords([$otherTarget])
+            ->call('selectOrganization',$other->id)->assertCanSeeTableRecords([$private])
+            ->assertCanNotSeeTableRecords([$target]);
+        $page=Livewire::actingAs($guest)->test(RkaPlatformWorkspace::class);
+        $this->assertSame(0,$page->instance()->getTableRecords()->count());
+    }
+
     public function test_category_defaults_are_explicit_and_role_navigation_is_scoped(): void
     {
         extract($this->fixture());

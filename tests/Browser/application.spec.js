@@ -107,7 +107,7 @@ test('unified budget views edit monthly amounts paste Detail XLSX and export', a
     await page.getByRole('button', { name: 'Simpan bulan', exact: true }).click();
     await expect(row).toContainText('34,00');
     await page.getByRole('button', { name: 'Rincian', exact: true }).click();
-    await expect(page.getByRole('table', { name: 'Tabel rincian anggaran' })).toBeVisible();
+    await expect(page.locator('[aria-label="Tabel rincian anggaran"] .fi-ta-table')).toBeVisible();
     await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();
     await expect(page.getByRole('table', { name: 'Ringkasan anggaran' })).toContainText('34,00');
     await page.reload();

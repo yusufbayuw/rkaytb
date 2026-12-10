@@ -9,18 +9,16 @@
             @if($organizations->count())
                 <div class="flex flex-wrap gap-2 mt-4">
                     @foreach($organizations as $organization)
-                        <button type="button" wire:click="selectOrganization({{ $organization->id }})"
-                            class="px-3 py-2 rounded-lg border {{ $organizationId === $organization->id ? 'bg-primary-50 border-primary-500' : 'dark:border-gray-600' }}">
+                        <x-filament::button :color="$organizationId === $organization->id ? 'primary' : 'gray'" :outlined="$organizationId !== $organization->id" type="button" wire:click="selectOrganization({{ $organization->id }})">
                             {{ $organization->brand_name ?: $organization->name }}
-                        </button>
+                        </x-filament::button>
                     @endforeach
                 </div>
             @endif
             @if($canBootstrap)
                 <form wire:submit.prevent="createOrganization" class="mt-4 flex flex-wrap gap-2 items-end">
-                    <div><label class="block text-sm font-medium mb-1">Buat organisasi baru</label>
-                        <input wire:model="orgName" class="border rounded-lg p-2 dark:bg-gray-900" placeholder="Nama organisasi" /></div>
-                    <button type="submit" class="px-4 py-2 rounded-lg bg-primary-600 text-white">Buat</button>
+                    <div class="w-full">{{ $this->organizationForm }}</div>
+                    <x-filament::button type="submit">Buat</x-filament::button>
                 </form>
             @endif
         </div>
@@ -50,7 +48,7 @@
             @include('filament.pages.partials.rka-workspace-navigation')
 
             @if($cycleId && $isFinance)
-                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-2" id="rka-monev-panel" tabindex="-1" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
+                <x-filament::section id="rka-monev-panel" tabindex="-1" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h3 class="font-semibold">Monev Anggaran</h3>
@@ -64,11 +62,12 @@
                     @if($monev)
                         @include('filament.pages.partials.rka-monev', ['monitoring' => $monev])
                     @endif
-                </div>
+                </x-filament::section>
             @endif
 
             @if($cycleId)
-                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-3" id="rka-my-tasks" tabindex="-1" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
+                <x-filament::section>
+                    <div id="rka-my-tasks" class="space-y-3" tabindex="-1" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
                     <div class="flex items-center justify-between gap-3">
                         <h3 class="text-lg font-semibold">Tugas Saya <span class="text-sm font-normal text-gray-500">({{ count($myTasks) }})</span></h3>
                         <span class="text-xs text-gray-500">Diperbarui otomatis dari status pekerjaan</span>
@@ -89,9 +88,9 @@
                                 @endif
                             </div>
                             @if($task['action'] === 'open_question')
-                                <button type="button" wire:click="selectInstance({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Buka tugas</button>
+                                <x-filament::button color="gray" type="button" wire:click="selectInstance({{ $task['id'] }})">Buka tugas</x-filament::button>
                             @elseif($task['action'] === 'review_budget')
-                                <button type="button" wire:click="focusBudgetReview({{ $task['id'] }})" class="min-h-11 rounded-lg border px-3 py-2 font-medium">Tinjau anggaran</button>
+                                <x-filament::button color="gray" type="button" wire:click="focusBudgetReview({{ $task['id'] }})">Tinjau anggaran</x-filament::button>
                             @elseif($task['action'] === 'review_budget_import')
                                 <x-filament::button type="button" color="gray" wire:click="focusBudgetImportReview({{ $task['id'] }})">Tinjau impor</x-filament::button>
                             @elseif($task['action'] === 'review_budget_revision')
@@ -103,7 +102,7 @@
                             @elseif($task['action'] === 'book_publish')
                                 <x-filament::button type="button" color="gray" wire:click="focusBookPublication({{ $task['id'] }})">Buka penerbitan</x-filament::button>
                             @elseif($task['action'] === 'accept_invite')
-                                <button type="button" wire:click="acceptInvite({{ $task['id'] }})" class="border rounded-lg px-3 py-2">Terima undangan</button>
+                                <x-filament::button color="gray" type="button" wire:click="acceptInvite({{ $task['id'] }})">Terima undangan</x-filament::button>
                             @elseif(in_array($task['action'], ['review_journal_batch', 'review_mapping', 'review_reconciliation', 'approval'], true))
                                 @php
                                     $target = 'rka-'.$task['action'].'-'.$task['id'];
@@ -130,19 +129,16 @@
                         <p class="text-sm text-gray-500">Tidak ada tugas yang masuk ke daftar Anda. Tindakan lain yang tersedia tetap ada di bagian terkait.</p>
                     @endforelse
                     <p class="text-xs text-gray-500">Tugas ditampilkan sesuai peran dan unit. Persetujuan tetap dilakukan oleh pemeriksa independen.</p>
-                </div>
+                    </div>
+                </x-filament::section>
             @endif
 
             @if($isManager)
                 <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                     <summary class="font-semibold cursor-pointer">Identitas Organisasi / White Label</summary>
                     <form wire:submit.prevent="updateBranding" class="grid md:grid-cols-2 gap-3 mt-4">
-                        <div><label class="block text-xs mb-1">Nama tampilan</label><input wire:model="orgBrand" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
-                        <div><label class="block text-xs mb-1">Warna utama (HEX)</label><input wire:model="orgColor" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
-                        <div><label class="block text-xs mb-1">Mata uang (kode ISO)</label><input wire:model="orgCurrency" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
-                        <div><label class="block text-xs mb-1">Locale</label><input wire:model="orgLocale" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
-                        <div><label class="block text-xs mb-1">Zona waktu IANA</label><input wire:model="orgTimezone" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
-                        <div class="flex items-end"><button type="submit" class="px-4 py-2 rounded-lg bg-primary-600 text-white">Simpan Pengaturan</button></div>
+                        <div class="md:col-span-2">{{ $this->brandingForm }}</div>
+                        <div class="md:col-span-2"><x-filament::button type="submit">Simpan Pengaturan</x-filament::button></div>
                     </form>
                     <p class="text-xs text-gray-500 mt-3">Logo dokumen dan pengaturan tipografi lanjutan belum tersedia pada tahap ini.</p>
                 </details>
@@ -152,34 +148,18 @@
                     <div class="grid lg:grid-cols-3 gap-5 mt-4">
                         <form wire:submit.prevent="createUnit" class="space-y-2">
                             <h3 class="font-medium">Unit</h3>
-                            <input wire:model="unitCode" placeholder="Kode unik unit" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                            <input wire:model="unitName" placeholder="Nama unit" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                            <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Tambah Unit</button>
+                            {{ $this->unitForm }}
+                            <x-filament::button type="submit">Tambah Unit</x-filament::button>
                         </form>
                         <form wire:submit.prevent="addMember" class="space-y-2">
                             <h3 class="font-medium">Keanggotaan</h3>
-                            <input wire:model="memberEmail" type="email" placeholder="Email akun yang sudah terdaftar" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                            <select wire:model="memberRole" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                @foreach($assignableRoles as $code => $label)
-                                    <option value="{{ $code }}">{{ $label }}</option>
-                                @endforeach
-                            </select>
-                            <label class="block text-xs">Lingkup unit (wajib untuk penanggung jawab unit)</label>
-                            <select wire:model="memberUnitId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                <option value="">Semua / tanpa unit</option>
-                                @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
-                            </select>
-                            <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Tambahkan Anggota</button>
+                            {{ $this->membershipForm }}
+                            <x-filament::button type="submit">Tambahkan Anggota</x-filament::button>
                         </form>
                         <form wire:submit.prevent="createCycle" class="space-y-2">
                             <h3 class="font-medium">Siklus Anggaran</h3>
-                            <input wire:model="cycleName" placeholder="Nama siklus" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                            <input wire:model="cycleYear" type="number" placeholder="Tahun anggaran" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                            <label class="text-sm">Awal periode</label>
-                            <input wire:model="cycleStart" type="date" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                            <label class="text-sm">Akhir periode</label>
-                            <input wire:model="cycleEnd" type="date" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                            <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Buat Siklus</button>
+                            {{ $this->cycleForm }}
+                            <x-filament::button type="submit">Buat Siklus</x-filament::button>
                         </form>
                     </div>
                     @if($canPreviewLegacy && $legacyUnits->isNotEmpty())
@@ -187,18 +167,7 @@
                             <summary class="cursor-pointer text-sm font-medium">Gunakan unit RKA lama</summary>
                             <p class="text-xs text-gray-500 mt-2">Pilih sumber yang benar untuk organisasi ini. Hubungkan ke unit Workspace existing, atau buat satu kali dari nama lama. Setelah terhubung, pemetaan anggaran memakai unit yang sama.</p>
                             <form wire:submit.prevent="adoptLegacyUnit" class="mt-3 grid sm:grid-cols-2 gap-2">
-                                <label class="text-sm">Unit sumber
-                                    <select aria-label="Unit sumber master" wire:model="legacyMasterUnitId" class="block w-full rounded-lg border p-2 dark:bg-gray-900">
-                                        <option value="">Pilih unit lama</option>
-                                        @foreach($legacyUnits as $unit)<option value="{{ $unit->id }}">{{ $unit->nama }}</option>@endforeach
-                                    </select>
-                                </label>
-                                <label class="text-sm">Unit Workspace
-                                    <select aria-label="Unit tujuan master" wire:model="legacyMasterTargetUnitId" class="block w-full rounded-lg border p-2 dark:bg-gray-900">
-                                        <option value="">Buat jika belum ada / pakai hubungan existing</option>
-                                        @foreach($units->where('active',true) as $unit)<option value="{{ $unit->id }}">{{ $unit->name }} ({{ $unit->code }})</option>@endforeach
-                                    </select>
-                                </label>
+                                <div class="sm:col-span-2">{{ $this->legacyMasterForm }}</div>
                                 <div class="sm:col-span-2">
                                     <x-filament::button type="submit" wire:confirm="Konfirmasi unit lama ini milik organisasi yang dipilih dan gunakan unit Workspace tujuan.">Gunakan unit lama</x-filament::button>
                                     @foreach(['legacyMasterUnitId','legacyMasterTargetUnitId'] as $field) @error($field)<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror @endforeach
@@ -206,26 +175,13 @@
                             </form>
                         </details>
                     @endif
-                    <div class="mt-4 rounded-lg border dark:border-gray-700 p-3">
-                        <h3 class="font-medium text-sm">Master unit Workspace</h3>
-                        <div class="max-h-48 overflow-y-auto text-sm mt-2">
-                            @forelse($units as $unit)
-                                <div class="flex items-center justify-between border-b dark:border-gray-700 py-2 gap-2">
-                                    <span>{{ $unit->name }} ({{ $unit->code }})</span>
-                                    <span class="text-xs text-gray-500">{{ $unit->active?'Aktif':'Nonaktif' }}{{ isset($unit->attributes['legacy_unit_id'])?' · terhubung ke unit lama':'' }}</span>
-                                </div>
-                            @empty<p class="text-gray-500">Belum ada unit.</p>@endforelse
-                        </div>
-                    </div>
+                    <div class="mt-4">{{ $this->table }}</div>
                     <details wire:ignore.self class="mt-4 border dark:border-gray-700 rounded-lg p-3">
                         <summary class="cursor-pointer text-sm font-medium">Role dan Jabatan Persetujuan Kustom</summary>
                         <p class="text-xs text-gray-500 mt-2">Peran organisasi mengatur pekerjaan dan approval di organisasi ini, terpisah dari Settings → Role (akses global). Tambahkan anggota menggunakan email akun yang sudah ada. Role baru tidak otomatis mendapatkan akses admin atau keuangan.</p>
                         <form wire:submit.prevent="addWorkflowRole" class="flex flex-wrap gap-3 mt-3">
-                            <div><label class="block text-xs mb-1">Kode role</label>
-                                <input wire:model="newWorkflowRoleCode" class="border rounded-lg p-2 dark:bg-gray-900" placeholder="spv_keuangan" /></div>
-                            <div><label class="block text-xs mb-1">Nama jabatan</label>
-                                <input wire:model="newWorkflowRoleLabel" class="border rounded-lg p-2 dark:bg-gray-900" placeholder="Supervisor Keuangan" /></div>
-                            <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Tambah Role</button>
+                            <div class="w-full">{{ $this->workflowRoleForm }}</div>
+                            <x-filament::button type="submit">Tambah Role</x-filament::button>
                         </form>
                         <div class="flex flex-wrap gap-2 mt-3 text-xs">
                             @foreach(['owner' => \App\Services\RkaPlatform\OrganizationRoleCatalog::BASE['owner']] + $assignableRoles as $code => $label)
@@ -255,7 +211,7 @@
                                     <option value="{{ $unit->id }}">{{ $unit->nama }}</option>
                                 @endforeach
                             </select></div>
-                        <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Pratinjau</button>
+                        <x-filament::button color="primary" type="submit">Pratinjau</x-filament::button>
                     </form>
                     @if($legacyPreview)
                         <div class="mt-4 space-y-2">
@@ -292,22 +248,12 @@
                                 <p class="text-sm font-medium">Penugasan otomatis</p>
                                 <p class="text-xs text-gray-500 mt-1">Gunakan peran dan unit yang sudah diatur. Hanya tugas dengan satu pemilik jelas dan reviewer independen yang dibuat; penugasan existing tidak diubah.</p>
                             </div>
-                            <button type="button" wire:click="assignQuestionsAutomatically" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Siapkan Penugasan</button>
+                            <x-filament::button color="primary" type="button" wire:click="assignQuestionsAutomatically">Siapkan Penugasan</x-filament::button>
                         </div>
                         <div class="grid lg:grid-cols-2 gap-5 mt-4">
                             <form wire:submit.prevent="createQuestion" class="space-y-2">
                                 <h3 class="font-medium">Buat Pertanyaan</h3>
-                                <input wire:model="questionCode" placeholder="Kode pertanyaan" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <textarea wire:model="questionText" rows="3" placeholder="Pertanyaan" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
-                                <input wire:model="questionDomain" placeholder="Domain substansi" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <label class="block text-xs">Penanggung jawab substansi</label>
-                                <select wire:model="questionOwnerRole" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                    <option value="owner">Pemilik Organisasi</option>
-                                    @foreach($assignableRoles as $code => $label)
-                                        <option value="{{ $code }}">{{ $label }}</option>
-                                    @endforeach
-                                </select>
-                                <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="questionEvidenceRequired" /> Jawaban wajib disertai bukti yang diverifikasi</label>
+                                {{ $this->questionForm }}
                                 <details wire:ignore.self class="border dark:border-gray-600 rounded-lg p-3">
                                     <summary class="cursor-pointer text-xs">Aturan lanjutan (opsional)</summary>
                                     <label class="flex gap-2 mt-3 text-sm"><input type="checkbox" wire:model.live="questionAdvanced" /> Aktifkan aturan berbasis JSON</label>
@@ -318,37 +264,16 @@
                                         <textarea wire:model="questionEvidenceJson" rows="3" class="w-full border rounded-lg p-2 font-mono text-xs dark:bg-gray-900"></textarea>
                                     @endif
                                 </details>
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Pertanyaan</button>
+                                <x-filament::button color="primary" type="submit">Simpan Pertanyaan</x-filament::button>
                             </form>
                             <form wire:submit.prevent="createInstance" class="space-y-2">
                                 <h3 class="font-medium">Tugaskan Pertanyaan</h3>
-                                <select wire:model="newQuestionId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                    <option value="">Pilih pertanyaan</option>
-                                    @foreach($questions as $question)
-                                        <option value="{{ $question->id }}">{{ $question->code }} — {{ \Illuminate\Support\Str::limit($question->prompt, 65) }}</option>
-                                    @endforeach
-                                </select>
-                                <select wire:model="newOwnerUserId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                    <option value="">Pilih penanggung jawab</option>
-                                    @foreach($users as $user)
-                                        <option value="{{ $user->id }}">{{ $user->name }}</option>
-                                    @endforeach
-                                </select>
-                                <label class="text-xs">Unit pemilik (opsional)</label>
-                                <select wire:model="newUnitId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                    <option value="">Tidak terikat unit</option>
-                                    @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
-                                </select>
-                                <label class="text-xs">Reviewer independen</label>
-                                <select wire:model="newReviewerUserId" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                    <option value="">Pilih reviewer</option>
-                                    @foreach($users as $user)<option value="{{ $user->id }}">{{ $user->name }}</option>@endforeach
-                                </select>
+                                {{ $this->assignmentForm }}
                                 <details wire:ignore.self class="border dark:border-gray-600 rounded-lg p-3">
                                     <summary class="cursor-pointer text-xs">Konteks aturan lanjutan (opsional)</summary>
                                     <textarea wire:model="questionContextJson" rows="3" class="w-full border rounded-lg p-2 mt-3 font-mono text-xs dark:bg-gray-900"></textarea>
                                 </details>
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Buat Penugasan</button>
+                                <x-filament::button color="primary" type="submit">Buat Penugasan</x-filament::button>
                             </form>
                         </div>
                     </details>
@@ -359,11 +284,11 @@
                         <h3 class="font-semibold">Pertanyaan Saya dan Unit</h3>
                         <div class="mt-3 space-y-2 max-h-96 overflow-auto">
                             @forelse($instances as $instance)
-                                <button type="button" wire:click="selectInstance({{ $instance->id }})"
+                                <x-filament::button color="gray" type="button" wire:click="selectInstance({{ $instance->id }})"
                                     class="text-left block w-full border rounded-lg p-3 {{ $instanceId === $instance->id ? 'border-primary-500' : 'dark:border-gray-600' }}">
                                     <span class="block text-sm">{{ \Illuminate\Support\Str::limit($instance->prompt_snapshot, 95) }}</span>
                                     <span class="block text-xs text-gray-500 mt-1">{{ $instance->status }} · #{{ $instance->id }}</span>
-                                </button>
+                                </x-filament::button>
                             @empty
                                 <p class="text-sm text-gray-500 mt-3">Belum ada penugasan.</p>
                             @endforelse
@@ -384,13 +309,13 @@
                             <form wire:submit.prevent="submitAnswer" class="space-y-2 mt-4">
                                 <label class="text-sm font-medium">Jawaban saya (revisi {{ $answerRevision }})</label>
                                 <textarea wire:model="answerText" rows="4" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Berikan jawaban berdasarkan fakta dan sumber."></textarea>
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Kirim Jawaban</button>
+                                <x-filament::button color="primary" type="submit">Kirim Jawaban</x-filament::button>
                             </form>
                             @if($answerRevision > 0)
                                 <form wire:submit.prevent="uploadAnswerEvidence" class="flex flex-wrap gap-2 items-end mt-3">
                                     <div><label class="block text-xs mb-1">Bukti pendukung (privat)</label>
                                         <input wire:model="answerEvidenceFile" type="file" accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png" /></div>
-                                    <button type="submit" class="px-3 py-2 rounded-lg border" wire:loading.attr="disabled">Unggah Bukti</button>
+                                    <x-filament::button color="gray" type="submit" wire:loading.attr="disabled">Unggah Bukti</x-filament::button>
                                 </form>
                             @endif
                             @endif
@@ -415,7 +340,7 @@
                                 @if($answers->isNotEmpty())
                                     <x-filament::button type="button" color="gray" wire:click="refreshSynthesisDraft"
                                         wire:confirm="Ganti draf sintesis yang belum disimpan dengan jawaban terbaru?">Muat draf dari jawaban terbaru</x-filament::button>
-                                    <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Sintesis</button>
+                                    <x-filament::button color="primary" type="submit">Ajukan Sintesis</x-filament::button>
                                 @else
                                     <p class="text-xs text-gray-500">Menunggu jawaban sebagai sumber sintesis.</p>
                                 @endif
@@ -429,7 +354,7 @@
                                         <div class="flex gap-2">
                                             <a class="underline" href="{{ route('rka-platform.evidence.download', ['evidence' => $document->id]) }}">Unduh</a>
                                             @if($canReview && $document->status === 'pending' && $document->uploaded_by !== auth()->id())
-                                                <button type="button" wire:click="verifyEvidence({{ $document->id }})" class="border rounded px-2">Verifikasi</button>
+                                                <x-filament::button color="gray" type="button" wire:click="verifyEvidence({{ $document->id }})" class="border rounded px-2">Verifikasi</x-filament::button>
                                             @endif
                                         </div>
                                     </div>
@@ -446,7 +371,7 @@
                                         @if(!\App\Services\RkaPlatform\SynthesisDraftService::sourcesCurrent($synthesis->source_answer_ids,$answers->pluck('id')->all()))
                                             <p class="text-xs text-amber-700 dark:text-amber-300">Sumber jawaban sudah berubah. Penanggung jawab perlu menyusun ulang sintesis.</p>
                                         @elseif($canReview && $synthesis->author_id !== auth()->id())
-                                            <button wire:click="verifySynthesis({{ $synthesis->id }})" class="px-3 py-1 border rounded-lg">Verifikasi (jika berwenang)</button>
+                                            <x-filament::button color="gray" type="button" wire:click="verifySynthesis({{ $synthesis->id }})" class="px-3 py-1 border rounded-lg">Verifikasi (jika berwenang)</x-filament::button>
                                         @endif
                                     @endif
                                 </div>
@@ -469,17 +394,17 @@
                                     </select></div>
                                 <div><label class="block text-sm mb-1">Masa berlaku (hari)</label>
                                     <input type="number" min="1" max="30" wire:model="inviteDays" class="w-24 border rounded-lg p-2 dark:bg-gray-900" /></div>
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Undang</button>
+                                <x-filament::button color="primary" type="submit">Undang</x-filament::button>
                             </form>
                         @endif
                         @forelse($invitations as $invitation)
                             <div class="flex flex-wrap gap-2 justify-between items-center border-b dark:border-gray-600 py-3 text-sm">
                                 <span>Pengguna #{{ $invitation->invited_user_id }} · {{ $invitation->status }} · berlaku sampai {{ $invitation->expires_at->format('d M Y') }}</span>
                                 @if($invitation->invited_user_id === auth()->id() && $invitation->status === 'invited')
-                                    <button type="button" wire:click="acceptInvite({{ $invitation->id }})" class="px-3 py-1 border rounded-lg">Terima undangan</button>
+                                    <x-filament::button color="gray" type="button" wire:click="acceptInvite({{ $invitation->id }})" class="px-3 py-1 border rounded-lg">Terima undangan</x-filament::button>
                                 @endif
                                 @if(($isManager || $isInstanceOwner) && in_array($invitation->status, ['invited','accepted','completed']))
-                                    <button type="button" wire:click="revokeInvite({{ $invitation->id }})" class="px-3 py-1 border rounded-lg">Cabut</button>
+                                    <x-filament::button color="gray" type="button" wire:click="revokeInvite({{ $invitation->id }})" class="px-3 py-1 border rounded-lg">Cabut</x-filament::button>
                                 @endif
                             </div>
                         @empty
@@ -532,25 +457,7 @@
                                 <x-filament::button type="button" color="gray" size="sm" wire:click="loadLegacyCategories" wire:confirm="Isi formulir kategori dari master lama? Isian belum disimpan akan diganti.">Gunakan kategori lama</x-filament::button>
                                 <p class="text-xs text-gray-500">Kode kategori aktif disalin ke formulir saja. Periksa jenis investasi dan sharing, lalu simpan. Siklus baru berikutnya memakai kategori siklus sebelumnya.</p>
                             @endif
-                            <div class="grid md:grid-cols-2 gap-3">
-                                <div><label class="block text-xs mb-1">Kategori pendapatan</label><input wire:model="budgetIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: TUITION, GRANT" /></div>
-                                <div><label class="block text-xs mb-1">Kategori belanja (biaya dan investasi)</label><input wire:model="budgetExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
-                                <div><label class="block text-xs mb-1">Pendapatan yang dikecualikan (opsional)</label><input wire:model="budgetExcludedIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Harus termasuk kategori pendapatan" /></div>
-                                <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="budgetSharingAlreadyInExpense" /> Biaya bersama sudah tercakup dalam kategori biaya</label>
-                                <div>
-                                    <label class="block text-xs mb-1">Klasifikasi investasi</label>
-                                    <select aria-label="Klasifikasi investasi" wire:model.live="budgetInvestmentMode" class="w-full border rounded-lg p-2 dark:bg-gray-900">
-                                        <option value="unclassified">Belum dipisahkan (kompatibilitas)</option>
-                                        <option value="none">Tidak ada kategori investasi</option>
-                                        <option value="split">Pisahkan investasi dari biaya</option>
-                                    </select>
-                                    @if($budgetInvestmentMode === 'split')
-                                        <label class="block text-xs mt-2 mb-1">Kode kategori investasi</label>
-                                        <input aria-label="Kode kategori investasi" wire:model="budgetInvestmentCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: INVESTMENT" />
-                                        <p class="text-xs text-gray-500">Harus termasuk kategori belanja. Hanya ditetapkan sekali sebelum anggaran disetujui.</p>
-                                    @endif
-                                </div>
-                            </div>
+                            {{ $this->budgetProfileForm }}
                             <details wire:ignore.self class="border dark:border-gray-600 rounded-lg p-3">
                                 <summary class="cursor-pointer text-xs">Pengaturan lanjutan (JSON, opsional)</summary>
                                 <label class="flex gap-2 items-center mt-3 text-sm"><input type="checkbox" wire:model.live="budgetAdvanced" /> Gunakan format JSON saat menyimpan</label>
@@ -559,7 +466,7 @@
                                 @endif
                             </details>
                             @error('budgetProfileJson')<p class="text-sm text-danger-600" role="alert">{{ $message }}</p>@enderror
-                            <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Klasifikasi Anggaran</button>
+                            <x-filament::button color="primary" type="submit">Simpan Klasifikasi Anggaran</x-filament::button>
                         </form>
                         @if($budgetPreview)
                             <div class="mt-4 space-y-2">
@@ -643,11 +550,11 @@
                                                         <label class="block text-xs">Nominal<input wire:model="cashAdditionalFlows.{{ $index }}.amount" aria-label="Nominal arus tambahan {{ $index+1 }}" inputmode="decimal" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
                                                         <label class="block text-xs">Referensi<input wire:model="cashAdditionalFlows.{{ $index }}.reference" aria-label="Referensi arus tambahan {{ $index+1 }}" maxlength="180" class="w-full rounded-lg border p-2 dark:bg-gray-900" /></label>
                                                     </div>
-                                                    <button type="button" wire:click="removeCashFlow({{ $index }})" class="text-sm underline text-gray-600 dark:text-gray-300">Hapus rincian {{ $index+1 }}</button>
+                                                    <x-filament::button color="gray" type="button" wire:click="removeCashFlow({{ $index }})">Hapus rincian {{ $index+1 }}</x-filament::button>
                                                 </div>
                                             @endforeach
                                             @if(count($cashAdditionalFlows) < \App\Services\RkaPlatform\PlanningCashProjection::MAX_FLOWS)
-                                                <button type="button" wire:click="addCashFlow" class="rounded-lg border px-3 py-2 text-sm">Tambah arus kas</button>
+                                                <x-filament::button color="gray" type="button" wire:click="addCashFlow">Tambah arus kas</x-filament::button>
                                             @endif
                                         </details>
                                     @endif
@@ -657,7 +564,7 @@
                                     @error('cashNoncashCategories')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                                     @error('cashAdditionalFlows')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                                     @error('cashSharingReference')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
-                                    <button type="submit" class="rounded-lg bg-primary-600 px-4 py-2 text-white">Simpan Asumsi Kas</button>
+                                    <x-filament::button color="primary" type="submit">Simpan Asumsi Kas</x-filament::button>
                                 </form>
                             </details>
                         @endif
@@ -743,8 +650,8 @@
                                         <a href="#budget-draft-name" wire:click.prevent="beginBudgetDraftEdit({{ $budget->id }})" class="text-sm font-medium text-primary-600 underline">Koreksi draf</a>
                                     @endif
                                     @if($canApproveLine)
-                                        <button type="button" wire:click="approveBudget({{ $budget->id }}, '{{ \App\Services\RkaPlatform\FinancialApprovalService::reviewFingerprint($budget,$cycleCurrent) }}')" aria-describedby="budget-next-{{ $budget->id }}"
-                                            class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Setujui anggaran</button>
+                                        <x-filament::button color="gray" type="button" wire:click="approveBudget({{ $budget->id }}, '{{ \App\Services\RkaPlatform\FinancialApprovalService::reviewFingerprint($budget,$cycleCurrent) }}')" aria-describedby="budget-next-{{ $budget->id }}"
+                                            class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Setujui anggaran</x-filament::button>
                                     @endif
                                 </article>
                             @empty
@@ -899,8 +806,8 @@
                                                         @endif
                                                     </fieldset>
                                                 @endforeach
-                                                <button type="submit" wire:loading.attr="disabled" wire:target="simulateBudgetChanges"
-                                                    class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Lihat simulasi</button>
+                                                <x-filament::button color="primary" type="submit" wire:loading.attr="disabled" wire:target="simulateBudgetChanges"
+                                                   >Lihat simulasi</x-filament::button>
                                             @endif
                                             @error('budgetSimulation') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                                             @error('linePeriods') <p class="text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
@@ -1061,7 +968,7 @@
                                             <x-filament::button type="button" color="gray" wire:click="resetPoolForm">Batal</x-filament::button>
                                         </div>
                                     @else
-                                        <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Alokasi Draft</button>
+                                        <x-filament::button color="primary" type="submit">Hitung Alokasi Draft</x-filament::button>
                                     @endif
                                     @foreach($errors->getMessages() as $field => $messages)
                                         @if(str_starts_with($field, 'pool') || in_array($field, ['amount','drivers','method','impact']))
@@ -1108,7 +1015,7 @@
                                                         @if($revision && $isManager && $classification?->status === 'draft' && (int) $classification->prepared_by !== (int) auth()->id())
                                                             <x-filament::button type="button" wire:click="approveSharingImpact({{ $classification->id }})">Sahkan klasifikasi</x-filament::button>
                                                         @elseif(!$revision || ($review['ready'] ?? false))
-                                                            <button type="button" wire:click="approvePool({{ $pool->id }}, {{ $pool->version }})" class="border rounded px-2 py-1">Setujui Alokasi</button>
+                                                            <x-filament::button color="gray" type="button" wire:click="approvePool({{ $pool->id }}, {{ $pool->version }})" class="border rounded px-2 py-1">Setujui Alokasi</x-filament::button>
                                                         @endif
                                                     @endif
                                                     @if($revision)
@@ -1144,7 +1051,7 @@
                             <label class="block text-xs">Mapping field ke nama header XLSX</label>
                             <textarea wire:model="journalMappingJson" rows="2" class="w-full border rounded-lg p-2 font-mono text-xs dark:bg-gray-900"></textarea>
                             <input wire:model="journalFile" type="file" accept=".xlsx" class="block w-full" />
-                            <button class="px-4 py-2 bg-primary-600 text-white rounded-lg" wire:loading.attr="disabled" wire:target="journalFile,importJournal">Impor ke Staging</button>
+                            <x-filament::button color="primary" type="submit" wire:loading.attr="disabled" wire:target="journalFile,importJournal">Impor ke Staging</x-filament::button>
                         </form>
                         @foreach(['journalFile','journalSource','journalMappingJson','journal'] as $field)
                             @error($field)<p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p>@enderror
@@ -1162,7 +1069,7 @@
                                         @endif
                                     </div>
                                     @if($batch->status === 'staged' && (int)$batch->imported_by !== (int)auth()->id())
-                                        <button type="button" wire:click="verifyJournalBatch({{ $batch->id }})" class="border rounded px-2 py-1">Verifikasi Sumber</button>
+                                        <x-filament::button color="gray" type="button" wire:click="verifyJournalBatch({{ $batch->id }})" class="border rounded px-2 py-1">Verifikasi Sumber</x-filament::button>
                                     @endif
                                 </div>
                             @endforeach
@@ -1194,7 +1101,7 @@
                                     @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
                                 </select>
                             </div>
-                            <button type="submit" class="px-4 py-2 rounded-lg bg-primary-600 text-white">Buat Draft Mapping</button>
+                            <x-filament::button color="primary" type="submit">Buat Draft Mapping</x-filament::button>
                         </form>
                         @endif
                         <div class="overflow-x-auto mt-4">
@@ -1209,7 +1116,7 @@
                                             <td class="p-2">{{ $mapping->active ? 'Disahkan' : 'Draft' }}</td>
                                             <td class="p-2">
                                                 @if($cycleCurrent?->status === 'draft' && !$mapping->active && (int)$mapping->created_by !== (int)auth()->id())
-                                                    <button type="button" wire:click="approveJournalMapping({{ $mapping->id }})" class="border rounded px-2 py-1">Sahkan</button>
+                                                    <x-filament::button color="gray" type="button" wire:click="approveJournalMapping({{ $mapping->id }})" class="border rounded px-2 py-1">Sahkan</x-filament::button>
                                                 @endif
                                             </td>
                                         </tr>
@@ -1225,7 +1132,7 @@
                         <p class="text-xs text-gray-500 mt-2">Draf rekonsiliasi dibuat otomatis setelah perubahan data keuangan. Verifikasi wajib oleh pemeriksa independen. Laporan sementara memperlihatkan blocker tanpa menyembunyikannya. Jurnal tidak seimbang, akun belum terpetakan, clearing terbuka, dan pasangan pendapatan/beban internal yang tidak cocok menghentikan pengesahan.</p>
                         <div class="mt-4">
                             @if($cycleCurrent && $cycleCurrent->status === 'draft')
-                                <button type="button" wire:click="prepareReconciliation" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Hitung Ulang Manual (opsional)</button>
+                                <x-filament::button color="primary" type="button" wire:click="prepareReconciliation">Hitung Ulang Manual (opsional)</x-filament::button>
                             @endif
                         </div>
                         <div class="space-y-3 mt-4">
@@ -1234,7 +1141,7 @@
                                     <div class="flex gap-2 flex-wrap justify-between items-center">
                                         <strong>Versi {{ $run->version }} · {{ $run->status }} · #{{ $run->id }}</strong>
                                         @if($loop->first && $cycleCurrent?->status === 'draft' && $run->status === 'draft' && (int)$run->prepared_by !== (int)auth()->id() && ($run->report_data['blocker_count'] ?? 1) === 0)
-                                            <button type="button" wire:click="verifyReconciliation({{ $run->id }})" class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Sahkan Rekonsiliasi</button>
+                                            <x-filament::button color="gray" type="button" wire:click="verifyReconciliation({{ $run->id }})" class="min-h-11 rounded-lg bg-primary-600 px-4 py-2 font-medium text-white">Sahkan Rekonsiliasi</x-filament::button>
                                         @elseif(!$loop->first)
                                             <span class="text-xs text-gray-600 dark:text-gray-300">Riwayat rekonsiliasi</span>
                                         @endif
@@ -1288,7 +1195,7 @@
                                     <input wire:model="materialityAmount" type="number" min="0.01" step="0.01" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
                                 <div><label class="block text-xs mb-1">Batas relatif (basis poin, 100 = 1%)</label>
                                     <input wire:model="materialityBasisPoints" type="number" min="1" max="10000" class="w-full border rounded-lg p-2 dark:bg-gray-900" /></div>
-                                <div class="flex items-end"><button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Kebijakan</button></div>
+                                <div class="flex items-end"><x-filament::button color="primary" type="submit">Ajukan Kebijakan</x-filament::button></div>
                             </form>
                         @endif
                         <div class="mt-3 space-y-2">
@@ -1296,7 +1203,7 @@
                                 <div class="border-b dark:border-gray-700 py-2 flex flex-wrap justify-between text-sm gap-2">
                                     <span>v{{ $policy->version }} · batas {{ number_format($policy->absolute_minor / 100, 2) }} · {{ $policy->percentage_bps }} bps · {{ $policy->status }}</span>
                                     @if($isManager && $policy->status === 'draft' && $policy->created_by !== auth()->id())
-                                        <button type="button" wire:click="activateMaterialityPolicy({{ $policy->id }})" class="border rounded px-2 py-1">Sahkan Batas</button>
+                                        <x-filament::button color="gray" type="button" wire:click="activateMaterialityPolicy({{ $policy->id }})" class="border rounded px-2 py-1">Sahkan Batas</x-filament::button>
                                     @endif
                                 </div>
                             @endforeach
@@ -1311,7 +1218,7 @@
                                         @endforeach
                                     </select></div>
                                 <textarea wire:model="exceptionReason" rows="2" class="border rounded-lg p-2 dark:bg-gray-900" placeholder="Alasan dan bukti pertimbangan minimal 10 karakter"></textarea>
-                                <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Pengecualian</button>
+                                <x-filament::button color="primary" type="submit">Ajukan Pengecualian</x-filament::button>
                             </form>
                         @endif
                         <div class="mt-3 space-y-2">
@@ -1319,7 +1226,7 @@
                                 <div class="border-b dark:border-gray-700 py-2 flex flex-wrap gap-2 justify-between items-center text-sm">
                                     <span>#{{ $exception->id }} · Anggaran #{{ $exception->budget_line_id }} · {{ $exception->amount_minor / 100 }} · {{ $exception->status }} · {{ $exception->reason }}</span>
                                     @if($exception->status === 'requested' && $exception->requested_by !== auth()->id())
-                                        <button type="button" wire:click="approveMaterialityException({{ $exception->id }})" class="border rounded px-2 py-1">Sahkan Pengecualian</button>
+                                        <x-filament::button color="gray" type="button" wire:click="approveMaterialityException({{ $exception->id }})" class="border rounded px-2 py-1">Sahkan Pengecualian</x-filament::button>
                                     @endif
                                 </div>
                             @endforeach
@@ -1360,7 +1267,7 @@
                                 <div class="md:col-span-2"><label class="block text-xs">Alasan klasifikasi dampak dan dasar kebijakan</label>
                                     <textarea wire:model="impactReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Sebutkan dasar perubahan, besaran dampak, dan mengapa tingkat respons sesuai"></textarea>
                                 </div>
-                                <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Penilaian Dampak</button>
+                                <x-filament::button color="primary" type="submit">Ajukan Penilaian Dampak</x-filament::button>
                             </form>
                         @endif
                         @forelse($impactAssessments as $assessment)
@@ -1368,7 +1275,7 @@
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span>Pool #{{ $assessment->pool_id }} · versi {{ $assessment->pool_version }} · {{ $assessment->change_type }} / {{ $assessment->review_tier }} · {{ $assessment->status }}</span>
                                     @if($isManager && $assessment->status === 'draft' && (int) $assessment->prepared_by !== (int) auth()->id() && $cycleCurrent->status === 'draft' && !$pendingPoolRevisions->has($assessment->pool_id) && $pools->contains(fn ($pool) => (int) $pool->id === (int) $assessment->pool_id && $pool->status === 'draft' && (int) $pool->version === (int) $assessment->pool_version))
-                                        <button type="button" wire:click="approveSharingImpact({{ $assessment->id }})" class="border rounded px-2 py-1">Sahkan Klasifikasi</button>
+                                        <x-filament::button color="gray" type="button" wire:click="approveSharingImpact({{ $assessment->id }})" class="border rounded px-2 py-1">Sahkan Klasifikasi</x-filament::button>
                                     @endif
                                 </div>
                                 <p class="text-xs text-gray-500 mt-1">{{ $assessment->reason }}</p>
@@ -1392,14 +1299,14 @@
                                         @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
                                     </select>
                                     <textarea wire:model="reviewEscalationReason" rows="2" class="border rounded-lg p-2 dark:bg-gray-900" placeholder="Bukti upaya review dan alasan eskalasi"></textarea>
-                                    <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Eskalasi</button>
+                                    <x-filament::button color="primary" type="submit">Ajukan Eskalasi</x-filament::button>
                                 </form>
                             @endif
                             @foreach($reviewEscalations as $escalation)
                                 <div class="mt-3 border-b dark:border-gray-700 py-2 text-sm flex justify-between gap-2">
                                     <span>Pool #{{ $escalation->pool_id }} · Unit #{{ $escalation->unit_id }} · v{{ $escalation->pool_version }} · {{ $escalation->status }}</span>
                                     @if($escalation->status === 'pending' && $escalation->proposed_by !== auth()->id() && $cycleCurrent->status === 'draft')
-                                        <button type="button" wire:click="approveSharingReviewEscalation({{ $escalation->id }})" class="border rounded px-2 py-1">Sahkan Eskalasi</button>
+                                        <x-filament::button color="gray" type="button" wire:click="approveSharingReviewEscalation({{ $escalation->id }})" class="border rounded px-2 py-1">Sahkan Eskalasi</x-filament::button>
                                     @endif
                                 </div>
                             @endforeach
@@ -1426,7 +1333,7 @@
                                     @elseif(in_array($pool->id, $signedPoolIds))
                                         <span class="font-medium text-green-700">{{ $assessment && $assessment->review_tier === 'review' ? 'Review diakui unit' : 'Disetujui unit' }}</span>
                                     @elseif($pool->status === 'draft' && $cycleCurrent?->status === 'draft' && $pool->created_by !== auth()->id())
-                                        <button type="button" wire:click="consentSharedPool({{ $pool->id }}, {{ $pool->version }})" class="border rounded px-3 py-1">{{ $assessment && $assessment->review_tier === 'review' ? 'Konfirmasi Review' : 'Setujui untuk Unit Saya' }}</button>
+                                        <x-filament::button color="gray" type="button" wire:click="consentSharedPool({{ $pool->id }}, {{ $pool->version }})" class="border rounded px-3 py-1">{{ $assessment && $assessment->review_tier === 'review' ? 'Konfirmasi Review' : 'Setujui untuk Unit Saya' }}</x-filament::button>
                                     @endif
                                 </div>
                             @endforeach
@@ -1449,7 +1356,7 @@
                                     @foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
                                 </select>
                                 <textarea wire:model="disputeReason" rows="2" class="border rounded-lg p-2 dark:bg-gray-900" placeholder="Dasar keberatan dan rujukan bukti"></textarea>
-                                <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Sengketa</button>
+                                <x-filament::button color="primary" type="submit">Ajukan Sengketa</x-filament::button>
                             </form>
                         @endif
                         @if($isFinance)
@@ -1460,7 +1367,7 @@
                             <div class="border-b dark:border-gray-700 py-3 text-sm">
                                 <div class="flex flex-wrap justify-between gap-3"><span>#{{ $dispute->id }} · {{ $dispute->status }} · {{ $dispute->reason }}</span>
                                     @if($isFinance && $dispute->status === 'open' && $dispute->raised_by !== auth()->id())
-                                        <button type="button" wire:click="resolveSharingDispute({{ $dispute->id }})" class="border rounded px-3 py-1">Selesaikan</button>
+                                        <x-filament::button color="gray" type="button" wire:click="resolveSharingDispute({{ $dispute->id }})" class="border rounded px-3 py-1">Selesaikan</x-filament::button>
                                     @endif
                                 </div>
                                 @if($dispute->resolution)<p class="mt-1 text-xs text-gray-500">Resolusi: {{ $dispute->resolution }}</p>@endif
@@ -1480,7 +1387,7 @@
                                         <option value="normal">Normal</option><option value="high">Tinggi</option>
                                     </select>
                                 </div>
-                                <button type="submit" class="px-4 py-2 border rounded-lg">Simpan Risiko Siklus</button>
+                                <x-filament::button color="gray" type="submit">Simpan Risiko Siklus</x-filament::button>
                                 <p class="text-xs text-gray-500">Perubahan risiko membatalkan kecocokan hash rekonsiliasi lama, jadi wajib hitung ulang.</p>
                             </form>
                         @endif
@@ -1494,13 +1401,13 @@
                             <div class="md:col-span-3"><label class="block text-xs mb-1">Tahapan JSON (role dan label)</label>
                                 <textarea wire:model="policyStepsJson" rows="3" class="w-full font-mono text-xs border rounded-lg p-2 dark:bg-gray-900" placeholder='[{"label":"Verifikasi","roles":["finance"]},{"label":"Pengesahan","roles":["owner"]}]'></textarea>
                             </div>
-                            <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Buat Draft Kebijakan</button>
+                            <x-filament::button color="primary" type="submit">Buat Draft Kebijakan</x-filament::button>
                         </form>
                         @foreach($closingPolicies as $policy)
                             <div class="border-b dark:border-gray-700 py-2 text-sm flex flex-wrap justify-between gap-2">
                                 <span>{{ $policy->action }} · risiko {{ $policy->conditions['risk'] ?? '-' }} · v{{ $policy->version }} · {{ $policy->active ? 'Aktif' : 'Draft/nonaktif' }}</span>
                                 @if(!$policy->active && $policy->created_by !== auth()->id())
-                                    <button type="button" wire:click="activateClosingPolicy({{ $policy->id }})" class="border rounded px-2 py-1">Aktifkan</button>
+                                    <x-filament::button color="gray" type="button" wire:click="activateClosingPolicy({{ $policy->id }})" class="border rounded px-2 py-1">Aktifkan</x-filament::button>
                                 @endif
                             </div>
                         @endforeach
@@ -1517,9 +1424,9 @@
                             <textarea wire:model="cycleApprovalReason" rows="2" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Alasan dan dasar pengajuan minimal 10 karakter"></textarea>
                             @error('cycleApprovalReason')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                             @if($cycleCurrent?->status === 'draft' && $isFinance)
-                                <button type="button" wire:click="submitCycleApproval('cycle.close')" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Closing Siklus</button>
+                                <x-filament::button color="primary" type="button" wire:click="submitCycleApproval('cycle.close')">Ajukan Closing Siklus</x-filament::button>
                             @elseif($cycleCurrent?->status === 'closed' && $isManager)
-                                <button type="button" wire:click="submitCycleApproval('cycle.reopen')" class="px-4 py-2 border rounded-lg">Ajukan Pembukaan Kembali</button>
+                                <x-filament::button color="gray" type="button" wire:click="submitCycleApproval('cycle.reopen')">Ajukan Pembukaan Kembali</x-filament::button>
                             @endif
                         </div>
                         @endif
@@ -1538,8 +1445,8 @@
                                         <span>#{{ $approval->id }} · {{ $approval->action === 'cycle.reopen' ? 'Pembukaan kembali' : 'Closing' }} · {{ $approval->status }}@if($approval->status === 'pending') · {{ $approval->currentStepLabel() }}@endif</span>
                                         @if($approval->can_decide ?? false)
                                             <span class="flex gap-2">
-                                                <button type="button" wire:click="decideCycleApproval({{ $approval->id }}, true)" class="border rounded px-3 py-1">Setujui</button>
-                                                <button type="button" wire:click="decideCycleApproval({{ $approval->id }}, false)" class="border rounded px-3 py-1">Tolak</button>
+                                                <x-filament::button color="gray" type="button" wire:click="decideCycleApproval({{ $approval->id }}, true)" class="border rounded px-3 py-1">Setujui</x-filament::button>
+                                                <x-filament::button color="gray" type="button" wire:click="decideCycleApproval({{ $approval->id }}, false)" class="border rounded px-3 py-1">Tolak</x-filament::button>
                                             </span>
                                         @endif
                                     </div>
@@ -1574,7 +1481,7 @@
                                 <h3 class="font-medium">Template khusus (opsional)</h3>
                                 <input wire:model="templateName" placeholder="Nama template" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
                                 <textarea wire:model="templateSections" rows="5" placeholder="Satu judul per baris. Contoh: ANGGARAN|Ringkasan Anggaran dan Realisasi" class="w-full border rounded-lg p-2 dark:bg-gray-900"></textarea>
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Simpan Template</button>
+                                <x-filament::button color="primary" type="submit">Simpan Template</x-filament::button>
                             </form>
                             @endif
                             <form wire:submit.prevent="createBook" class="space-y-2">
@@ -1592,7 +1499,7 @@
                                     </select>
                                 </label>
                                 <input wire:model="bookTitle" placeholder="Judul buku" class="w-full border rounded-lg p-2 dark:bg-gray-900" />
-                                <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Buat Buku</button>
+                                <x-filament::button color="primary" type="submit">Buat Buku</x-filament::button>
                             </form>
                         </div>
                     </details>
@@ -1609,10 +1516,10 @@
                         <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                             <h3 class="font-semibold">Buku RKA</h3>
                             @foreach($books as $book)
-                                <button wire:click="selectBook({{ $book->id }})"
+                                <x-filament::button color="gray" type="button" wire:click="selectBook({{ $book->id }})"
                                     class="w-full text-left border dark:border-gray-600 rounded-lg p-3 mt-2 text-sm {{ $bookId === $book->id ? 'border-primary-500' : '' }}">
                                     {{ $book->title }} · {{ $book->kind === 'planning' ? 'Perencanaan' : 'Laporan akhir tahun' }} · {{ $book->status === 'published' ? 'Terbit' : 'Draf' }}@if($book->status === 'published' && $book->kind === 'planning' && !empty($book->snapshot['planning_version'])) · v{{ $book->snapshot['planning_version'] }}@endif
-                                </button>
+                                </x-filament::button>
                             @endforeach
                         </div>
                         <div class="min-w-0 lg:col-span-2 rounded-xl bg-white dark:bg-gray-800 shadow p-5">
@@ -1634,7 +1541,7 @@
                                     @foreach($bookSections as $section)
                                         <div id="rka-book-section-{{ $section->id }}" tabindex="-1" wire:key="book-section-{{ $section->id }}"
                                             class="flex flex-wrap items-center justify-between gap-2 border-b dark:border-gray-600 py-2 text-sm {{ $sectionId === $section->id ? 'bg-gray-50 dark:bg-gray-900' : '' }}">
-                                            <button wire:click="selectSection({{ $section->id }})" class="text-left underline">{{ $section->title }}</button>
+                                            <x-filament::button color="gray" type="button" wire:click="selectSection({{ $section->id }})" class="text-left underline">{{ $section->title }}</x-filament::button>
                                             @php
                                                 $stalePlanSection = $isPlan && $section->status === 'approved' &&
                                                     (!$planHash || ($section->source_references['planning_source_hash'] ?? '') !== $planHash) &&
@@ -1644,7 +1551,7 @@
                                             @if($selectedBook?->status === 'draft' && $canApproveBookSection &&
                                                 ($section->status === 'review' || $stalePlanSection) && (int)$section->last_edited_by !== (int)auth()->id() &&
                                                 (!$isPlan || $planHash))
-                                                <button wire:click="approveSection({{ $section->id }}{{ $isPlan ? ', \''.\App\Services\RkaPlatform\BookPublishingService::reviewFingerprint($section, $planHash).'\'' : '' }})" class="px-2 py-1 border rounded">{{ $stalePlanSection ? 'Setujui ulang' : 'Setujui' }}</button>
+                                                <x-filament::button color="gray" type="button" wire:click="approveSection({{ $section->id }}{{ $isPlan ? ', \''.\App\Services\RkaPlatform\BookPublishingService::reviewFingerprint($section, $planHash).'\'' : '' }})" class="px-2 py-1 border rounded">{{ $stalePlanSection ? 'Setujui ulang' : 'Setujui' }}</x-filament::button>
                                             @endif
                                         </div>
                                     @endforeach
@@ -1657,7 +1564,7 @@
                                     <form wire:submit.prevent="saveSection" class="mt-4 space-y-2">
                                         <label class="font-medium text-sm">Isi bagian terpilih</label>
                                         <textarea wire:model="sectionContent" rows="7" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Narasi bagian buku"></textarea>
-                                        <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Ajukan Review Bagian</button>
+                                        <x-filament::button color="primary" type="submit">Ajukan Review Bagian</x-filament::button>
                                     </form>
                                     @elseif($selectedSection && ($selectedSection->block_type ?? 'narrative') !== 'narrative')
                                         @php $automaticSource = $selectedBook->status === 'published' ? $selectedBook->snapshot : $planningBookPreview; @endphp
@@ -1714,9 +1621,9 @@
                                         <p class="mt-4 text-xs text-amber-700">Penerbitan resmi belum diaktifkan oleh pengelola sistem.</p>
                                     @elseif($canPublishBook)
                                         @if(!$isPlan || \App\Services\RkaPlatform\BookPublishingService::planningReady($selectedBook,$bookSections,$planHash,(int)auth()->id()))
-                                            <button id="rka-book-publication" wire:click="publishBook({{ $isPlan ? '\''.\App\Services\RkaPlatform\BookPublishingService::publicationFingerprint($selectedBook, $bookSections, $planHash).'\'' : '' }})"
+                                            <x-filament::button color="primary" type="button" id="rka-book-publication" wire:click="publishBook({{ $isPlan ? '\''.\App\Services\RkaPlatform\BookPublishingService::publicationFingerprint($selectedBook, $bookSections, $planHash).'\'' : '' }})"
                                                 wire:confirm="Terbitkan snapshot resmi? Dokumen yang sudah terbit tidak dapat ditimpa."
-                                                class="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg">{{ $isPlan ? 'Terbitkan RKA Perencanaan' : 'Validasi dan Terbitkan Snapshot' }}</button>
+                                               >{{ $isPlan ? 'Terbitkan RKA Perencanaan' : 'Validasi dan Terbitkan Snapshot' }}</x-filament::button>
                                         @elseif($isPlan)
                                             <p class="mt-4 text-sm">{{ $bookSections->contains(fn ($s) => (int)$s->last_edited_by === (int)auth()->id()) ? 'Penerbit harus independen dari penulis terakhir bagian buku.' : 'Lengkapi narasi wajib dan selesaikan review bagian pada versi data anggaran saat ini.' }}</p>
                                         @endif
