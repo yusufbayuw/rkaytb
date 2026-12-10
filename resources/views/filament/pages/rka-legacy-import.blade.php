@@ -24,7 +24,7 @@
                 </label>
             </div>
             <p wire:loading wire:target="file" class="text-sm text-gray-500">Mengunggah berkas...</p>
-            <x-filament::button type="button" wire:click="inspect" :disabled="!$unitId || !$file" wire:loading.attr="disabled" wire:target="file,inspect,commit,unitId">Periksa pratinjau</x-filament::button>
+            <x-filament::button type="button" wire:click="inspect" wire:loading.attr="disabled" wire:target="file,inspect,commit,unitId">Periksa pratinjau</x-filament::button>
             @if($errors->any())
                 <div role="alert" class="rounded-lg border border-red-300 p-3 text-sm text-danger-600">
                     @foreach($errors->all() as $message)<p>{{ $message }}</p>@endforeach
