@@ -33,6 +33,17 @@ class ManageRkas extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
+            Actions\Action::make('templateDetail')->label('Template Detail XLSX')->icon('heroicon-o-document-arrow-down')
+                ->visible(fn()=>\App\Support\SystemAccess::allowed() && RkaEntryAccess::canViewAny())
+                ->action(fn()=>app(\App\Services\LegacyRkaDetailExchange::class)->template()),
+            Actions\Action::make('importDetail')->label('Impor Detail XLSX')->icon('heroicon-o-arrow-up-tray')
+                ->visible(fn()=>\App\Filament\Pages\RkaLegacyImport::canAccess())
+                ->url(fn()=>\App\Filament\Pages\RkaLegacyImport::getUrl()),
+            Actions\Action::make('exportDetail')->label('Ekspor Detail XLSX')->icon('heroicon-o-arrow-down-tray')
+                ->visible(fn()=>RkaEntryAccess::canViewAny() && app(\App\Services\LegacyRkaDetailExchange::class)->exportUnits()!==[])
+                ->schema([\Filament\Forms\Components\Select::make('unit')->label('Unit')->options(fn()=>app(\App\Services\LegacyRkaDetailExchange::class)->exportUnits())->required()])
+                ->modalDescription('Ekspor seluruh hierarki yang dapat Anda baca pada unit ini, bukan filter tabel. Gunakan Ekspor biasa untuk laporan bebas.')
+                ->action(fn(array $data)=>app(\App\Services\LegacyRkaDetailExchange::class)->export((int)$data['unit'])),
             Actions\Action::make('openWorkspaceBudget')->label('Buka Anggaran RKA')->icon('heroicon-o-table-cells')
                 ->visible(fn()=>\App\Filament\Pages\RkaBudget::canAccess())->url(fn()=>\App\Filament\Pages\RkaBudget::getUrl()),
             Actions\Action::make('toggleEditMode')->label(fn () => auth()->user()->is_editmode ? 'Mode: Edit' : 'Mode: Normal')

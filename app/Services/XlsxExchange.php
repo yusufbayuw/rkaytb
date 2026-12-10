@@ -9,7 +9,7 @@ use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 /** Bounded, value-only XLSX reader shared by the operational exchange actions. */
 class XlsxExchange
 {
-    public function read(UploadedFile $file, array $headers, ?string $sheetName = null, int $maxRows = 5000, array $textColumns = []): array
+    public function read(UploadedFile $file, array $headers, ?string $sheetName = null, int $maxRows = 5000, array $textColumns = [], array $roundableColumns = []): array
     {
         if (strtolower($file->getClientOriginalExtension()) !== 'xlsx' || $file->getSize() > 10 * 1024 * 1024) {
             $this->fail('Gunakan berkas XLSX maksimal 10 MB.');
@@ -55,9 +55,14 @@ class XlsxExchange
                     }
                     if (is_int($value) || is_float($value)) {
                         $encoded = json_encode($value, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
-                        if (str_contains(strtolower($encoded),'e') || strlen(ltrim(str_replace(['.','-'],'',$encoded),'0'))>15) {
+                        // Opt-in for legacy monthly values only; keep the original decimal representation
+                        // for explicit cent rounding, never relax account/identity or other import formats.
+                        $roundable = in_array($name,$roundableColumns,true)
+                            && preg_match('/^\d{1,13}\.\d{1,20}$/D',$encoded);
+                        if (str_contains(strtolower($encoded),'e') || (strlen(ltrim(str_replace(['.','-'],'',$encoded),'0'))>15 && !$roundable)) {
                             $this->fail('Baris '.$r.': angka presisi tinggi harus ditulis sebagai teks desimal.');
                         }
+                        if ($roundable) $value=$encoded;
                     }
                     $values[] = $value === null ? '' : trim((string)$value);
                 }
