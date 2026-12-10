@@ -3,7 +3,7 @@
         <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
             <h2 class="text-xl font-semibold">Workspace RKA</h2>
             <p class="text-sm text-gray-500">Perencanaan dan Buku RKA lintas organisasi. Nama, unit, jabatan, pertanyaan dan template dikelola oleh pengguna, tanpa organisasi contoh.</p>
-            @if(\App\Filament\Pages\RkaBudget::canAccess())
+            @if($canUseBudgetTable ?? false)
                 <div class="mt-3"><x-filament::button tag="a" href="{{ \App\Filament\Pages\RkaBudget::getUrl(['organization'=>$organizationId,'cycle'=>$cycleId]) }}" icon="heroicon-o-table-cells">Buka tabel Anggaran RKA</x-filament::button></div>
             @endif
             @if($organizations->count())
@@ -47,8 +47,10 @@
                 </div>
             </div>
 
+            @include('filament.pages.partials.rka-workspace-navigation')
+
             @if($cycleId && $isFinance)
-                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-2" id="rka-monev-panel" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
+                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-2" id="rka-monev-panel" tabindex="-1" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h3 class="font-semibold">Monev Anggaran</h3>
@@ -66,7 +68,7 @@
             @endif
 
             @if($cycleId)
-                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-3" id="rka-my-tasks" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
+                <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5 space-y-3" id="rka-my-tasks" tabindex="-1" wire:loading.attr="inert" wire:target="selectCycle,selectOrganization">
                     <div class="flex items-center justify-between gap-3">
                         <h3 class="text-lg font-semibold">Tugas Saya <span class="text-sm font-normal text-gray-500">({{ count($myTasks) }})</span></h3>
                         <span class="text-xs text-gray-500">Diperbarui otomatis dari status pekerjaan</span>
@@ -144,8 +146,9 @@
                     </form>
                     <p class="text-xs text-gray-500 mt-3">Logo dokumen dan pengaturan tipografi lanjutan belum tersedia pada tahap ini.</p>
                 </details>
-                <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5" id="rka-master" tabindex="-1">
                     <summary class="font-semibold cursor-pointer">Pengaturan Organisasi, Unit dan Pengguna</summary>
+                    <p class="text-xs text-gray-500 mt-2">Unit dan keanggotaan Workspace adalah master untuk seluruh tahun anggaran baru. Tidak perlu membuat ulang unit pada menu Data Lama.</p>
                     <div class="grid lg:grid-cols-3 gap-5 mt-4">
                         <form wire:submit.prevent="createUnit" class="space-y-2">
                             <h3 class="font-medium">Unit</h3>
@@ -179,6 +182,41 @@
                             <button class="px-4 py-2 bg-primary-600 text-white rounded-lg">Buat Siklus</button>
                         </form>
                     </div>
+                    @if($canPreviewLegacy && $legacyUnits->isNotEmpty())
+                        <details wire:ignore.self class="mt-4 border dark:border-gray-700 rounded-lg p-3">
+                            <summary class="cursor-pointer text-sm font-medium">Gunakan unit RKA lama</summary>
+                            <p class="text-xs text-gray-500 mt-2">Pilih sumber yang benar untuk organisasi ini. Hubungkan ke unit Workspace existing, atau buat satu kali dari nama lama. Setelah terhubung, pemetaan anggaran memakai unit yang sama.</p>
+                            <form wire:submit.prevent="adoptLegacyUnit" class="mt-3 grid sm:grid-cols-2 gap-2">
+                                <label class="text-sm">Unit sumber
+                                    <select aria-label="Unit sumber master" wire:model="legacyMasterUnitId" class="block w-full rounded-lg border p-2 dark:bg-gray-900">
+                                        <option value="">Pilih unit lama</option>
+                                        @foreach($legacyUnits as $unit)<option value="{{ $unit->id }}">{{ $unit->nama }}</option>@endforeach
+                                    </select>
+                                </label>
+                                <label class="text-sm">Unit Workspace
+                                    <select aria-label="Unit tujuan master" wire:model="legacyMasterTargetUnitId" class="block w-full rounded-lg border p-2 dark:bg-gray-900">
+                                        <option value="">Buat jika belum ada / pakai hubungan existing</option>
+                                        @foreach($units->where('active',true) as $unit)<option value="{{ $unit->id }}">{{ $unit->name }} ({{ $unit->code }})</option>@endforeach
+                                    </select>
+                                </label>
+                                <div class="sm:col-span-2">
+                                    <x-filament::button type="submit" wire:confirm="Konfirmasi unit lama ini milik organisasi yang dipilih dan gunakan unit Workspace tujuan.">Gunakan unit lama</x-filament::button>
+                                    @foreach(['legacyMasterUnitId','legacyMasterTargetUnitId'] as $field) @error($field)<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror @endforeach
+                                </div>
+                            </form>
+                        </details>
+                    @endif
+                    <div class="mt-4 rounded-lg border dark:border-gray-700 p-3">
+                        <h3 class="font-medium text-sm">Master unit Workspace</h3>
+                        <div class="max-h-48 overflow-y-auto text-sm mt-2">
+                            @forelse($units as $unit)
+                                <div class="flex items-center justify-between border-b dark:border-gray-700 py-2 gap-2">
+                                    <span>{{ $unit->name }} ({{ $unit->code }})</span>
+                                    <span class="text-xs text-gray-500">{{ $unit->active?'Aktif':'Nonaktif' }}{{ isset($unit->attributes['legacy_unit_id'])?' · terhubung ke unit lama':'' }}</span>
+                                </div>
+                            @empty<p class="text-gray-500">Belum ada unit.</p>@endforelse
+                        </div>
+                    </div>
                     <details wire:ignore.self class="mt-4 border dark:border-gray-700 rounded-lg p-3">
                         <summary class="cursor-pointer text-sm font-medium">Role dan Jabatan Persetujuan Kustom</summary>
                         <p class="text-xs text-gray-500 mt-2">Peran organisasi mengatur pekerjaan dan approval di organisasi ini, terpisah dari Settings → Role (akses global). Tambahkan anggota menggunakan email akun yang sudah ada. Role baru tidak otomatis mendapatkan akses admin atau keuangan.</p>
@@ -200,7 +238,7 @@
             @endif
 
             @if($canPreviewLegacy)
-                <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5" id="rka-legacy" tabindex="-1">
                     <summary class="font-semibold cursor-pointer">Audit Referensi RKA Existing (Baca Saja)</summary>
                     <p class="text-xs text-gray-500 mt-2">Bagian arsip ini hanya membaca tabel historis. Untuk memindahkan anggaran aktif, gunakan pemetaan di bawah jika tersedia.</p>
                     <form wire:submit.prevent="previewLegacy" class="flex gap-3 flex-wrap items-end mt-4">
@@ -235,6 +273,9 @@
                                 </tbody>
                             </table></div>
                         </div>
+                    @endif
+                    @if($isFinance)
+                        @include('filament.pages.partials.rka-transition')
                     @endif
                     @if(isset($legacyCategories))
                         @include('filament.pages.partials.rka-legacy-transfer')
@@ -313,7 +354,7 @@
                     </details>
                 @endif
 
-                <div class="grid lg:grid-cols-3 gap-5">
+                <div id="rka-narrative" tabindex="-1" class="grid lg:grid-cols-3 gap-5">
                     <div class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <h3 class="font-semibold">Pertanyaan Saya dan Unit</h3>
                         <div class="mt-3 space-y-2 max-h-96 overflow-auto">
@@ -482,11 +523,15 @@
                 @endif
 
                 @if($isFinance)
-                    <details wire:ignore.self id="rka-finance-workflow" open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self id="rka-finance-workflow" tabindex="-1" open class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
                         <summary class="font-semibold cursor-pointer">Ringkasan Anggaran — Pratinjau Sebelum Sharing Budget</summary>
                         <form wire:submit.prevent="saveBudgetProfile" class="space-y-2 mt-3">
                             <label class="text-sm font-medium block">Kategori pendapatan dan belanja untuk siklus ini</label>
                             <p class="text-xs text-gray-500">Gunakan kode kategori yang berlaku di organisasi Anda, pisahkan dengan koma. Profil baru dapat disimpan sebelum anggaran disetujui.</p>
+                            @if($canPreviewLegacy && $cycleCurrent?->status==='draft' && !$budgetCategories)
+                                <x-filament::button type="button" color="gray" size="sm" wire:click="loadLegacyCategories" wire:confirm="Isi formulir kategori dari master lama? Isian belum disimpan akan diganti.">Gunakan kategori lama</x-filament::button>
+                                <p class="text-xs text-gray-500">Kode kategori aktif disalin ke formulir saja. Periksa jenis investasi dan sharing, lalu simpan. Siklus baru berikutnya memakai kategori siklus sebelumnya.</p>
+                            @endif
                             <div class="grid md:grid-cols-2 gap-3">
                                 <div><label class="block text-xs mb-1">Kategori pendapatan</label><input wire:model="budgetIncomeCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: TUITION, GRANT" /></div>
                                 <div><label class="block text-xs mb-1">Kategori belanja (biaya dan investasi)</label><input wire:model="budgetExpenseCategories" class="w-full border rounded-lg p-2 dark:bg-gray-900" placeholder="Contoh: SALARY, OPERATIONS" /></div>
@@ -975,7 +1020,7 @@
                             <details wire:ignore.self x-data
                                 x-on:rka-sharing-revision-editing.window="$el.open = true; $nextTick(() => document.getElementById('pool-amount')?.focus())"
                                 x-on:rka-sharing-pool-focused.window="$el.open = true; $nextTick(() => document.getElementById('sharing-pool-' + $event.detail.id)?.focus())"
-                                class="rounded-lg border p-3 dark:border-gray-600">
+                                id="rka-sharing-setup" tabindex="-1" class="rounded-lg border p-3 dark:border-gray-600">
                                 <summary class="min-h-11 cursor-pointer py-2 font-medium">Pengaturan Sharing Budget</summary>
                                 @if($cycleCurrent?->status === 'draft')
                                 <form wire:submit.prevent="createPool" class="space-y-2">
@@ -1091,7 +1136,7 @@
                             </details>
                         </div>
                     </details>
-                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5" id="rka-journal" tabindex="-1">
                         <summary class="font-semibold cursor-pointer">Impor Jurnal XLSX (Staging)</summary>
                         <form wire:submit.prevent="importJournal" class="space-y-3 mt-4">
                             <p class="text-sm text-gray-500">File harus berisi header: line_id, journal_no, date, account_code, debit, credit; kolom opsional: unit_code, posting_status, entry_kind, related_reference. Format header dapat dipetakan melalui JSON. Data masuk staging, belum menjadi laporan realisasi final. Gunakan ekspor transaksi resmi dari sistem akuntansi, bukan rekap RKA, proyeksi, atau ringkasan perubahan anggaran. Pemeriksa mencocokkan sumber sebelum verifikasi; verifikasi sumber bukan pengesahan rekonsiliasi.</p>
@@ -1175,7 +1220,7 @@
                             </table>
                         </div>
                     </details>
-                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5" id="rka-reconciliation" tabindex="-1">
                         <summary class="font-semibold cursor-pointer">Rekonsiliasi, Eliminasi Internal dan Realisasi Anggaran</summary>
                         <p class="text-xs text-gray-500 mt-2">Draf rekonsiliasi dibuat otomatis setelah perubahan data keuangan. Verifikasi wajib oleh pemeriksa independen. Laporan sementara memperlihatkan blocker tanpa menyembunyikannya. Jurnal tidak seimbang, akun belum terpetakan, clearing terbuka, dan pasangan pendapatan/beban internal yang tidak cocok menghentikan pengesahan.</p>
                         <div class="mt-4">
@@ -1363,7 +1408,7 @@
                 @endif
 
                 @if($requiresUnitConsent && $unitConsentPools->count())
-                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5" id="rka-unit-sharing" tabindex="-1">
                         <summary class="font-semibold cursor-pointer">Persetujuan Sharing Budget untuk Unit Saya</summary>
                         @error('pool') <p class="mt-2 text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
                         @error('impact') <p class="mt-2 text-sm text-danger-600" role="alert">{{ $message }}</p> @enderror
@@ -1463,7 +1508,7 @@
                 @endif
 
                 @if($canControlClose)
-                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5" id="rka-closing" tabindex="-1">
                         <summary class="font-semibold cursor-pointer">Closing, Pembukaan Kembali dan Persetujuan</summary>
                         <p class="text-xs text-gray-500 mt-2">Status siklus: <strong>{{ $cycleCurrent?->status }}</strong>. Closing mewajibkan rekonsiliasi terakhir disahkan tanpa blocker, serta kebijakan approval yang aktif. Snapshot lama tidak boleh ditimpa.</p>
                         @error('closing')<p role="alert" class="mt-2 text-sm text-danger-600">{{ $message }}</p>@enderror
@@ -1521,7 +1566,7 @@
                             @error('book')<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
                         </div>
                     @endif
-                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5">
+                    <details wire:ignore.self class="rounded-xl bg-white dark:bg-gray-800 shadow p-5" id="rka-book-template" tabindex="-1">
                         <summary class="font-semibold cursor-pointer">Template Buku RKA Dinamis</summary>
                         <div class="grid lg:grid-cols-2 gap-5 mt-4">
                             @if($isManager)
@@ -1554,7 +1599,7 @@
                 @endif
 
                 @if($books->count())
-                    <div id="rka-book-workflow" x-data x-on:rka-book-task-focused.window="
+                    <div id="rka-book-workflow" tabindex="-1" x-data x-on:rka-book-task-focused.window="
                         const id = $event.detail.id;
                         $nextTick(() => {
                             const target = document.getElementById(id);

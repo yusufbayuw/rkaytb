@@ -161,6 +161,38 @@ test('workspace switches organizations and live advanced form options', async ({
     await page.screenshot({ path: info.outputPath('workspace.png'), fullPage: true });
 });
 
+test('transition shortcuts open the correct panels and block premature global archiving', async ({ page }, info) => {
+    await login(page);
+    await page.goto('/admin/rka-platform-workspace');
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
+    const nav=page.getByRole('navigation', { name: 'Pintasan pekerjaan RKA' });
+    await expect(nav).toBeVisible();
+    await nav.getByRole('link', { name: 'Master RKA', exact: true }).click();
+    await expect(page.locator('#rka-master')).toHaveAttribute('open','');
+    await expect(page.getByText('Master unit Workspace', { exact: true })).toBeVisible();
+    await nav.getByRole('link', { name: 'Arsip & migrasi', exact: true }).click();
+    const audit=page.locator('#rka-legacy');
+    await expect(audit).toHaveAttribute('open','');
+    await audit.getByRole('button', { name: 'Periksa status transisi', exact: true }).click();
+    const inventory=audit.getByRole('table', { name: 'Cakupan migrasi RKA lama', exact: true });
+    await expect(inventory).toBeVisible();
+    await expect(audit.getByText('Pengarsipan global belum tersedia.', { exact: false })).toBeVisible();
+    await expect(audit.getByRole('button', { name: 'Arsipkan RKA Lama', exact: true })).toHaveCount(0);
+    const row=inventory.getByRole('row').filter({ hasText: 'Unit Uji B' }).filter({ hasText: 'Investasi' });
+    await expect(row).toHaveCount(1);
+    await row.getByRole('button', { name: 'Petakan', exact: true }).click();
+    const mapping=page.locator('#rka-legacy-mapping');
+    await expect(mapping).toHaveAttribute('open','');
+    await expect(mapping.getByText('Cakupan dipilih: Unit Uji B / Investasi', { exact: true })).toBeVisible();
+    await page.screenshot({path: info.outputPath('rka-transisi.png')});
+    await switchUser(page,'grid-maker@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const scoped=page.getByRole('navigation', { name: 'Pintasan pekerjaan RKA' });
+    await expect(scoped.getByRole('link', { name: 'Anggaran', exact: true })).toBeVisible();
+    await expect(scoped.getByRole('link', { name: 'Master RKA', exact: true })).toHaveCount(0);
+    await expect(scoped.getByRole('link', { name: 'Arsip & migrasi', exact: true })).toHaveCount(0);
+});
+
 test('retired KPI is replaced by budget preview and real draft entry', async ({ page }, info) => {
     await login(page);
     await page.goto('/admin/rka-platform-workspace');
