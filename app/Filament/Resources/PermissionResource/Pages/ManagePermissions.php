@@ -22,6 +22,7 @@ class ManagePermissions extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
+            ...\App\Filament\Actions\MasterSpreadsheetActions::for('permission'),
             Actions\Action::make('import')->label('Impor permission')->visible(fn () => PermissionResource::canCreate())
                 ->schema([
                     FileUpload::make('file')->label('Berkas CSV/XLS/XLSX')->required()->maxSize(10240)

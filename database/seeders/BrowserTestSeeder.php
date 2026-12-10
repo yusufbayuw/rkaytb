@@ -261,6 +261,22 @@ class BrowserTestSeeder extends Seeder
             $financial->approveMapping($financeOrg->id,$cash,$financeChecker->id);
             $financial->createMapping($cycle,$financeMaker->id,'handoff','REV','income');
         }
+        // Isolated authoring cycles prevent browser retries from altering other scenarios.
+        $gridOrg=Organization::create(['name'=>'Organisasi Tabel Uji','slug'=>'budget-grid-browser']);
+        $gridUnit=OrganizationUnit::create(['organization_id'=>$gridOrg->id,'code'=>'GRID','name'=>'Unit Tabel Uji']);
+        $gridMaker=User::create(['name'=>'Penyusun Tabel Uji','email'=>'grid-maker@example.test','password'=>$password]);
+        Membership::create(['organization_id'=>$gridOrg->id,'user_id'=>$gridMaker->id,'unit_id'=>$gridUnit->id,'roles'=>['unit_manager'],'active'=>true]);
+        foreach (['desktop-0','desktop-1','mobile-0','mobile-1'] as $i=>$fixture) {
+            $year=2050+$i;
+            $cycle=Cycle::create(['organization_id'=>$gridOrg->id,'name'=>'Tabel '.$fixture,'year'=>$year,
+                'starts_on'=>$year.'-01-01','ends_on'=>$year.'-12-31','settings'=>['budget_profile'=>[
+                    'income_categories'=>['REV'],'expense_categories'=>['COST','CAPEX'],'investment_categories'=>['CAPEX']]]]);
+            app(\App\Services\RkaPlatform\BudgetDraftService::class)->create($cycle,$gridMaker->id,[
+                'lineUnitId'=>$gridUnit->id,'lineName'=>'Internet contoh','lineCategory'=>'COST','lineGroup'=>'Layanan IT',
+                'lineAccountCode'=>'0042','lineCalculationMode'=>'manual','lineAmount'=>'30.00',
+                'linePeriods'=>[$year.'-01'=>'10',$year.'-02'=>'20'],
+            ]);
+        }
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $routes = [];
         foreach (\Filament\Facades\Filament::getPanel('admin')->getResources() as $resource) {

@@ -24,7 +24,7 @@ use App\Models\RkaPlatform\EvidenceRecord;
 
 class RkaPlatformWorkspace extends Page
 {
-    use WithFileUploads;
+    use WithFileUploads, \App\Filament\Concerns\InteractsWithBudgetDrafts;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-document-text';
     protected static ?string $navigationLabel = 'Workspace RKA';
@@ -94,29 +94,6 @@ class RkaPlatformWorkspace extends Page
     public int $answerRevision = 0;
     public string $synthesisText = '';
     public array $synthesisAnswerIds = [];
-    public string $lineName = '';
-    public string $lineAccountCode = '';
-    public string $lineGroup = '';
-    public string $lineSubgroup = '';
-    public string $lineMeasure = '';
-    public string $lineCalculationMode = 'manual';
-    public string $lineQuantity = '';
-    public string $lineUnitPrice = '';
-    public string $lineCategory = 'operational';
-    public string $lineAmount = '';
-    public array $linePeriods = [];
-    public string $lineActivityMode = 'none';
-    public array $lineActivityMonths = [];
-    public ?int $lineUnitId = null;
-    #[Locked]
-    public ?int $editBudgetDraftId = null;
-    #[Locked]
-    public string $editBudgetDraftHash = '';
-    public string $budgetDraftSearch = '';
-    public $budgetFile = null;
-    public ?int $budgetImportUnitId = null;
-    #[Locked]
-    public array $budgetImportPreview = [];
     public string $poolName = '';
     public string $poolCode = '';
     public string $poolAmount = '';
@@ -152,6 +129,12 @@ class RkaPlatformWorkspace extends Page
     #[Locked]
     public array $legacyMappingPreview = [];
     public bool $legacyMappingConfirmed = false;
+    public ?int $legacyMasterUnitId = null;
+    public ?int $legacyMasterTargetUnitId = null;
+    #[Locked]
+    public array $legacyTransition = [];
+    public bool $legacyArchiveConfirmed = false;
+
 
     public string $budgetProfileJson = '{"income_categories":[],"expense_categories":[]}';
     public string $budgetIncomeCategories = '';
@@ -195,9 +178,17 @@ class RkaPlatformWorkspace extends Page
     {
         $this->organizationId = Membership::query()->where('user_id', auth()->id())
             ->where('active', true)->orderBy('organization_id')->value('organization_id');
+        $requestedOrg=request()->integer('organization');
+        if ($requestedOrg && Membership::where('user_id',auth()->id())->where('active',true)->where('organization_id',$requestedOrg)->exists()) {
+            $this->organizationId=$requestedOrg;
+        }
         if ($this->organizationId) {
             $this->cycleId = Cycle::query()->where('organization_id', $this->organizationId)
                 ->orderByDesc('year')->value('id');
+            $requestedCycle=request()->integer('cycle');
+            if ($requestedCycle && Cycle::where('organization_id',$this->organizationId)->whereKey($requestedCycle)->exists()) {
+                $this->cycleId=$requestedCycle;
+            }
             $this->loadBranding();
             $this->loadBudgetProfile();
         }
@@ -374,6 +365,56 @@ class RkaPlatformWorkspace extends Page
             $this->newWorkflowRoleCode, $this->newWorkflowRoleLabel);
         $this->newWorkflowRoleCode = $this->newWorkflowRoleLabel = '';
         \Filament\Notifications\Notification::make()->success()->title('Role kerja organisasi tersedia untuk penugasan dan matriks approval.')->send();
+    }
+
+    public function adoptLegacyUnit(): void
+    {
+        $this->validate(['legacyMasterUnitId'=>'required|integer|min:1','legacyMasterTargetUnitId'=>'nullable|integer|min:1']);
+        $unit=app(\App\Services\RkaPlatform\LegacyMasterSetup::class)->adoptUnit(
+            $this->orgId(),(int)auth()->id(),$this->legacyMasterUnitId,$this->legacyMasterTargetUnitId);
+        $this->legacyMapping['sourceUnit']=(string)$this->legacyMasterUnitId;
+        $this->legacyMapping['targetUnit']=(string)$unit->id;
+        $this->reset('legacyMasterUnitId','legacyMasterTargetUnitId','legacyMappingPreview','legacyMappingConfirmed');
+        \Filament\Notifications\Notification::make()->success()->title('Unit Workspace siap: '.$unit->name)->send();
+    }
+
+    public function loadLegacyCategories(): void
+    {
+        $profile=app(\App\Services\RkaPlatform\LegacyMasterSetup::class)->categoryDefaults($this->cycle(),(int)auth()->id());
+        $this->budgetAdvanced=false;
+        $this->budgetProfileJson=json_encode($profile,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $this->budgetIncomeCategories=implode(', ',$profile['income_categories']);
+        $this->budgetExpenseCategories=implode(', ',$profile['expense_categories']);
+        $this->budgetExcludedIncomeCategories='';
+        $this->budgetInvestmentMode='unclassified';
+        $this->budgetInvestmentCategories='';
+        $this->budgetSharingAlreadyInExpense=false;
+        \Filament\Notifications\Notification::make()->success()->title('Kategori diisi. Periksa klasifikasi investasi dan simpan.')->send();
+    }
+
+    public function inspectLegacyTransition(): void
+    {
+        $this->legacyTransition=app(\App\Services\RkaPlatform\LegacyTransition::class)->report($this->orgId(),(int)auth()->id());
+        $this->legacyArchiveConfirmed=false;
+    }
+
+    public function selectLegacyScope(int $unit,int $category): void
+    {
+        \App\Support\SystemAccess::authorize();
+        $this->access()->requireRole($this->orgId(),(int)auth()->id(),['owner','admin','finance']);
+        \App\Models\Unit::findOrFail($unit);
+        \App\Models\RkaCategory::findOrFail($category);
+        $this->legacyMapping=['sourceUnit'=>(string)$unit,'sourceCategory'=>(string)$category,'targetUnit'=>'','targetCategory'=>''];
+        $this->updatedLegacyMapping();
+        $this->dispatch('rka-legacy-mapping-focused');
+    }
+
+    public function archiveLegacy(): void
+    {
+        app(\App\Services\RkaPlatform\LegacyTransition::class)->archive($this->orgId(),(int)auth()->id(),
+            $this->legacyTransition['fingerprint']??'', $this->legacyArchiveConfirmed);
+        $this->inspectLegacyTransition();
+        \Filament\Notifications\Notification::make()->success()->title('RKA lama dikunci dan diarsipkan.')->send();
     }
 
     public function createUnit(): void
@@ -588,8 +629,23 @@ class RkaPlatformWorkspace extends Page
             ->preview((int)auth()->id(), $this->legacySource, $this->legacyUnitId);
     }
 
-    public function updatedLegacyMapping(): void
+    public function updatedLegacyMapping(mixed $value = null, ?string $key = null): void
     {
+        if (\App\Support\SystemAccess::allowed() && $this->organizationId && ($key==='sourceUnit' || $key==='sourceCategory' || $key===null)) {
+            $source=(int)($this->legacyMapping['sourceUnit']??0);
+            if ($key==='sourceUnit') $this->legacyMapping['targetUnit']='';
+            if ($source && empty($this->legacyMapping['targetUnit']) && \App\Support\SystemAccess::allowed()) {
+                $linked=Unit::where('organization_id',$this->orgId())->where('active',true)->where('attributes->legacy_unit_id',$source)->limit(2)->get();
+                if ($linked->count()===1) $this->legacyMapping['targetUnit']=(string)$linked->first()->id;
+            }
+            if ($key==='sourceCategory') $this->legacyMapping['targetCategory']='';
+            $category=\App\Models\RkaCategory::find((int)($this->legacyMapping['sourceCategory']??0));
+            if ($category && $this->cycleId && empty($this->legacyMapping['targetCategory'])) {
+                $profile=\App\Services\RkaPlatform\BudgetSummaryService::profileFor($this->cycle())??[];
+                $codes=$profile[$category->direction==='income'?'income_categories':'expense_categories']??[];
+                if (in_array($category->code,$codes,true)) $this->legacyMapping['targetCategory']=$category->code;
+            }
+        }
         $this->reset('legacyMappingPreview', 'legacyMappingConfirmed');
         $this->resetValidation();
     }
@@ -624,6 +680,7 @@ class RkaPlatformWorkspace extends Page
             $this->cycle(), (int)auth()->id(), ...[...$input, $this->legacyMappingPreview['fingerprint'] ?? '', $this->legacyMappingConfirmed]
         );
         $this->reset('legacyMapping','legacyMappingPreview','legacyMappingConfirmed');
+        $this->reset('legacyTransition','legacyArchiveConfirmed');
         $this->prepareFinancialDraft();
         \Filament\Notifications\Notification::make()->success()->title($count.' rincian RKA lama dibuat sebagai draf.')->send();
     }
@@ -811,130 +868,6 @@ class RkaPlatformWorkspace extends Page
         } catch (\Throwable $exception) {
             report($exception);
         }
-    }
-
-    public function addBudget(): void
-    {
-        $this->resetValidation();
-        $cycle = $this->cycle();
-        $finance = $this->access()->hasRole($cycle->organization_id, (int)auth()->id(), ['owner','admin','finance']);
-        $service = app(\App\Services\RkaPlatform\BudgetDraftService::class);
-        $input = [
-            'lineName' => $this->lineName, 'lineCategory' => $this->lineCategory,
-            'lineUnitId' => $this->lineUnitId, 'lineAccountCode' => $this->lineAccountCode,
-            'lineGroup' => $this->lineGroup, 'lineSubgroup' => $this->lineSubgroup, 'lineMeasure' => $this->lineMeasure,
-            'lineCalculationMode' => $this->lineCalculationMode, 'lineAmount' => $this->lineAmount,
-            'lineQuantity' => $this->lineQuantity, 'lineUnitPrice' => $this->lineUnitPrice, 'linePeriods' => $this->linePeriods,
-            'lineActivityMode'=>$this->lineActivityMode,'lineActivityMonths'=>$this->lineActivityMonths,
-        ];
-        $editing = $this->editBudgetDraftId !== null;
-        if ($editing) {
-            $service->update($cycle, (int) auth()->id(), $this->editBudgetDraftId, $this->editBudgetDraftHash, $input);
-            $this->cancelBudgetDraftEdit();
-        } else {
-            $service->create($cycle, (int) auth()->id(), $input);
-            $this->reset('lineName', 'lineAmount', 'linePeriods', 'lineActivityMode', 'lineActivityMonths', 'lineAccountCode', 'lineQuantity', 'lineUnitPrice');
-        }
-        // Finance refreshes the draft reconciliation; unit submissions stay draft until finance approval.
-        if ($finance) $this->prepareFinancialDraft();
-        \Filament\Notifications\Notification::make()->success()->title($editing ? 'Koreksi draf disimpan.' : 'Baris anggaran draft dibuat.')->send();
-    }
-
-    public function beginBudgetDraftEdit(int $id): void
-    {
-        $cycle = $this->cycle();
-        $line = app(\App\Services\RkaPlatform\BudgetDraftService::class)->editable($cycle, (int) auth()->id(), $id);
-        $detail = \App\Services\RkaPlatform\BudgetDetail::effective($line->metadata, $line->amount);
-        $this->editBudgetDraftId = (int) $line->id;
-        $this->editBudgetDraftHash = \App\Services\RkaPlatform\BudgetDraftService::fingerprint($line);
-        $this->lineName = $line->name;
-        $this->lineCategory = $line->category;
-        $this->lineUnitId = $line->unit_id;
-        $this->lineAccountCode = $line->account_code ?? '';
-        $this->lineGroup = $detail['group'];
-        $this->lineSubgroup = $detail['subgroup'];
-        $this->lineMeasure = $detail['measure'];
-        $this->lineCalculationMode = $detail['quantity'] === '' ? 'manual' : 'quantity_price';
-        $this->lineQuantity = $detail['quantity'];
-        $this->lineUnitPrice = $detail['unit_price'];
-        $this->lineAmount = $line->amount;
-        $this->linePeriods = \App\Services\RkaPlatform\BudgetPeriodPlan::read($cycle, $line->period_amounts, $line->amount) ?? ($line->period_amounts ?? []);
-        $raw = $line->metadata[\App\Services\RkaPlatform\BudgetActivityPlan::KEY] ?? null;
-        $this->lineActivityMode = $raw === null ? 'none' : 'explicit';
-        $this->lineActivityMonths = \App\Services\RkaPlatform\BudgetActivityPlan::read($cycle,$raw) ?? [];
-
-        $this->resetValidation();
-        $this->dispatch('rka-budget-draft-editing');
-    }
-
-    public function cancelBudgetDraftEdit(): void
-    {
-        $this->reset('editBudgetDraftId','editBudgetDraftHash','lineName','lineCategory','lineUnitId','lineAmount','linePeriods','lineActivityMode','lineActivityMonths',
-            'lineAccountCode','lineGroup','lineSubgroup','lineMeasure','lineCalculationMode','lineQuantity','lineUnitPrice');
-        $this->resetValidation();
-    }
-
-    private function filterBudgetDraftList($query): void
-    {
-        $search = trim(mb_substr($this->budgetDraftSearch, 0, 180));
-        if ($search !== '') {
-            $query->where(fn ($q) => $q->where('name','like','%'.$search.'%')->orWhere('account_code','like','%'.$search.'%'));
-        }
-    }
-
-    public function calculatedLineAmount(): ?string
-    {
-        if ($this->lineCalculationMode !== 'quantity_price') return null;
-        try {
-            return \App\Services\RkaPlatform\BudgetDetail::amount('quantity_price', '', $this->lineQuantity, $this->lineUnitPrice);
-        } catch (ValidationException) {
-            return null;
-        }
-    }
-
-    public function updatedBudgetFile(): void
-    {
-        $this->budgetImportPreview = [];
-        $this->resetValidation('budgetFile');
-    }
-
-    public function updatedBudgetImportUnitId(): void
-    {
-        $this->budgetImportPreview = [];
-        $this->resetValidation();
-    }
-
-    public function downloadBudgetTemplate()
-    {
-        return app(\App\Services\RkaPlatform\BudgetSpreadsheetImporter::class)
-            ->template($this->cycle(), (int) auth()->id(), $this->budgetImportUnitId);
-    }
-
-    public function previewBudgetImport(): void
-    {
-        $this->budgetImportPreview = [];
-        $this->resetValidation();
-        $cycle = $this->cycle();
-        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance','unit_manager']);
-        $this->validate(['budgetFile' => 'required|file|mimes:xlsx|max:5120']);
-        $this->budgetImportPreview = app(\App\Services\RkaPlatform\BudgetSpreadsheetImporter::class)
-            ->preview($cycle, (int) auth()->id(), $this->budgetImportUnitId, $this->budgetFile);
-    }
-
-    public function commitBudgetImport(): void
-    {
-        $cycle = $this->cycle();
-        $this->access()->requireRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance','unit_manager']);
-        $this->resetValidation();
-        $this->validate(['budgetFile' => 'required|file|mimes:xlsx|max:5120']);
-        $count = app(\App\Services\RkaPlatform\BudgetSpreadsheetImporter::class)
-            ->commit($cycle, (int) auth()->id(), $this->budgetImportUnitId, $this->budgetFile,
-                $this->budgetImportPreview['fingerprint'] ?? '');
-        $this->reset('budgetFile', 'budgetImportPreview');
-        if ($this->access()->hasRole($cycle->organization_id, (int) auth()->id(), ['owner','admin','finance'])) {
-            $this->prepareFinancialDraft();
-        }
-        \Filament\Notifications\Notification::make()->success()->title($count.' rincian anggaran diimpor sebagai draf.')->send();
     }
 
     public function beginPoolRevision(int $id): void
@@ -1632,6 +1565,7 @@ class RkaPlatformWorkspace extends Page
         $data['isFinance'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','admin','finance']);
         $data['canControlClose'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','admin','finance','publisher']);
         $myWorkflowRoles = $this->access()->membership($orgId, (int)auth()->id())->roles ?? [];
+        $data['canUseBudgetTable'] = $data['isFinance'] || in_array('unit_manager',$myWorkflowRoles,true);
         $data['canRaiseDispute'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','admin','finance','unit_manager','contributor']);
         $data['canEditBook'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','admin','editor']);
         $data['canApproveBookSection'] = $this->access()->hasRole($orgId, (int)auth()->id(), ['owner','admin','reviewer']);

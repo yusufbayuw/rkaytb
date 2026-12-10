@@ -1,8 +1,11 @@
-<details wire:ignore.self class="mt-4 rounded-lg border p-3 dark:border-gray-600">
+<details id="rka-legacy-mapping" wire:ignore.self x-data x-on:rka-legacy-mapping-focused.window="$el.open=true; $nextTick(()=> $el.scrollIntoView({block:'start'}))" class="mt-4 rounded-lg border p-3 dark:border-gray-600">
     <summary class="cursor-pointer py-2 font-medium">Pindahkan anggaran aktif ke Workspace (superadmin)</summary>
     <div class="space-y-3">
         <p class="text-sm">Sumber: anggaran aktif RKA existing, bukan arsip. Tujuan: {{ $org->name }} · {{ $cycleCurrent->name }} ({{ $cycleCurrent->year }}). Tahun sumber tidak tersimpan; pastikan periode dan unit benar sebelum melanjutkan.</p>
         <p class="text-xs text-gray-600 dark:text-gray-300">Hanya rincian dipindahkan sebagai draf. Setelah berhasil, unit/kategori sumber dikunci menjadi baca saja, termasuk bagi superadmin. Subtotal dihitung ulang; data sumber tidak dihapus. Nama master akun lama menjadi referensi akun tujuan, bukan mapping jurnal otomatis.</p>
+        @if($legacyMapping['sourceUnit'] && $legacyMapping['sourceCategory'])
+            <p class="text-sm font-medium">Cakupan dipilih: {{ $legacyUnits->firstWhere('id',(int)$legacyMapping['sourceUnit'])?->nama }} / {{ $legacyCategories->firstWhere('id',(int)$legacyMapping['sourceCategory'])?->name }}</p>
+        @endif
         @if(!$budgetCategories)
             <p class="text-sm">Tetapkan kategori pendapatan dan biaya pada ringkasan anggaran terlebih dahulu.</p>
         @else

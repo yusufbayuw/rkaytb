@@ -17,11 +17,14 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
 
 class UnitResource extends Resource
 {
+    use \App\Filament\Concerns\LegacyMasterResource;
+
+    protected static ?string $navigationLabel = 'Unit Lama';
     protected static ?string $model = Unit::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-rectangle-stack';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Settings';
+    protected static string|\UnitEnum|null $navigationGroup = 'Data Lama';
 
     public static function form(Form $form): Form
     {

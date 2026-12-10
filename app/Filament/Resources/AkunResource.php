@@ -18,11 +18,14 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
 
 class AkunResource extends Resource
 {
+    use \App\Filament\Concerns\LegacyMasterResource;
+
+    protected static ?string $navigationLabel = 'Akun Lama';
     protected static ?string $model = Akun::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-document-text';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Keuangan';
+    protected static string|\UnitEnum|null $navigationGroup = 'Data Lama';
 
     public static function form(Form $form): Form
     {

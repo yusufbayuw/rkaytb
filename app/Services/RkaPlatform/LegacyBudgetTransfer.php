@@ -81,6 +81,13 @@ class LegacyBudgetTransfer
         $category = ($lock ? $catQuery->lockForUpdate() : $catQuery)->firstOrFail();
         $unitQuery = LegacyUnit::whereKey($sourceUnit);
         $source = ($lock ? $unitQuery->lockForUpdate() : $unitQuery)->firstOrFail();
+        $linked=\App\Models\RkaPlatform\Unit::where('attributes->legacy_unit_id',$sourceUnit)->get();
+        $target=\App\Models\RkaPlatform\Unit::where('organization_id',$cycle->organization_id)->findOrFail($targetUnit);
+        if ($linked->contains(fn($u)=>(int)$u->id!==$targetUnit || (int)$u->organization_id!==(int)$cycle->organization_id)
+            || isset($target->attributes['legacy_unit_id']) && (int)$target->attributes['legacy_unit_id']!==$sourceUnit) {
+            $this->fail('Unit tujuan tidak sesuai dengan hubungan master unit lama yang sudah dikonfirmasi.');
+        }
+
         $profile = BudgetSummaryService::profileFor($cycle);
         app(BudgetSummaryService::class)->validateProfile($profile);
         $direction = match ($category->direction) {

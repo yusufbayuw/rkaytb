@@ -24,6 +24,7 @@ class RkaEntry extends Model
     public function save(array $options = [])
     {
         return DB::transaction(function () use ($options) {
+            $this->assertLegacyUnlocked();
             $categories = array_filter([$this->category_id, $this->getRawOriginal('category_id')]);
             DB::table('rka_categories')->whereIn('id', $categories)->orderBy('id')->lockForUpdate()->get(['id']);
             if ($this->exists) {
@@ -37,6 +38,7 @@ class RkaEntry extends Model
     public function delete()
     {
         return DB::transaction(function () {
+            $this->assertLegacyUnlocked();
             DB::table('rka_categories')->where('id', $this->getRawOriginal('category_id'))->lockForUpdate()->first();
             $this->assertFreshForWrite();
             LegacyBudgetCutover::assertWritable((int) $this->getRawOriginal('category_id'), $this->getRawOriginal('unit_nama'));
@@ -52,6 +54,14 @@ class RkaEntry extends Model
             if ($entry->children()->lockForUpdate()->first()) throw ValidationException::withMessages(['parent_id' => 'Hapus atau pindahkan rincian anak sebelum menghapus induk RKA.']);
         });
         static::deleted(fn (self $entry) => app(RkaEntryTotals::class)->updateChain($entry->parent_id));
+    }
+
+    private function assertLegacyUnlocked(): void
+    {
+        // Serialize writes with final archive activation, including stale model instances.
+        if ((bool) DB::table('settings')->where('id',1)->sharedLock()->value('valbool')) {
+            throw ValidationException::withMessages(['unit_nama'=>'Anggaran RKA lama dikunci.']);
+        }
     }
 
     private function assertFreshForWrite(): void

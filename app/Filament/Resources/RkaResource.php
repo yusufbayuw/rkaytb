@@ -21,9 +21,20 @@ class RkaResource extends Resource
     protected static ?string $slug = 'rka';
     protected static ?string $modelLabel = 'RKA';
     protected static ?string $pluralModelLabel = 'RKA';
-    protected static ?string $navigationLabel = 'RKA';
-    protected static string|\UnitEnum|null $navigationGroup = 'Rencana Kerja & Anggaran';
+    protected static ?string $navigationLabel = 'RKA Lama';
+
+    public static function shouldRegisterNavigation(): bool
+    {
+        return parent::shouldRegisterNavigation() && (!app(\App\Services\RkaPlatform\LegacyTransition::class)->archived() || !\App\Filament\Pages\RkaBudget::canAccess());
+    }
+
+    protected static string|\UnitEnum|null $navigationGroup = 'Data Lama';
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-table-cells';
+
+    public static function getNavigationLabel(): string
+    {
+        return app(\App\Services\RkaPlatform\LegacyTransition::class)->archived()?'Arsip RKA':'RKA Lama';
+    }
 
     public static function canViewAny(): bool { return RkaEntryAccess::canViewAny(); }
     public static function canCreate(): bool { return RkaEntryAccess::canCreate(); }

@@ -13,6 +13,7 @@ class ManageUsers extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
+            ...\App\Filament\Actions\MasterSpreadsheetActions::for('user'),
             Actions\CreateAction::make(),
         ];
     }

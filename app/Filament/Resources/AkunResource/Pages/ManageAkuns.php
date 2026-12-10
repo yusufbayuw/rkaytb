@@ -15,6 +15,7 @@ class ManageAkuns extends ManageRecords
     {
         $dataSettingVal = Setting::flag(2);
         return [
+            ...\App\Filament\Actions\MasterSpreadsheetActions::for('akun'),
             Actions\Action::make('toggleAccountMode')->label(fn () => Setting::flag(2) ? 'Mode: Otomatis' : 'Mode: Manual')
                 ->visible(fn () => auth()->user()->hasRole('superadmin'))
                 ->action(

@@ -18,12 +18,18 @@ class RkaCategoryResource extends Resource
     protected static ?string $slug = 'rka-categories';
     protected static ?string $modelLabel = 'Kategori RKA';
     protected static ?string $pluralModelLabel = 'Kategori RKA';
-    protected static string|\UnitEnum|null $navigationGroup = 'Master Data';
+    protected static ?string $navigationLabel = 'Kategori RKA Lama';
+    public static function shouldRegisterNavigation(): bool
+    {
+        return parent::shouldRegisterNavigation() && !app(\App\Services\RkaPlatform\LegacyTransition::class)->archived();
+    }
+
+    protected static string|\UnitEnum|null $navigationGroup = 'Data Lama';
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-tag';
     public static function canViewAny(): bool { return SystemAccess::allowed(); }
-    public static function canCreate(): bool { return SystemAccess::allowed(); }
-    public static function canEdit(Model $record): bool { return SystemAccess::allowed(); }
-    public static function canDelete(Model $record): bool { return SystemAccess::allowed() && $record->legacy_source === null && !$record->entries()->exists(); }
+    public static function canCreate(): bool { return SystemAccess::allowed() && !app(\App\Services\RkaPlatform\LegacyTransition::class)->archived(); }
+    public static function canEdit(Model $record): bool { return static::canCreate(); }
+    public static function canDelete(Model $record): bool { return static::canCreate() && $record->legacy_source === null && !$record->entries()->exists(); }
     public static function canDeleteAny(): bool { return false; }
 
     public static function form(Schema $schema): Schema

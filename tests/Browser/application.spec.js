@@ -88,6 +88,57 @@ test('all resources, dashboard, and profile load with working Livewire and both 
     await page.screenshot({ path: info.outputPath('profile-light.png'), fullPage: true });
 });
 
+test('unified budget views edit monthly amounts paste Detail XLSX and export', async ({ page }, info) => {
+    test.setTimeout(150000);
+    await login(page, 'grid-maker@example.test');
+    await page.goto('/admin/rka-budget');
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
+    const cycle = page.getByRole('combobox', { name: 'Siklus RKA', exact: true });
+    const name = 'Tabel ' + info.project.name + '-' + info.retry;
+    const year = 2050 + (info.project.name === 'mobile' ? 2 : 0) + info.retry;
+    await cycle.selectOption({ label: name + ' — ' + year });
+    await expect(page.getByRole('table', { name: 'Tabel anggaran bulanan' })).toBeVisible();
+    const row = page.getByRole('row').filter({ has: page.getByText('Internet contoh', { exact: true }) });
+    await expect(row).toContainText('30,00');
+    await row.getByRole('button', { name: 'Edit bulan', exact: true }).click();
+    await page.getByLabel('Tempel sel bulan', { exact: true }).fill(['12.25','21.75',...Array(10).fill('0')].join('\t'));
+    await page.getByRole('button', { name: 'Terapkan ke sel', exact: true }).click();
+    await expect(page.getByText('Total baru: 34,00', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Simpan bulan', exact: true }).click();
+    await expect(row).toContainText('34,00');
+    await page.getByRole('button', { name: 'Rincian', exact: true }).click();
+    await expect(page.getByRole('table', { name: 'Tabel rincian anggaran' })).toBeVisible();
+    await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();
+    await expect(page.getByRole('table', { name: 'Ringkasan anggaran' })).toContainText('34,00');
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Ringkasan', exact: true })).toHaveAttribute('aria-pressed','true');
+    await page.getByRole('button', { name: 'Bulanan', exact: true }).click();
+    const widths = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, page: document.documentElement.scrollWidth }));
+    expect(widths.page).toBeLessThanOrEqual(widths.viewport + 1);
+    await page.screenshot({ path: info.outputPath('anggaran-bulanan.png'), fullPage: true });
+    await page.getByRole('button', { name: 'Impor XLSX', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Format Excel', exact: true }).selectOption('detail');
+    const file = info.outputPath('detail.xlsx');
+    execFileSync(process.env.PHP_BINARY || 'php', ['-r',
+        'require "vendor/autoload.php"; $w=new PhpOffice\\PhpSpreadsheet\\Spreadsheet(); $s=$w->getActiveSheet()->setTitle("Detail"); $s->fromArray([["root","child"," ","URAIAN",1,2,3,4,5,6,7,8,9,10,11,12],[1,0,null,"QA Root"],[2,1,null,"CAPEX"],[3,2,"0042","Induk langsung QA",10],[4,3,"0042","Anak QA",5]]); $s->setCellValueExplicit("C4","0042",PhpOffice\\PhpSpreadsheet\\Cell\\DataType::TYPE_STRING); $s->setCellValueExplicit("C5","0042",PhpOffice\\PhpSpreadsheet\\Cell\\DataType::TYPE_STRING); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        file]);
+    await page.getByLabel('File anggaran (XLSX, maksimal 5 MB)', { exact: true }).setInputFiles(file);
+    await page.getByRole('button', { name: 'Baca kelompok Detail', exact: true }).click();
+    await expect(page.getByText('QA Root · 2 rincian', { exact: true })).toBeVisible();
+    await expect(page.getByText('Baris 4 · Induk langsung QA · 10,00', { exact: true })).toBeVisible();
+    await page.getByLabel(/Nominal tersebut merupakan anggaran tambahan/).check();
+    await page.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
+    await expect(page.getByText('2 rincian untuk Unit Tabel Uji', { exact: true })).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Impor sebagai draf', exact: true }).click();
+    await expect(page.getByText('3 rincian sesuai filter', { exact: false })).toBeVisible();
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Ekspor Detail', exact: true }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^detail-\d+-unit-\d+\.xlsx$/);
+    await download.saveAs(info.outputPath('detail-export.xlsx'));
+});
+
 test('workspace switches organizations and live advanced form options', async ({ page }, info) => {
     await login(page);
     await page.goto('/admin/rka-platform-workspace');
@@ -108,6 +159,38 @@ test('workspace switches organizations and live advanced form options', async ({
     await questionForm.getByRole('button', { name: 'Simpan Pertanyaan', exact: true }).click();
     await expect(page.getByText('Pertanyaan ditambahkan.', { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('workspace.png'), fullPage: true });
+});
+
+test('transition shortcuts open the correct panels and block premature global archiving', async ({ page }, info) => {
+    await login(page);
+    await page.goto('/admin/rka-platform-workspace');
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
+    const nav=page.getByRole('navigation', { name: 'Pintasan pekerjaan RKA' });
+    await expect(nav).toBeVisible();
+    await nav.getByRole('link', { name: 'Master RKA', exact: true }).click();
+    await expect(page.locator('#rka-master')).toHaveAttribute('open','');
+    await expect(page.getByText('Master unit Workspace', { exact: true })).toBeVisible();
+    await nav.getByRole('link', { name: 'Arsip & migrasi', exact: true }).click();
+    const audit=page.locator('#rka-legacy');
+    await expect(audit).toHaveAttribute('open','');
+    await audit.getByRole('button', { name: 'Periksa status transisi', exact: true }).click();
+    const inventory=audit.getByRole('table', { name: 'Cakupan migrasi RKA lama', exact: true });
+    await expect(inventory).toBeVisible();
+    await expect(audit.getByText('Pengarsipan global belum tersedia.', { exact: false })).toBeVisible();
+    await expect(audit.getByRole('button', { name: 'Arsipkan RKA Lama', exact: true })).toHaveCount(0);
+    const row=inventory.getByRole('row').filter({ hasText: 'Unit Uji B' }).filter({ hasText: 'Investasi' });
+    await expect(row).toHaveCount(1);
+    await row.getByRole('button', { name: 'Petakan', exact: true }).click();
+    const mapping=page.locator('#rka-legacy-mapping');
+    await expect(mapping).toHaveAttribute('open','');
+    await expect(mapping.getByText('Cakupan dipilih: Unit Uji B / Investasi', { exact: true })).toBeVisible();
+    await page.screenshot({path: info.outputPath('rka-transisi.png')});
+    await switchUser(page,'grid-maker@example.test');
+    await page.goto('/admin/rka-platform-workspace');
+    const scoped=page.getByRole('navigation', { name: 'Pintasan pekerjaan RKA' });
+    await expect(scoped.getByRole('link', { name: 'Anggaran', exact: true })).toBeVisible();
+    await expect(scoped.getByRole('link', { name: 'Master RKA', exact: true })).toHaveCount(0);
+    await expect(scoped.getByRole('link', { name: 'Arsip & migrasi', exact: true })).toHaveCount(0);
 });
 
 test('retired KPI is replaced by budget preview and real draft entry', async ({ page }, info) => {
@@ -383,7 +466,7 @@ test('wide financial tables keep sticky headers, drag scrolling, decimal editing
 test('dynamic RKA categories support manual input, exact large cents, filtered export and deactivation', async ({ page }, info) => {
     test.setTimeout(240000);
     await login(page);
-    expect(await page.getByRole('link', { name: 'RKA', exact: true }).count()).toBe(1);
+    expect(await page.getByRole('link', { name: 'RKA Lama', exact: true }).count()).toBe(1);
     for (const name of ['RKA Investasi', 'RKA Maintenance', 'RKA Consumable', 'RKA Operasional', 'RKA Gaji', 'RKA Pendapatan']) {
         expect(await page.getByRole('link', { name, exact: true }).count()).toBe(0);
     }

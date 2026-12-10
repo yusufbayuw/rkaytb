@@ -13,6 +13,7 @@ class ManageSettings extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
+            ...\App\Filament\Actions\MasterSpreadsheetActions::for('setting'),
             Actions\CreateAction::make(),
         ];
     }

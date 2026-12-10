@@ -37,6 +37,8 @@ class StandardPermissions
         $missing = array_values(array_diff(self::keys(), $existing));
         if (!$dryRun) {
             foreach ($missing as $name) Permission::findOrCreate($name, $guard);
+            // Existing global finance access remains distinct from organization membership.
+            \App\Models\Role::findOrCreate('admin-keuangan', $guard);
             app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
         }
         return $missing;

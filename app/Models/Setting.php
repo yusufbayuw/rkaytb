@@ -20,8 +20,12 @@ class Setting extends Model
 
     protected static function booted(): void
     {
-        static::saved(fn () => app(\App\Support\LegacySettings::class)->clear());
-        static::deleted(fn () => app(\App\Support\LegacySettings::class)->clear());
+        $clear = function (self $setting): void {
+            app(\App\Support\LegacySettings::class)->clear();
+            if ((int)$setting->id===1) app(\App\Services\RkaPlatform\LegacyTransition::class)->clear();
+        };
+        static::saved($clear);
+        static::deleted($clear);
     }
 
     public static function initializeDefaults(): void
