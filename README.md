@@ -79,6 +79,12 @@ Remove-Item Env:RKA_EXPORT_QA
 
 Artefak tersimpan di `.tools/export-qa`, dan tidak masuk Git.
 
+## Role dan pertukaran master data XLSX
+
+Settings → Role menampilkan role global Filament (termasuk `superadmin` dan `admin-keuangan`). `rka:install` dan `rka:sync-permissions` menyiapkan role keuangan global bila belum ada, tanpa mengubah assignment atau permission role existing. Role organisasi (owner, admin, finance, reviewer, editor, publisher, contributor, unit_manager) dikelola melalui Workspace RKA → Pengaturan Organisasi, Unit dan Pengguna. Gunakan tautan Peran organisasi pada daftar role untuk menuju Workspace; jangan membuat salinan role organisasi di Shield.
+
+Pada menu Unit, Akun, Kategori RKA, Permission, Role, Pengguna, dan Setting tersedia Ekspor XLSX, Template XLSX, dan Impor XLSX sesuai kewenangan. Ekspor mengikuti query/filter tabel. Unduh template, isi satu lembar tanpa rumus, lalu impor maksimal 5.000 baris/10 MB. Data identik dilewati; data master/access yang berbeda dengan identitas existing ditolak (ubah melalui UI), dan seluruh transaksi dibatalkan jika ada kesalahan. Setting hanya dapat memperbarui nilai/status pengaturan existing dengan ID/nama yang sesuai; tidak membuat atau mengganti identitas pengaturan. Role/permission menggunakan nama pada guard panel, dipisahkan titik koma. Impor pengguna baru meminta password minimal 12 karakter di kolom password (hapus berkas impor setelah digunakan dan ganti password awal); ekspor tidak menyertakan password/hash dan tidak memperbarui akun existing. Penambahan superadmin melalui impor pengguna dilarang. Pengguna biasa hanya mengekspor data yang berhak dilihat, bukan role global pengguna lain. Pengelolaan akses organisasi tetap menggunakan membership.
+
 ## Konfigurasi operasional
 
 Enam plugin pelengkap (Shield, audit, health, pembaca log, sticky header, dan drag scroll) dijelaskan dalam [panduan plugin](docs/FILAMENT_PLUGINS.md). Sesudah upgrade, jalankan `php artisan rka:sync-permissions`; instalasi pertama melalui `rka:install` sudah menjalankannya. Permission lama tetap dipertahankan dan perubahan akses hanya untuk superadmin.

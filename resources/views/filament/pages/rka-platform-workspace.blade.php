@@ -178,7 +178,7 @@
                     </div>
                     <details wire:ignore.self class="mt-4 border dark:border-gray-700 rounded-lg p-3">
                         <summary class="cursor-pointer text-sm font-medium">Role dan Jabatan Persetujuan Kustom</summary>
-                        <p class="text-xs text-gray-500 mt-2">Role organisasi digunakan untuk penugasan dan approval. Role baru tidak otomatis mendapatkan akses admin atau keuangan. Peran sistem yang sudah ada tetap dipertahankan.</p>
+                        <p class="text-xs text-gray-500 mt-2">Peran organisasi mengatur pekerjaan dan approval di organisasi ini, terpisah dari Settings → Role (akses global). Tambahkan anggota menggunakan email akun yang sudah ada. Role baru tidak otomatis mendapatkan akses admin atau keuangan.</p>
                         <form wire:submit.prevent="addWorkflowRole" class="flex flex-wrap gap-3 mt-3">
                             <div><label class="block text-xs mb-1">Kode role</label>
                                 <input wire:model="newWorkflowRoleCode" class="border rounded-lg p-2 dark:bg-gray-900" placeholder="spv_keuangan" /></div>
@@ -187,7 +187,7 @@
                             <button type="submit" class="px-4 py-2 bg-primary-600 text-white rounded-lg">Tambah Role</button>
                         </form>
                         <div class="flex flex-wrap gap-2 mt-3 text-xs">
-                            @foreach($assignableRoles as $code => $label)
+                            @foreach(['owner' => \App\Services\RkaPlatform\OrganizationRoleCatalog::BASE['owner']] + $assignableRoles as $code => $label)
                                 <span class="border rounded px-2 py-1">{{ $label }} ({{ $code }})</span>
                             @endforeach
                         </div>

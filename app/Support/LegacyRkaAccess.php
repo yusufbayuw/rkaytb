@@ -10,7 +10,7 @@ class LegacyRkaAccess
 {
     public static function canWrite(?User $user): bool
     {
-        return self::canView($user) && !$user->hasRole('admin-keuangan') && !\App\Models\Setting::flag(1);
+        return self::canView($user) && ($user->hasRole('superadmin') || !$user->hasRole('admin-keuangan')) && !\App\Models\Setting::flag(1);
     }
 
     /**

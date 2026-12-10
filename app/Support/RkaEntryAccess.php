@@ -46,7 +46,7 @@ class RkaEntryAccess
     public static function canWrite(): bool
     {
         $c = app(self::class)->context();
-        return self::canViewAny() && !$c['finance'] && !\App\Models\Setting::flag(1);
+        return self::canViewAny() && ($c['superadmin'] || !$c['finance']) && !\App\Models\Setting::flag(1);
     }
 
     public static function migrated(int $category, mixed $unit): bool
