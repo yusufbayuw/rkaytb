@@ -11,36 +11,38 @@
         @else
         <div class="grid gap-3 sm:grid-cols-2">
             <label class="block text-sm">Unit lama
-                <select aria-label="Unit lama untuk pemetaan" wire:model.live="legacyMapping.sourceUnit" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                <select aria-label="Unit lama untuk pemetaan" wire:model="legacyMapping.sourceUnit" class="w-full rounded-lg border p-2 dark:bg-gray-900">
                     <option value="">Pilih unit</option>
                     @foreach($legacyUnits as $unit)<option value="{{ $unit->id }}">{{ $unit->nama }}</option>@endforeach
                 </select>
             </label>
             <label class="block text-sm">Kategori lama
-                <select aria-label="Kategori lama untuk pemetaan" wire:model.live="legacyMapping.sourceCategory" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                <select aria-label="Kategori lama untuk pemetaan" wire:model="legacyMapping.sourceCategory" class="w-full rounded-lg border p-2 dark:bg-gray-900">
                     <option value="">Pilih kategori</option>
                     @foreach($legacyCategories as $category)<option value="{{ $category->id }}">{{ $category->name }} · {{ $category->direction === 'income' ? 'Pendapatan' : 'Biaya' }}</option>@endforeach
                 </select>
             </label>
             <label class="block text-sm">Unit tujuan
-                <select aria-label="Unit tujuan pemetaan" wire:model.live="legacyMapping.targetUnit" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                <select aria-label="Unit tujuan pemetaan" wire:model="legacyMapping.targetUnit" class="w-full rounded-lg border p-2 dark:bg-gray-900">
                     <option value="">Pilih unit</option>
                     @foreach($units->where('active', true) as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach
                 </select>
             </label>
             <label class="block text-sm">Kategori tujuan
-                <select aria-label="Kategori tujuan pemetaan" wire:model.live="legacyMapping.targetCategory" class="w-full rounded-lg border p-2 dark:bg-gray-900">
+                <select aria-label="Kategori tujuan pemetaan" wire:model="legacyMapping.targetCategory" class="w-full rounded-lg border p-2 dark:bg-gray-900">
                     <option value="">Pilih kategori</option>
                     @foreach($budgetCategories as $category)<option value="{{ $category }}">{{ $category }}</option>@endforeach
                 </select>
             </label>
         </div>
+        <p class="text-xs text-gray-500">Pilih keempat isian, lalu periksa pemetaan. Saran tujuan tersedia ketika membuka cakupan lewat Petakan atau adopsi unit lama.</p>
         <x-filament::button type="button" wire:click="previewLegacyMapping" wire:loading.attr="disabled" wire:target="legacyMapping,previewLegacyMapping,transferLegacyBudget">Periksa pemetaan</x-filament::button>
         @foreach(['legacyMapping','legacyMapping.sourceUnit','legacyMapping.sourceCategory','legacyMapping.targetUnit','legacyMapping.targetCategory','budgetFile','cycle','budgetImportUnitId','budgetProfileJson'] as $field)
             @error($field)<p role="alert" class="text-sm text-danger-600">{{ $message }}</p>@enderror
         @endforeach
         @if($legacyMappingPreview)
-            <div class="space-y-2 rounded-lg border p-3 dark:border-gray-600">
+            <p wire:dirty.block wire:target="legacyMapping" class="text-sm text-gray-500" style="display:none">Pemetaan berubah. Periksa pratinjau kembali.</p>
+            <div wire:dirty.remove.block wire:target="legacyMapping" class="space-y-2 rounded-lg border p-3 dark:border-gray-600">
                 <p class="font-medium">{{ $legacyMappingPreview['source_unit'] }} / {{ $legacyMappingPreview['source_category'] }} → {{ $legacyMappingPreview['target_unit'] }} / {{ $legacyMappingPreview['target_category'] }}</p>
                 <p class="text-sm">{{ $legacyMappingPreview['cycle'] }} · {{ $legacyMappingPreview['count'] }} rincian · {{ $legacyMappingPreview['parents'] }} subtotal sumber (tidak diimpor sebagai nominal tambahan)</p>
                 <p class="font-medium">Total rincian: {{ \App\Support\RkaDecimal::display($legacyMappingPreview['total']) }}</p>
