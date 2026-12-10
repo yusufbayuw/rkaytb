@@ -88,6 +88,51 @@ test('all resources, dashboard, and profile load with working Livewire and both 
     await page.screenshot({ path: info.outputPath('profile-light.png'), fullPage: true });
 });
 
+test('legacy Detail XLSX template upload and explicit confirmations', async ({ page }, info) => {
+    test.setTimeout(120000);
+    await login(page);
+    const unit = 'Legacy Detail QA ' + info.project.name + '-' + info.retry;
+    await page.goto(routes().UnitResource);
+    await page.getByRole('button', { name: /^(Buat|Create) Unit$/i }).click();
+    const dialog = page.locator('[role="dialog"][aria-modal="true"].fi-modal-open');
+    await dialog.getByRole('textbox', { name: /^Nama/ }).fill(unit);
+    await dialog.getByRole('button', { name: /^(Buat|Create)$/ }).click();
+    await expect(page.getByRole('row').filter({ hasText: unit })).toBeVisible();
+    await page.goto(routes().RkaResource);
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
+    await page.getByRole('link', { name: 'Impor Detail XLSX', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Impor RKA Lama dari Excel', exact: true })).toBeVisible();
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
+    const templatePromise=page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Unduh template Detail', exact: true }).click();
+    const template=await templatePromise;
+    expect(template.suggestedFilename()).toBe('template-rka-detail.xlsx');
+    await template.saveAs(info.outputPath('template-detail.xlsx'));
+    const file=info.outputPath('detail.xlsx');
+    execFileSync(process.env.PHP_BINARY || 'php', ['-r',
+        'require "vendor/autoload.php"; $w=new PhpOffice\\PhpSpreadsheet\\Spreadsheet(); $s=$w->getActiveSheet()->setTitle("Detail"); $s->fromArray([["root","child","  ","URAIAN",1,2,3,4,5,6,7,8,9,10,11,12],[1,0,null,"QA Root"],[2,1,null,"Maintenance"],[3,2,"Akun Uji","QA Mixed",10.125],[4,3,"Akun Uji","QA Child",5],[5,1,null,"Gaji"],[6,5,null,"QA Salary",20]]); $s->setCellValueExplicit("C7",$argv[2],PhpOffice\\PhpSpreadsheet\\Cell\\DataType::TYPE_STRING); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        file,'QA-LEGACY-'+info.project.name+'-'+info.retry]);
+    await page.getByRole('combobox', { name: 'Unit tujuan', exact: true }).selectOption({label:unit});
+    await expect(page.getByLabel('File Detail XLSX', {exact:true})).toBeEnabled();
+    await page.getByLabel('File Detail XLSX', {exact:true}).setInputFiles(file);
+    await page.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
+    await expect(page.getByText('QA Root · 6 baris sumber',{exact:true})).toBeVisible();
+    await expect(page.getByText('Total Rp 35,13',{exact:true})).toBeVisible();
+    await page.getByRole('combobox',{name:'Kategori tujuan 2',exact:true}).selectOption({label:'Maintenance'});
+    await page.getByRole('combobox',{name:'Kategori tujuan 5',exact:true}).selectOption({label:'Gaji'});
+    const submit=page.getByRole('button',{name:'Impor ke RKA Lama',exact:true});
+    await expect(submit).toBeDisabled();
+    await page.getByLabel(/Nominal tersebut merupakan anggaran tambahan/).check();
+    await page.getByLabel(/Saya menyetujui pembulatan/).check();
+    await page.getByLabel(/Tambahkan hanya kode akun/).check();
+    await expect(submit).toBeEnabled();
+    await page.screenshot({path:info.outputPath('legacy-detail-preview.png')});
+    page.once('dialog',dialog=>dialog.accept());
+    await submit.click();
+    await expect(page).toHaveURL(/\/admin\/rka$/);
+    await expect(page.getByText('6 baris RKA dibuat.',{exact:true})).toBeVisible();
+});
+
 test('unified budget views edit monthly amounts paste Detail XLSX and export', async ({ page }, info) => {
     test.setTimeout(150000);
     await login(page, 'grid-maker@example.test');
