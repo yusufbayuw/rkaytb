@@ -415,6 +415,7 @@ class RkaPlatformWorkspace extends Page implements \Filament\Tables\Contracts\Ha
         \App\Models\Unit::findOrFail($unit);
         \App\Models\RkaCategory::findOrFail($category);
         $this->legacyMapping=['sourceUnit'=>(string)$unit,'sourceCategory'=>(string)$category,'targetUnit'=>'','targetCategory'=>''];
+        $this->suggestLegacyMapping();
         $this->updatedLegacyMapping();
         $this->dispatch('rka-legacy-mapping-focused');
     }
@@ -639,23 +640,28 @@ class RkaPlatformWorkspace extends Page implements \Filament\Tables\Contracts\Ha
             ->preview((int)auth()->id(), $this->legacySource, $this->legacyUnitId);
     }
 
-    public function updatedLegacyMapping(mixed $value = null, ?string $key = null): void
+    private function suggestLegacyMapping(): void
     {
-        if (\App\Support\SystemAccess::allowed() && $this->organizationId && ($key==='sourceUnit' || $key==='sourceCategory' || $key===null)) {
-            $source=(int)($this->legacyMapping['sourceUnit']??0);
-            if ($key==='sourceUnit') $this->legacyMapping['targetUnit']='';
-            if ($source && empty($this->legacyMapping['targetUnit']) && \App\Support\SystemAccess::allowed()) {
-                $linked=Unit::where('organization_id',$this->orgId())->where('active',true)->where('attributes->legacy_unit_id',$source)->limit(2)->get();
-                if ($linked->count()===1) $this->legacyMapping['targetUnit']=(string)$linked->first()->id;
-            }
-            if ($key==='sourceCategory') $this->legacyMapping['targetCategory']='';
-            $category=\App\Models\RkaCategory::find((int)($this->legacyMapping['sourceCategory']??0));
-            if ($category && $this->cycleId && empty($this->legacyMapping['targetCategory'])) {
-                $profile=\App\Services\RkaPlatform\BudgetSummaryService::profileFor($this->cycle())??[];
-                $codes=$profile[$category->direction==='income'?'income_categories':'expense_categories']??[];
-                if (in_array($category->code,$codes,true)) $this->legacyMapping['targetCategory']=$category->code;
-            }
+        // Only suggest a destination on an explicit scope-selection action.
+        // Never rewrite the user's explicit target when Livewire batches field updates.
+        $source=(int)($this->legacyMapping['sourceUnit']??0);
+        if ($source && empty($this->legacyMapping['targetUnit'])) {
+            $linked=Unit::where('organization_id',$this->orgId())->where('active',true)
+                ->where('attributes->legacy_unit_id',$source)->limit(2)->get();
+            if ($linked->count()===1) $this->legacyMapping['targetUnit']=(string)$linked->first()->id;
         }
+        $category=\App\Models\RkaCategory::find((int)($this->legacyMapping['sourceCategory']??0));
+        if ($category && $this->cycleId && empty($this->legacyMapping['targetCategory'])) {
+            $profile=\App\Services\RkaPlatform\BudgetSummaryService::profileFor($this->cycle())??[];
+            $codes=$profile[$category->direction==='income'?'income_categories':'expense_categories']??[];
+            if (in_array($category->code,$codes,true)) $this->legacyMapping['targetCategory']=$category->code;
+        }
+    }
+
+    public function updatedLegacyMapping(): void
+    {
+        // All four selections are submitted together; changing any of them invalidates
+        // the reviewed fingerprint and confirmation, regardless of field update order.
         $this->reset('legacyMappingPreview', 'legacyMappingConfirmed');
         $this->resetValidation();
     }

@@ -225,6 +225,16 @@ test('retired KPI is replaced by budget preview and real draft entry', async ({ 
     await mapping.getByRole('button', { name: 'Periksa pemetaan', exact: true }).click();
     await expect(mapping.getByText('Total rincian: 2.501,00', { exact: true })).toBeVisible();
     await expect(mapping.getByRole('button', { name: 'Pindahkan sebagai draf', exact: true })).toBeDisabled();
+    // Changing a mapping must hide the old reviewed result immediately and must
+    // not erase another explicitly chosen field when the server receives the edit.
+    await mapping.getByRole('combobox', { name: 'Kategori tujuan pemetaan', exact: true }).selectOption('EXPENSE');
+    await expect(mapping.getByText('Total rincian: 2.501,00', { exact: true })).toBeHidden();
+    await mapping.getByRole('button', { name: 'Periksa pemetaan', exact: true }).click();
+    await expect(mapping.getByText('Kategori tujuan harus memiliki arah pendapatan/biaya yang sama dengan sumber.', { exact: true })).toBeVisible();
+    await mapping.getByRole('combobox', { name: 'Kategori tujuan pemetaan', exact: true }).selectOption('INCOME');
+    await mapping.getByRole('button', { name: 'Periksa pemetaan', exact: true }).click();
+    await expect(mapping.getByText('Total rincian: 2.501,00', { exact: true })).toBeVisible();
+    await expect(mapping.getByRole('button', { name: 'Pindahkan sebagai draf', exact: true })).toBeDisabled();
     await mapping.screenshot({ path: info.outputPath('legacy-mapping-preview.png') });
     await legacy.click();
 

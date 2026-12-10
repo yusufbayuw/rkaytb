@@ -95,6 +95,36 @@ class RkaPlatformLegacyTransferTest extends TestCase
         $this->assertSame(2,BudgetLine::count());
     }
 
+    public function test_explicit_destination_survives_batched_source_changes_and_preview_is_invalidated(): void
+    {
+        extract($this->fixture());
+        // Livewire may send nested changes in a different order from the UI selection order.
+        $page=Livewire::actingAs($admin)->test(RkaPlatformWorkspace::class)
+            ->set('legacyMapping.targetUnit',(string)$target->id)
+            ->set('legacyMapping.targetCategory','COST')
+            ->set('legacyMapping.sourceCategory',(string)$category->id)
+            ->set('legacyMapping.sourceUnit',(string)$source->id)
+            ->assertSet('legacyMapping.targetUnit',(string)$target->id)
+            ->assertSet('legacyMapping.targetCategory','COST')
+            ->call('previewLegacyMapping')->assertHasNoErrors()
+            ->assertSet('legacyMappingPreview.total','18.75');
+        $page->set('legacyMappingConfirmed',true)
+            ->set('legacyMapping.targetUnit',(string)$other->id)
+            ->assertSet('legacyMappingPreview',[])
+            ->assertSet('legacyMappingConfirmed',false)
+            ->call('transferLegacyBudget')->assertHasErrors('legacyMapping')
+            ->call('previewLegacyMapping')->assertHasNoErrors()
+            ->assertSet('legacyMappingPreview.target_unit',$other->name);
+        $this->assertSame(0,BudgetLine::count());
+        $this->assertSame(0,DB::table('rka_legacy_cutovers')->count());
+        // Explicit scope navigation still suggests the adopted unit.
+        $target->update(['attributes'=>['legacy_unit_id'=>$source->id]]);
+        $page->call('selectLegacyScope',$source->id,$category->id)
+            ->assertSet('legacyMapping.targetUnit',(string)$target->id)
+            ->assertSet('legacyMappingPreview',[])
+            ->assertSet('legacyMappingConfirmed',false);
+    }
+
     public function test_invalid_mapping_stale_source_and_occupied_target_never_write(): void
     {
         extract($this->fixture());
