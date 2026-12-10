@@ -23,7 +23,7 @@ class ManagePermissions extends ManageRecords
     {
         return [
             ...\App\Filament\Actions\MasterSpreadsheetActions::for('permission'),
-            Actions\Action::make('import')->label('Impor CSV/XLS (pilih kolom)')->visible(fn () => PermissionResource::canCreate())
+            Actions\Action::make('import')->label('Impor permission')->visible(fn () => PermissionResource::canCreate())
                 ->schema([
                     FileUpload::make('file')->label('Berkas CSV/XLS/XLSX')->required()->maxSize(10240)
                         ->acceptedFileTypes(['text/csv', 'text/plain', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])

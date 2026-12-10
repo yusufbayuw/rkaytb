@@ -28,6 +28,7 @@ class ManageRkas extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
+            ...\App\Filament\Actions\RkaDetailActions::actions(),
             Actions\Action::make('toggleEditMode')->label(fn () => auth()->user()->is_editmode ? 'Mode: Edit' : 'Mode: Normal')
                 ->visible(fn () => RkaEntryAccess::canWrite())->action(function (): void {
                     abort_unless(RkaEntryAccess::canWrite(), 403);

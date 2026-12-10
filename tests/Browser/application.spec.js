@@ -224,6 +224,46 @@ test('permission upload supports column mapping and duplicate reporting', async 
     await expect(page.getByText(`browser:${info.project.name}`, { exact: true }).first()).toBeVisible();
 });
 
+test('legacy Detail XLSX upload previews explicit category mapping and mixed parent totals', async ({ page }, info) => {
+    test.setTimeout(120000);
+    await login(page);
+    const unit = 'Detail QA ' + info.project.name + '-' + info.retry;
+    await page.goto(routes().UnitResource);
+    await page.getByRole('button', { name: /^(Buat|Create) Unit$/i }).click();
+    let dialog = page.locator('[role="dialog"][aria-modal="true"].fi-modal-open');
+    await dialog.getByRole('textbox', { name: /^Nama/ }).fill(unit);
+    await dialog.getByRole('button', { name: /^(Buat|Create)$/ }).click();
+    await expect(page.getByRole('row').filter({ hasText: unit })).toBeVisible();
+    await page.goto(routes().RkaResource);
+    await page.waitForFunction(() => Boolean(window.Livewire?.all().length));
+    const file = info.outputPath('detail-qa.xlsx');
+    execFileSync(process.env.PHP_BINARY || 'php', ['-r',
+        'require "vendor/autoload.php"; $w=new PhpOffice\\PhpSpreadsheet\\Spreadsheet(); $s=$w->getActiveSheet()->setTitle("Detail"); $s->fromArray([["root","child"," ","URAIAN",1,2,3,4,5,6,7,8,9,10,11,12],[1,0,null,"QA Root"],[2,1,null,"QA Maintenance"],[3,2,"Akun Uji","QA Mixed",10,20],[4,3,"Akun Uji","QA Child",5,15],[5,1,null,"QA Salary"],[6,5,"Akun Uji","QA Salary leaf",25]]); (new PhpOffice\\PhpSpreadsheet\\Writer\\Xlsx($w))->save($argv[1]); $w->disconnectWorksheets();',
+        file]);
+    await page.getByRole('button', { name: 'Impor Detail XLSX', exact: true }).click();
+    dialog = page.locator('[role="dialog"][aria-modal="true"].fi-modal-open');
+    await dialog.getByRole('combobox', { name: /^Unit tujuan/ }).selectOption({ label: unit });
+    await dialog.locator('input[type=file]').setInputFiles(file);
+    await dialog.getByRole('button', { name: 'Periksa pratinjau', exact: true }).click();
+    await expect(dialog.getByText(/6 baris.*75,00.*1 induk bernominal langsung/)).toBeVisible();
+    await expect(dialog.getByText(/QA Maintenance.*50,00/)).toBeVisible();
+    const category = dialog.getByRole('combobox', { name: /^Kategori tujuan/ });
+    await expect(category).toHaveCount(2);
+    await category.nth(0).selectOption({ label: 'Maintenance' });
+    await category.nth(1).selectOption({ label: 'Gaji' });
+    await dialog.getByRole('switch', { name: /Nominal langsung induk/ }).click();
+    await dialog.locator('button[type=submit]').click();
+    await expect(page.getByText('6 baris RKA dibuat.', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Ekspor Detail XLSX', exact: true }).click();
+    dialog = page.locator('[role="dialog"][aria-modal="true"].fi-modal-open');
+    await dialog.getByRole('combobox', { name: /^Unit/ }).selectOption({ label: unit });
+    const downloadPromise = page.waitForEvent('download');
+    await dialog.locator('button[type=submit]').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^rka-detail-unit-\d+\.xlsx$/);
+    await download.saveAs(info.outputPath('detail-export.xlsx'));
+});
+
 test('legacy export retains preview, column selection, XLSX download, and printing', async ({ page }) => {
     await login(page, 'unit-a@example.test');
     await rkaCategory(page);

@@ -97,7 +97,7 @@ class MasterSpreadsheetService
     {
         abort_unless($this->canImport($type),403);
         [,,$headers] = $this->definition($type);
-        $rows = app(XlsxExchange::class)->read($file,$headers);
+        $rows = app(XlsxExchange::class)->read($file,$headers,null,5000,$type==='akun'?['nama']:[]);
         $result = DB::transaction(function () use ($type,$headers,$rows) {
             $result = ['created'=>0,'updated'=>0,'skipped'=>0];
             $seen = [];
