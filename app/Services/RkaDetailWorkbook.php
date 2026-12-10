@@ -14,11 +14,12 @@ class RkaDetailWorkbook
         return ['root','child','','URAIAN',...range(1,12)];
     }
 
-    public function read(UploadedFile $file): array
+    public function read(UploadedFile $file, bool $allowRounding = false): array
     {
-        $rows = app(XlsxExchange::class)->read($file,self::headers(),'Detail',5000,['']);
+        $rows = app(XlsxExchange::class)->read($file,self::headers(),'Detail',5000,[''],$allowRounding?range(1,12):[]);
         $nodes = $children = [];
         $total = '0.00';
+        $roundedCells=0; $roundingDelta='0';
         foreach ($rows as $number=>$row) {
             $id = $row['root']; $parent = $row['child']===''?'0':$row['child'];
             if (!preg_match('/^[1-9][0-9]{0,8}$/D',$id) || !preg_match('/^(0|[1-9][0-9]{0,8})$/D',$parent)
@@ -29,8 +30,16 @@ class RkaDetailWorkbook
             $months = [];
             $amount = '0.00';
             for ($m=1;$m<=12;$m++) {
-                try { $months[$m] = RkaDecimal::input($row[$m] === ''?'0':$row[$m],'amount'); }
-                catch (ValidationException $e) { $this->fail('Baris '.$number.', bulan '.$m.': nominal tidak valid.'); }
+                $raw=$row[$m]===''?'0':$row[$m];
+                try {
+                    if ($allowRounding && preg_match('/^\d{1,15}\.\d{3,20}$/D',$raw)) {
+                        $months[$m]=RkaDecimal::round($raw);
+                        if (bccomp($raw,$months[$m],20)!==0) {
+                            $roundedCells++;
+                            $roundingDelta=bcadd($roundingDelta,bcsub($months[$m],$raw,20),20);
+                        }
+                    } else $months[$m]=RkaDecimal::input($raw,'amount');
+                } catch (ValidationException $e) { $this->fail('Baris '.$number.', bulan '.$m.': nominal tidak valid.'); }
                 $amount = bcadd($amount,$months[$m],2);
             }
             RkaDecimal::round($amount);
@@ -66,7 +75,7 @@ class RkaDetailWorkbook
         }
         if (count($ordered)!==count($nodes)-1) $this->fail('Ada baris tanpa induk yang valid atau hierarki terputus/siklik.');
         return ['root'=>$nodes[$root],'nodes'=>$ordered,'groups'=>array_values($groups),'mixed'=>$mixed,
-            'rows'=>count($nodes),'total'=>$total,'fingerprint'=>hash_file('sha256',$file->getRealPath())];
+            'rows'=>count($nodes),'total'=>$total,'rounding_count'=>$roundedCells,'rounding_delta'=>$roundingDelta,'fingerprint'=>hash_file('sha256',$file->getRealPath())];
     }
 
     private function fail(string $message): never

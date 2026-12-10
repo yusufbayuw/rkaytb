@@ -78,17 +78,26 @@ class LegacyExportService
                 fclose($stream);
             }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
         }
-        return response()->streamDownload(function () use ($dataset) {
+        return response()->streamDownload(function () use ($dataset, $options) {
             $workbook = new Spreadsheet();
             try {
                 $sheet = $workbook->getActiveSheet();
+                if (($options['sheet_name']??null)==='Detail') {
+                    $sheet->setTitle('Detail');
+                    $sheet->getColumnDimension('A')->setWidth(12);
+                    $sheet->getColumnDimension('B')->setWidth(12);
+                    $sheet->getColumnDimension('C')->setWidth(22);
+                    $sheet->getColumnDimension('D')->setWidth(52);
+                    $sheet->getStyle('C:C')->getNumberFormat()->setFormatCode('@');
+                    foreach (range('E','P') as $column) $sheet->getColumnDimension($column)->setWidth(18);
+                }
                 foreach ([$dataset['headers'], ...$dataset['rows']] as $r => $row) {
                     foreach ($row as $c => $value) {
                         $sheet->setCellValueExplicit([$c + 1, $r + 1], $value ?? '',
                             $r > 0 && (is_int($value) || is_float($value)) ? DataType::TYPE_NUMERIC : DataType::TYPE_STRING);
                     }
                 }
-                $sheet->freezePane('A2');
+                $sheet->freezePane(($options['sheet_name']??null)==='Detail'?'E2':'A2');
                 $sheet->getStyle('1:1')->getFont()->setBold(true);
                 (new Xlsx($workbook))->save('php://output');
             } finally {
