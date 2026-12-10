@@ -14,17 +14,17 @@
             <p class="text-sm">Format lembar Detail: root, child, kode akun (kolom C), URAIAN, dan bulan 1–12. Gunakan nilai, bukan rumus. Kode akun berupa teks. Maksimal 5.000 baris/10 MB.</p>
             <div class="grid sm:grid-cols-2 gap-3">
                 <label class="text-sm">Unit tujuan
-                    <select aria-label="Unit tujuan" wire:model.live="unitId" wire:loading.attr="disabled" wire:target="file,inspect,commit" class="block w-full rounded-lg border p-2 dark:bg-gray-900">
+                    <select aria-label="Unit tujuan" wire:model.live="unitId" wire:loading.attr="disabled" wire:target="file,inspect,importDetailWorkbook" class="block w-full rounded-lg border p-2 dark:bg-gray-900">
                         <option value="">Pilih unit</option>
                         @foreach($units as $id=>$name)<option value="{{ $id }}">{{ $name }}</option>@endforeach
                     </select>
                 </label>
                 <label class="text-sm">File Detail XLSX
-                    <input aria-label="File Detail XLSX" type="file" accept=".xlsx" wire:model="file" @disabled(!$unitId) wire:loading.attr="disabled" wire:target="unitId,inspect,commit" class="block w-full rounded-lg border p-2 dark:bg-gray-900">
+                    <input aria-label="File Detail XLSX" type="file" accept=".xlsx" wire:model="file" @disabled(!$unitId) wire:loading.attr="disabled" wire:target="unitId,inspect,importDetailWorkbook" class="block w-full rounded-lg border p-2 dark:bg-gray-900">
                 </label>
             </div>
             <p wire:loading wire:target="file" class="text-sm text-gray-500">Mengunggah berkas...</p>
-            <x-filament::button type="button" wire:click="inspect" wire:loading.attr="disabled" wire:target="file,inspect,commit,unitId">Periksa pratinjau</x-filament::button>
+            <x-filament::button type="button" wire:click="inspect" wire:loading.attr="disabled" wire:target="file,inspect,importDetailWorkbook,unitId">Periksa pratinjau</x-filament::button>
             @if($errors->any())
                 <div role="alert" class="rounded-lg border border-red-300 p-3 text-sm text-danger-600">
                     @foreach($errors->all() as $message)<p>{{ $message }}</p>@endforeach
@@ -77,9 +77,9 @@
                     </div>
                 @endif
                 <p class="text-sm text-gray-500">Impor membuat anggaran awal pada kategori kosong, tidak mengubah data existing. Volume ditetapkan 1 dan harga satuan sebesar total tahunan jika kategori memakai volume × harga.</p>
-                <x-filament::button type="button" wire:click="commit" wire:confirm="Impor seluruh rincian ke RKA Lama unit ini? Pastikan kategori dan nominal sudah benar."
+                <x-filament::button type="button" wire:click="importDetailWorkbook" wire:confirm="Impor seluruh rincian ke RKA Lama unit ini? Pastikan kategori dan nominal sudah benar."
                     :disabled="!$categories || $preview['account_mode_auto'] || ($preview['mixed'] && !$acceptMixed) || ($preview['rounding_count'] && !$acceptRounding) || ($preview['missing_accounts'] && !$createAccounts)"
-                    wire:loading.attr="disabled" wire:target="file,inspect,commit,unitId">Impor ke RKA Lama</x-filament::button>
+                    wire:loading.attr="disabled" wire:target="file,inspect,importDetailWorkbook,unitId">Impor ke RKA Lama</x-filament::button>
             </div>
         @endif
     </div>

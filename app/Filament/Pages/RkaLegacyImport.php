@@ -73,7 +73,8 @@ class RkaLegacyImport extends Page
         return $this->service()->template();
     }
 
-    public function commit(): void
+    // "commit" is reserved by Livewire 4 as an alias for its transport action.
+    public function importDetailWorkbook(): void
     {
         abort_unless(static::canAccess(),403);
         $this->validate(['unitId'=>'required|integer|exists:units,id','file'=>'required|file|mimes:xlsx|max:10240']);

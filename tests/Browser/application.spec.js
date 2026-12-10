@@ -129,8 +129,12 @@ test('legacy Detail XLSX template upload and explicit confirmations', async ({ p
     await page.screenshot({path:info.outputPath('legacy-detail-preview.png')});
     page.once('dialog',dialog=>dialog.accept());
     await submit.click();
-    await expect(page).toHaveURL(/\/admin\/rka$/);
+    await expect(page).toHaveURL(routes().RkaResource);
     await expect(page.getByText('6 baris RKA dibuat.',{exact:true})).toBeVisible();
+    // Verify persisted import, not just the preview or successful transport request.
+    await page.reload();
+    await categoryFilter(page,'Maintenance');
+    await expect(page.getByText('QA Mixed', { exact: true }).first()).toBeVisible();
 });
 
 test('unified budget views edit monthly amounts paste Detail XLSX and export', async ({ page }, info) => {

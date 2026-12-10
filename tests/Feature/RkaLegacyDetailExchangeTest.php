@@ -87,12 +87,12 @@ class RkaLegacyDetailExchangeTest extends TestCase
         $mapping=$this->mapping();
         foreach($mapping as $item) $page->set('mapping.'.$item['group_id'],$item['category_id']);
         $this->assertSame(0,RkaEntry::count());
-        $page->call('commit')->assertHasErrors('file');
-        $page->set('acceptMixed',true)->call('commit')->assertHasErrors('file');
-        $page->set('acceptRounding',true)->call('commit')->assertHasErrors('file');
+        $page->call('importDetailWorkbook')->assertHasErrors('file');
+        $page->set('acceptMixed',true)->call('importDetailWorkbook')->assertHasErrors('file');
+        $page->set('acceptRounding',true)->call('importDetailWorkbook')->assertHasErrors('file');
         $this->assertSame(0,RkaEntry::count());
         $this->assertSame(1,Akun::count());
-        $page->set('createAccounts',true)->call('commit')->assertHasNoErrors()->assertRedirect(RkaResource::getUrl('index'));
+        $page->set('createAccounts',true)->call('importDetailWorkbook')->assertHasNoErrors()->assertRedirect(RkaResource::getUrl('index'));
         $this->assertSame(6,RkaEntry::count());
         $this->assertSame(2,Akun::count());
         $direct=RkaEntry::where('uraian','Induk QA (Anggaran langsung)')->sole();
