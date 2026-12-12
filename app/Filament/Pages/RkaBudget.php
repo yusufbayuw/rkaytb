@@ -26,7 +26,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     private const ROLES = ['owner','admin','finance','unit_manager'];
     private const FINANCE = ['owner','admin','finance'];
     private const VIEWS = ['monthly','detail','summary'];
-    private const PAGE_SIZE = 50;
+    private const PAGE_SIZES = [25,50,100];
 
     #[Locked]
     public ?int $organizationId = null;
@@ -36,6 +36,8 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     public string $budgetView = 'monthly';
     #[Locked]
     public int $budgetPage = 1;
+    #[Locked]
+    public int $budgetPageSize = 50;
     public string $unitFilter = 'all';
     public string $categoryFilter = '';
     public string $statusFilter = '';
@@ -71,6 +73,8 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     {
         $stored = session()->get('rka.budget.view.'.auth()->id(),'monthly');
         $this->budgetView = in_array($stored,self::VIEWS,true)?$stored:'monthly';
+        $size=(int)session()->get('rka.budget.page-size.'.auth()->id(),50);
+        $this->budgetPageSize=in_array($size,self::PAGE_SIZES,true)?$size:50;
         $columns=session()->get('rka.budget.columns.'.auth()->id(),['basis','months']);
         $this->budgetColumns=is_array($columns)?array_values(array_intersect(['basis','months'],$columns)):['basis','months'];
         $memberships=self::eligibleMemberships()->sortBy('organization_id');
@@ -115,6 +119,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
 
     public function selectOrganization(int $id): void
     {
+        abort_if($this->sheetMode,422);
         $this->access()->requireRole($id,(int)auth()->id(),self::ROLES);
         $this->organizationId = $id;
         $this->cycleId = Cycle::where('organization_id',$id)->orderByDesc('year')->value('id');
@@ -126,6 +131,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
 
     public function selectCycle(int $id): void
     {
+        abort_if($this->sheetMode,422);
         $this->membership();
         Cycle::where('organization_id',$this->organizationId)->findOrFail($id);
         $this->cycleId = $id;
@@ -227,6 +233,11 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
             :array_values(array_unique([...$this->budgetColumns,$column]));
         session()->put('rka.budget.columns.'.auth()->id(),$this->budgetColumns);
     }
+
+    public function updatingUnitFilter(): void { abort_if($this->sheetMode,422); }
+    public function updatingCategoryFilter(): void { abort_if($this->sheetMode,422); }
+    public function updatingStatusFilter(): void { abort_if($this->sheetMode,422); }
+    public function updatingBudgetDraftSearch(): void { abort_if($this->sheetMode,422); }
 
     public function updatedUnitFilter(): void
     {
@@ -353,13 +364,23 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     {
         return $this->query($cycle)->orderBy('unit_id')->orderBy('category')->orderBy('metadata->budget_detail->group')
             ->orderBy('metadata->budget_detail->subgroup')->orderBy('id')
-            ->forPage(min($this->budgetPage,$lastPage),self::PAGE_SIZE)->get();
+            ->forPage(min($this->budgetPage,$lastPage),$this->budgetPageSize)->get();
+    }
+
+    public function setBudgetPageSize(int $size): void
+    {
+        abort_if($this->monthlyEditId || $this->authorOpen || $this->batchSnapshots,422);
+        abort_unless(in_array($size,self::PAGE_SIZES,true),422);
+        $this->budgetPageSize=$size;
+        $this->budgetPage=1;
+        $this->cancelBatch();
+        session()->put('rka.budget.page-size.'.auth()->id(),$size);
     }
 
     public function changePage(int $delta): void
     {
         abort_if($this->monthlyEditId || $this->authorOpen || $this->batchSnapshots,422);
-        $last = max(1,(int)ceil($this->query($this->cycle())->count()/self::PAGE_SIZE));
+        $last = max(1,(int)ceil($this->query($this->cycle())->count()/$this->budgetPageSize));
         $this->budgetPage = min($last,max(1,$this->budgetPage+max(-1,min(1,$delta))));
         $this->cancelMonthly();
         $this->cancelBatch();
@@ -657,7 +678,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
         if (!$finance && !$data['units']->where('active',true)->count()) return $data;
         $query=$this->query($cycle);
         $data['totalRows']=$query->count();
-        $data['lastPage']=max(1,(int)ceil($data['totalRows']/self::PAGE_SIZE));
+        $data['lastPage']=max(1,(int)ceil($data['totalRows']/$this->budgetPageSize));
         // Subtotals are across the entire filtered selection, never just a page.
         if ($this->budgetView==='summary') {
             foreach ($query->cursor() as $line) {
