@@ -38,7 +38,7 @@
         @if(!$cycleCurrent)
             <div class="rounded-xl border p-5 text-sm">Buat organisasi dan siklus anggaran terlebih dahulu melalui Workspace RKA.</div>
         @else
-            <div wire:loading.attr="inert" wire:target="selectOrganization,selectCycle,unitFilter,selectBudgetCategory,toggleBudgetColumn,changePage">
+            <div wire:loading.attr="inert" wire:target="selectOrganization,selectCycle,unitFilter,selectBudgetCategory,toggleBudgetColumn,changePage,budgetDraftSearch,statusFilter,beginSheet,beginBatch,duplicateSheetGroup">
                 <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 space-y-4">
                     @if($isFinance)
                         <div class="flex flex-wrap items-center gap-2">
@@ -63,6 +63,9 @@
                             @endif
                             @if(!$reviewMode && $canWrite && ($isFinance || $units->where('active',true)->isNotEmpty()))
                                 <x-filament::button type="button" icon="heroicon-o-plus" wire:click="openAuthor" :disabled="$monthlyEditId!==null || $authorOpen || (bool)$batchSnapshots">Tambah rincian</x-filament::button>
+                                @if($budgetView==='monthly' && !$batchSnapshots && !$monthlyEditId && !$authorOpen)
+                                    <x-filament::button type="button" icon="heroicon-o-table-cells" wire:click="beginSheet">Mode spreadsheet</x-filament::button>
+                                @endif
                                 @if($budgetView==='monthly' && !$batchSnapshots && !$monthlyEditId && !$authorOpen && $lines->where('status','draft')->count())
                                     <x-filament::button type="button" color="gray" icon="heroicon-o-pencil-square" wire:click="beginBatch">Edit beberapa baris</x-filament::button>
                                 @endif

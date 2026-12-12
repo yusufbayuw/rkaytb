@@ -278,6 +278,83 @@ class RkaUnifiedBudgetTest extends TestCase
             ->assertDontSee('Edit beberapa baris')->set('batchSelected',[$first->id])->call('beginBatch')->assertHasErrors('cycle');
     }
 
+    public function test_spreadsheet_edit_page_add_and_save_atomically_with_locked_scope(): void
+    {
+        extract($this->fixture());
+        $one=$this->line($cycle,$maker,$a,['lineName'=>'First']);
+        $two=$this->line($cycle,$maker,$a,['lineName'=>'Approved']);
+        app(FinancialApprovalService::class)->approveBudget($two,$finance->id);
+        $private=$this->line($cycle,$finance,$b,['lineName'=>'Private']);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)->call('beginSheet')
+            ->assertHasNoErrors()->assertSet('sheetMode',true)->assertSet('batchIds',[$one->id])
+            ->assertSee('Mode spreadsheet')->assertSee('Tambah baris')
+            ->set('batchRows.'.$one->id.'.fields.lineSubgroup','IT / Lab')
+            ->call('appendSheetRow',(string)$one->id)->assertHasNoErrors()
+            ->assertSet('batchRows.new-1.fields.lineSubgroup','IT / Lab')
+            ->assertSet('batchSnapshots.new-1.unit',$a->id)
+            ->assertSet('batchSnapshots.new-1.category','COST')
+            ->set('batchRows.'.$one->id.'.fields.lineName','Edited')
+            ->call('saveBatch')->assertHasErrors('batch');
+        $this->assertSame('First',$one->fresh()->name);
+        $this->assertSame(3,BudgetLine::count());
+        $page->set('batchRows.new-1.fields.lineName','New spreadsheet line')
+            ->set('batchRows.new-1.fields.lineAccountCode','000123')
+            ->set('batchRows.new-1.months.2037-01','15.50')
+            ->set('batchRows.new-1.months.2037-02','20')
+            ->set('batchRows.new-1.fields.lineUnitId',$b->id)
+            ->set('batchRows.new-1.fields.lineCategory','CAPEX')
+            ->call('saveBatch')->assertHasNoErrors()->assertSet('sheetMode',false);
+        $new=BudgetLine::where('name','New spreadsheet line')->sole();
+        $this->assertSame('35.50',$new->amount);
+        $this->assertSame('000123',$new->account_code);
+        $this->assertSame('COST',$new->category);
+        $this->assertSame($a->id,$new->unit_id);
+        $this->assertSame('draft',$new->status);
+        $this->assertSame('IT / Lab',$new->metadata['budget_detail']['subgroup']);
+        $this->assertSame('Edited',$one->fresh()->name);
+        $this->assertSame(['2037-03'],$one->fresh()->metadata['activity_months']);
+        $this->assertSame('approved',$two->fresh()->status);
+        $this->assertSame('Private',$private->fresh()->name);
+        $page->call('beginSheet')->call('appendSheetRow',(string)$one->id)
+            ->call('discardSheetRow','new-1')->assertSet('batchIds',[$one->id,$new->id]);
+        $page->call('cancelBatch')->assertSet('sheetMode',false);
+        $this->assertSame(4,BudgetLine::count());
+        $page->call('selectBudgetCategory','CAPEX')->call('beginSheet')
+            ->assertSet('batchIds',['new-1'])->assertSet('batchSnapshots.new-1.category','CAPEX')
+            ->call('discardSheetRow','new-1')->assertSet('sheetMode',false);
+        $page->call('beginSheet')->set('batchRows.new-1.fields.lineName','Blocked')
+            ->set('batchRows.new-1.fields.lineAmount','10');
+        $cycle->update(['status'=>'closed']);
+        $page->call('saveBatch')->assertHasErrors('batch');
+        $this->assertSame(4,BudgetLine::count());
+    }
+
+    public function test_duplicate_complete_group_only_prepares_new_drafts_and_preserves_activity(): void
+    {
+        extract($this->fixture());
+        $one=$this->line($cycle,$maker,$a,['lineName'=>'Internet','lineSubgroup'=>'IT / Lab']);
+        $two=$this->line($cycle,$maker,$a,['lineName'=>'Printer','lineSubgroup'=>'IT / Lab / Printer']);
+        $outside=$this->line($cycle,$maker,$a,['lineName'=>'Other','lineSubgroup'=>'Office']);
+        $private=$this->line($cycle,$finance,$b,['lineName'=>'Private','lineSubgroup'=>'IT / Lab']);
+        app(FinancialApprovalService::class)->approveBudget($two,$finance->id);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->set('budgetDraftSearch','Internet')->call('duplicateSheetGroup',$one->id,2)
+            ->assertHasNoErrors()->assertSet('sheetMode',true)
+            ->assertSet('batchIds',['new-1','new-2'])
+            ->assertSet('batchRows.new-1.fields.lineSubgroup','IT (Salinan) / Lab')
+            ->assertSet('batchRows.new-2.fields.lineSubgroup','IT (Salinan) / Lab / Printer');
+        $this->assertSame(4,BudgetLine::count());
+        $page->call('saveBatch')->assertHasNoErrors();
+        $this->assertSame(6,BudgetLine::count());
+        $copies=BudgetLine::where('id','>',$private->id)->get();
+        $this->assertTrue($copies->every(fn($line)=>$line->status==='draft' && $line->unit_id===$a->id && $line->created_by===$maker->id));
+        $this->assertSame(['2037-03'],$copies->first()->metadata['activity_months']);
+        $this->assertSame('approved',$two->fresh()->status);
+        $this->assertSame('IT / Lab',$one->fresh()->metadata['budget_detail']['subgroup']);
+        $page->call('duplicateSheetGroup',$one->id,2)->assertSet('batchRows.new-1.fields.lineSubgroup','IT (Salinan 2) / Lab')->call('cancelBatch');
+        $this->assertSame(6,BudgetLine::count());
+    }
+
     public function test_review_mode_is_finance_only_and_lists_independent_drafts(): void
     {
         extract($this->fixture());

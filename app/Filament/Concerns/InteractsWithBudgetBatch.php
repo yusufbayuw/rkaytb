@@ -2,8 +2,8 @@
 
 namespace App\Filament\Concerns;
 
-use App\Models\RkaPlatform\BudgetLine;
-use App\Services\RkaPlatform\{BudgetDetail,BudgetDraftService,BudgetPeriodPlan,BudgetTableTotals};
+use App\Models\RkaPlatform\{BudgetLine,Cycle};
+use App\Services\RkaPlatform\{BudgetActivityPlan,BudgetDetail,BudgetDraftService,BudgetPeriodPlan,BudgetTableTotals};
 use App\Support\RkaDecimal;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\{DB,Validator};
@@ -20,42 +20,195 @@ trait InteractsWithBudgetBatch
     public array $batchSnapshots=[];
     public array $batchRows=[];
     public string $batchPaste='';
+    #[Locked]
+    public bool $sheetMode=false;
+    #[Locked]
+    public int $sheetSequence=0;
+    private const SHEET_LIMIT=50;
 
-    public function beginBatch(): void
+    private function assertCanOpenSheet(): void
     {
         abort_unless($this->budgetView==='monthly' && !$this->monthlyEditId && !$this->authorOpen
             && !$this->batchSnapshots && !$this->reviewMode,422);
-        $selected=Validator::make(['selected'=>$this->batchSelected],[
-            'selected'=>'required|array|min:1|max:20','selected.*'=>'required|integer|distinct|min:1',
-        ])->validate()['selected'];
-        $selected=array_map('intval',$selected);
-        $cycle=$this->cycle();
+    }
+
+    private function visibleSheetLines(Cycle $cycle)
+    {
         $last=max(1,(int)ceil($this->query($cycle)->count()/self::PAGE_SIZE));
-        $visible=collect(BudgetTableTotals::displayRows($this->pageLines($cycle,$last)))
-            ->where('type','line')->pluck('reference')->filter(fn($line)=>in_array($line->id,$selected,true));
-        abort_unless($visible->count()===count($selected),404);
+        return collect(BudgetTableTotals::displayRows($this->pageLines($cycle,$last)))
+            ->where('type','line')->pluck('reference');
+    }
+
+    private function sheetSnapshot(BudgetLine $line): array
+    {
+        $d=BudgetDetail::effective($line->metadata,$line->amount);
+        return ['hash'=>BudgetDraftService::fingerprint($line),'name'=>$line->name,'unit'=>$line->unit_id,
+            'category'=>$line->category,'group'=>$d['group'],'subgroup'=>$d['subgroup']];
+    }
+
+    private function sheetRow(Cycle $cycle,BudgetLine $line): array
+    {
+        $plan=BudgetPeriodPlan::read($cycle,$line->period_amounts,$line->amount);
+        if ($plan===null && BudgetPeriodPlan::hasSchedule($line->period_amounts)) {
+            throw ValidationException::withMessages(['batchSelected'=>'Rencana lama pada '.$line->name.' tidak valid. Koreksi rincian tersebut terlebih dahulu.']);
+        }
+        $d=BudgetDetail::effective($line->metadata,$line->amount);
+        return ['fields'=>[
+            'lineName'=>$line->name,'lineAccountCode'=>$line->account_code??'',
+            'lineGroup'=>$d['group'],'lineSubgroup'=>$d['subgroup'],'lineMeasure'=>$d['measure'],
+            'lineCalculationMode'=>$d['quantity']!==''?'quantity_price':'manual','lineQuantity'=>$d['quantity'],
+            'lineUnitPrice'=>$d['unit_price'],'lineAmount'=>$line->amount,
+        ],'months'=>$plan??array_fill_keys(array_keys(BudgetPeriodPlan::months($cycle)),'')];
+    }
+
+    private function loadExistingSheet(Cycle $cycle,iterable $lines): void
+    {
         $ids=[]; $snapshots=[]; $rows=[];
-        foreach ($visible as $line) {
+        foreach ($lines as $line) {
             $line=app(BudgetDraftService::class)->editable($cycle,(int)auth()->id(),$line->id);
-            $plan=BudgetPeriodPlan::read($cycle,$line->period_amounts,$line->amount);
-            if ($plan===null && BudgetPeriodPlan::hasSchedule($line->period_amounts)) {
-                throw ValidationException::withMessages(['batchSelected'=>'Rencana lama pada '.$line->name.' tidak valid. Koreksi rincian tersebut terlebih dahulu.']);
-            }
-            $d=BudgetDetail::effective($line->metadata,$line->amount);
             $ids[]=$line->id;
-            $snapshots[$line->id]=['hash'=>BudgetDraftService::fingerprint($line),'name'=>$line->name,'unit'=>$line->unit_id,'category'=>$line->category,'group'=>$d['group'],'subgroup'=>$d['subgroup']];
-            $rows[$line->id]=['fields'=>[
-                'lineName'=>$line->name,'lineAccountCode'=>$line->account_code??'',
-                'lineGroup'=>$d['group'],'lineSubgroup'=>$d['subgroup'],'lineMeasure'=>$d['measure'],
-                'lineCalculationMode'=>$d['quantity']!==''?'quantity_price':'manual','lineQuantity'=>$d['quantity'],
-                'lineUnitPrice'=>$d['unit_price'],'lineAmount'=>$line->amount,
-            ],'months'=>$plan??array_fill_keys(array_keys(BudgetPeriodPlan::months($cycle)),'')];
+            $snapshots[$line->id]=$this->sheetSnapshot($line);
+            $rows[$line->id]=$this->sheetRow($cycle,$line);
         }
         $this->batchIds=$ids;
         $this->batchSnapshots=$snapshots;
         $this->batchRows=$rows;
         $this->batchPaste='';
         $this->resetValidation();
+    }
+
+    public function beginSheet(): void
+    {
+        $this->assertCanOpenSheet();
+        $cycle=$this->cycle();
+        $lines=$this->visibleSheetLines($cycle)->where('status','draft');
+        if ($lines->isEmpty()) {
+            $scope=$this->newSheetScope();
+            $this->sheetMode=true;
+            $this->appendNewSheetRow($scope);
+            return;
+        }
+        $this->loadExistingSheet($cycle,$lines);
+        $this->sheetMode=true;
+    }
+
+    private function newSheetScope(?string $reference=null): array
+    {
+        $cycle=$this->cycle();
+        $member=$this->membership();
+        if ($reference!==null) {
+            abort_unless(isset($this->batchSnapshots[$reference]),404);
+            $source=$this->batchSnapshots[$reference];
+            $unit=$source['unit'];
+            $category=$source['category'];
+            $fields=Validator::make($this->batchRows[$reference]['fields'],[
+                'lineGroup'=>'nullable|string|max:120','lineSubgroup'=>'nullable|string|max:120',
+            ])->validate();
+            $group=trim($fields['lineGroup']??'');
+            $subgroup=trim($fields['lineSubgroup']??'');
+        } else {
+            if ($this->isFinance($member) && !ctype_digit($this->unitFilter) && $this->unitFilter!=='unassigned') {
+                throw ValidationException::withMessages(['batch'=>'Pilih satu unit sebelum menambah baris, atau tambah dari baris yang sudah ada.']);
+            }
+            $unit=$this->isFinance($member)?(ctype_digit($this->unitFilter)?(int)$this->unitFilter:null):(int)$member->unit_id;
+            $category=$this->categoryFilter;
+            $group=$subgroup='';
+        }
+        $scope=app(BudgetDraftService::class)->scope($cycle,(int)auth()->id(),$unit);
+        if ($category==='' || !in_array($category,$this->categoryOptions($cycle),true)
+            || ($scope['restricted'] && !in_array($category,$scope['categories'],true))) {
+            throw ValidationException::withMessages(['batch'=>'Pilih kategori anggaran yang valid sebelum menambah baris.']);
+        }
+        return compact('unit','category','group','subgroup');
+    }
+
+    private function appendNewSheetRow(array $scope,?array $row=null,array $activity=[]): void
+    {
+        abort_if(count($this->batchIds)>=self::SHEET_LIMIT,422);
+        $id='new-'.(++$this->sheetSequence);
+        $this->batchIds[]=$id;
+        $this->batchSnapshots[$id]=$scope+['hash'=>null,'name'=>'','activity'=>$activity];
+        $this->batchRows[$id]=$row??['fields'=>[
+            'lineName'=>'','lineAccountCode'=>'','lineGroup'=>$scope['group'],'lineSubgroup'=>$scope['subgroup'],
+            'lineCalculationMode'=>'manual','lineMeasure'=>'','lineQuantity'=>'','lineUnitPrice'=>'','lineAmount'=>'',
+        ],'months'=>array_fill_keys(array_keys(BudgetPeriodPlan::months($this->cycle())),'')];
+    }
+
+    public function appendSheetRow(?string $reference=null): void
+    {
+        abort_unless($this->sheetMode && $this->batchSnapshots && !$this->reviewMode,403);
+        $this->resetValidation();
+        $this->appendNewSheetRow($this->newSheetScope($reference));
+    }
+
+    public function discardSheetRow(string $id): void
+    {
+        abort_unless($this->sheetMode && isset($this->batchSnapshots[$id]) && $this->batchSnapshots[$id]['hash']===null,403);
+        unset($this->batchRows[$id],$this->batchSnapshots[$id]);
+        $this->batchIds=array_values(array_filter($this->batchIds,fn($key)=>$key!==$id));
+        if (!$this->batchIds) $this->cancelBatch();
+        $this->resetValidation();
+    }
+
+    /** Copy the complete source subtree, independent of page/search/status filter. Preview only. */
+    public function duplicateSheetGroup(int $id,int $depth): void
+    {
+        $this->assertCanOpenSheet();
+        $cycle=$this->cycle();
+        $reference=$this->query($cycle)->findOrFail($id);
+        $path=BudgetDetail::path($reference->metadata);
+        abort_unless($depth>0 && $depth<=count($path),422);
+        $prefix=array_slice($path,0,$depth);
+        $scope=app(BudgetDraftService::class)->scope($cycle,(int)auth()->id(),$reference->unit_id);
+        if ($scope['restricted'] && !in_array($reference->category,$scope['categories'],true)) {
+            throw ValidationException::withMessages(['batch'=>'Kategori sumber tidak aktif.']);
+        }
+        $sources=[]; $siblings=[];
+        foreach (BudgetLine::where('organization_id',$cycle->organization_id)->where('cycle_id',$cycle->id)
+            ->where('unit_id',$reference->unit_id)->where('category',$reference->category)->lazyById(250) as $line) {
+            $p=BudgetDetail::path($line->metadata);
+            if (count($p)>=$depth && array_slice($p,0,$depth-1)===array_slice($prefix,0,$depth-1)) $siblings[$p[$depth-1]]=true;
+            if (array_slice($p,0,$depth)!==$prefix) continue;
+            $sources[]=$line;
+            if (count($sources)>self::SHEET_LIMIT) throw ValidationException::withMessages(['batch'=>'Kelompok melebihi 50 rincian. Gunakan ekspor/impor untuk kelompok yang lebih besar.']);
+        }
+        abort_unless($sources,404);
+        $label=end($prefix);
+        $copy=$label.' (Salinan)';
+        for ($i=2;isset($siblings[$copy]);$i++) $copy=$label.' (Salinan '.$i.')';
+        $copies=[];
+        foreach ($sources as $line) {
+            $row=$this->sheetRow($cycle,$line);
+            $p=BudgetDetail::path($line->metadata);
+            $p[$depth-1]=$copy;
+            $group=array_shift($p)??'';
+            $subgroup=implode(' / ',$p);
+            if (mb_strlen($group)>120 || mb_strlen($subgroup)>120) throw ValidationException::withMessages(['batch'=>'Nama jalur salinan terlalu panjang. Pendekkan nama kelompok terlebih dahulu.']);
+            $row['fields']['lineGroup']=$group;
+            $row['fields']['lineSubgroup']=$subgroup;
+            $raw=$line->metadata[BudgetActivityPlan::KEY]??null;
+            $activity=BudgetActivityPlan::read($cycle,$raw);
+            if ($raw!==null && $activity===null) throw ValidationException::withMessages(['batch'=>'Jadwal kegiatan sumber tidak valid.']);
+            $copies[]=[['unit'=>$line->unit_id,'category'=>$line->category,'group'=>$group,'subgroup'=>$subgroup],$row,$activity??[]];
+        }
+        $this->sheetMode=true;
+        $this->batchSelected=[];
+        foreach ($copies as [$target,$row,$activity]) $this->appendNewSheetRow($target,$row,$activity);
+        $this->resetValidation();
+    }
+
+
+    public function beginBatch(): void
+    {
+        $this->assertCanOpenSheet();
+        $selected=Validator::make(['selected'=>$this->batchSelected],[
+            'selected'=>'required|array|min:1|max:20','selected.*'=>'required|integer|distinct|min:1',
+        ])->validate()['selected'];
+        $selected=array_map('intval',$selected);
+        $cycle=$this->cycle();
+        $visible=$this->visibleSheetLines($cycle)->filter(fn($line)=>in_array($line->id,$selected,true));
+        abort_unless($visible->count()===count($selected),404);
+        $this->loadExistingSheet($cycle,$visible);
     }
 
     public function applyBatchPaste(): void
@@ -103,7 +256,8 @@ trait InteractsWithBudgetBatch
                 $row=Validator::make(['row'=>$this->batchRows[$id]],[
                     'row'=>'required|array','row.fields'=>'required|array','row.months'=>'present|array|max:24',
                 ])->validate()['row'];
-                $fields=array_replace($row['fields'],['lineGroup'=>$this->batchSnapshots[$id]['group'],
+                $fields=$row['fields'];
+                if (!$this->sheetMode) $fields=array_replace($fields,['lineGroup'=>$this->batchSnapshots[$id]['group'],
                     'lineSubgroup'=>$this->batchSnapshots[$id]['subgroup']]);
                 $inputs[$id]=$this->inlineInput($fields,$row['months']);
             } catch (ValidationException $e) {
@@ -113,13 +267,24 @@ trait InteractsWithBudgetBatch
         // One transaction covers every row, including its existing maker-history audit.
         // Keep lock acquisition order deterministic; the existing service locks the cycle.
         DB::transaction(function () use ($cycle,$inputs,$ids) {
-            $ordered=$ids;
+            $ordered=array_values(array_filter($ids,fn($id)=>$this->batchSnapshots[$id]['hash']!==null));
             sort($ordered,SORT_NUMERIC);
+            $ordered=array_merge($ordered,array_values(array_filter($ids,fn($id)=>$this->batchSnapshots[$id]['hash']===null)));
             foreach ($ordered as $id) {
                 try {
-                    $line=$this->query($cycle)->findOrFail($id);
-                    app(BudgetDraftService::class)->update($cycle,(int)auth()->id(),$id,
-                        $this->batchSnapshots[$id]['hash'],$inputs[$id]+['lineCategory'=>$line->category]);
+                    $snapshot=$this->batchSnapshots[$id];
+                    $service=app(BudgetDraftService::class);
+                    if ($snapshot['hash']===null) {
+                        abort_unless($this->sheetMode,403);
+                        $input=$inputs[$id]+['lineUnitId'=>$snapshot['unit'],'lineCategory'=>$snapshot['category']];
+                        if ($snapshot['activity']??[]) {
+                            $input+=['lineActivityMode'=>'explicit','lineActivityMonths'=>$snapshot['activity']];
+                        }
+                        $service->create($cycle,(int)auth()->id(),$input);
+                    } else {
+                        $line=$this->query($cycle)->findOrFail($id);
+                        $service->update($cycle,(int)auth()->id(),$id,$snapshot['hash'],$inputs[$id]+['lineCategory'=>$line->category]);
+                    }
                 } catch (ValidationException $e) {
                     throw ValidationException::withMessages(['batch'=>'Baris '.(array_search($id,$ids,true)+1).' — '.collect($e->errors())->flatten()->first()]);
                 }
@@ -133,7 +298,7 @@ trait InteractsWithBudgetBatch
 
     public function cancelBatch(): void
     {
-        $this->reset('batchSelected','batchIds','batchSnapshots','batchRows','batchPaste');
+        $this->reset('batchSelected','batchIds','batchSnapshots','batchRows','batchPaste','sheetMode','sheetSequence');
         $this->resetValidation();
     }
 }

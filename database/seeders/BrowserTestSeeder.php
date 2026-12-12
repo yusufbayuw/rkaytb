@@ -284,6 +284,19 @@ class BrowserTestSeeder extends Seeder
                 'lineCalculationMode'=>'manual','lineAmount'=>'5.00',
             ]);
         }
+        foreach (['desktop-0','desktop-1','mobile-0','mobile-1'] as $i=>$fixture) {
+            $year=2060+$i;
+            $sheet=Cycle::create(['organization_id'=>$gridOrg->id,'name'=>'Spreadsheet '.$fixture,'year'=>$year,
+                'starts_on'=>$year.'-01-01','ends_on'=>$year.'-12-31','settings'=>['budget_profile'=>[
+                    'income_categories'=>['REV'],'expense_categories'=>['COST','CAPEX'],'investment_categories'=>['CAPEX']]]]);
+            foreach (['Sheet Internet','Sheet ATK'] as $name) {
+                app(\App\Services\RkaPlatform\BudgetDraftService::class)->create($sheet,$gridMaker->id,[
+                    'lineUnitId'=>$gridUnit->id,'lineName'=>$name,'lineCategory'=>'COST','lineGroup'=>'Sheet Operasional',
+                    'lineSubgroup'=>'IT','lineAccountCode'=>'0042','lineCalculationMode'=>'manual','lineAmount'=>'30.00',
+                    'linePeriods'=>[$year.'-01'=>'10',$year.'-02'=>'20'],
+                ]);
+            }
+        }
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $routes = [];
         foreach (\Filament\Facades\Filament::getPanel('admin')->getResources() as $resource) {

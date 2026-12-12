@@ -3,7 +3,7 @@
     $showMonths=in_array('months',$budgetColumns,true) || $monthlyEditId!==null;
     $displayRows=\App\Services\RkaPlatform\BudgetTableTotals::displayRows($lines);
 @endphp
-<div class="overflow-auto max-w-full rounded-lg border dark:border-gray-700" style="max-height:65vh" tabindex="0" aria-label="Tabel anggaran dapat digeser">
+<div x-data="{folded:{},visible(keys){return !keys.some(k=>this.folded[k]);},toggle(key){this.folded[key]=!this.folded[key];}}" class="overflow-auto max-w-full rounded-lg border dark:border-gray-700" style="max-height:65vh" tabindex="0" aria-label="Tabel anggaran dapat digeser">
     <table class="w-full text-sm whitespace-nowrap" aria-label="Tabel anggaran bulanan">
         <thead class="sticky top-0 z-20 bg-gray-100 dark:bg-gray-800">
             <tr>
@@ -24,12 +24,15 @@
                     $line=$displayRow['reference'];
                     $path=$displayRow['path'];
                     $depth=count($path);
+                    $rowKeys=array_map(fn($key)=>hash('sha256',$key),\App\Services\RkaPlatform\BudgetTableTotals::keys($line));
+                    $groupKey=$rowKeys[$depth];
+                    $ancestors=array_slice($rowKeys,0,$displayRow['type']==='group'?$depth:$depth+1);
                 @endphp
                 @if($displayRow['type']==='group')
                     @include('filament.pages.partials.rka-budget-subtotal-row',[
                         'level'=>$depth===0?'category':'group',
                         'heading'=>$depth?end($path):($unitNames[$line->unit_id]??'Tanpa unit').' · '.$line->category,
-                        'reference'=>$line,'depth'=>$depth,
+                        'reference'=>$line,'depth'=>$depth,'groupKey'=>$groupKey,'ancestors'=>$ancestors,
                         'subtotal'=>$groupTotals[\App\Services\RkaPlatform\BudgetTableTotals::key($line,$path)]
                     ])
                 @else
@@ -41,7 +44,7 @@
                                 $quantityMode=($inlineFields['lineCalculationMode']??'')==='quantity_price';
                                 $hasPlan=$editingRow && collect($monthlyAmounts)->contains(fn($v)=>$v!==null && $v!=='');
                             @endphp
-                            <tr wire:key="budget-grid-line-{{ $line->id }}" class="border-b dark:border-gray-700 {{ $editing?'bg-primary-50/50 dark:bg-gray-800':'' }}">
+                            <tr x-show="visible(@js($ancestors))" wire:key="budget-grid-line-{{ $line->id }}" class="border-b dark:border-gray-700 {{ $editing?'bg-primary-50/50 dark:bg-gray-800':'' }}">
                                 <td class="sticky left-0 z-10 bg-white dark:bg-gray-900 p-2 whitespace-normal align-top" style="min-width:220px;max-width:250px;padding-inline-start:{{ min(64,16+8*$depth) }}px">
                                     @if($editingRow)
                                         <div class="space-y-2">
