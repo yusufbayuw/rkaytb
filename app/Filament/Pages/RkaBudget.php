@@ -14,7 +14,7 @@ use Livewire\WithFileUploads;
 
 class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
 {
-    use WithFileUploads, InteractsWithBudgetDrafts, \Filament\Tables\Concerns\InteractsWithTable;
+    use WithFileUploads, InteractsWithBudgetDrafts, \App\Filament\Concerns\InteractsWithBudgetBatch, \Filament\Tables\Concerns\InteractsWithTable;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-table-cells';
     protected static ?string $navigationLabel = 'Anggaran';
@@ -48,6 +48,13 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     public string $monthlyFingerprint = '';
     public array $monthlyAmounts = [];
     public string $pasteMonths = '';
+    #[Locked]
+    public bool $inlineRow = false;
+    public array $inlineFields = [];
+    #[Locked]
+    public array $budgetColumns = ['basis','months'];
+    #[Locked]
+    public bool $reviewMode=false;
 
     private static function eligibleMemberships()
     {
@@ -64,6 +71,8 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     {
         $stored = session()->get('rka.budget.view.'.auth()->id(),'monthly');
         $this->budgetView = in_array($stored,self::VIEWS,true)?$stored:'monthly';
+        $columns=session()->get('rka.budget.columns.'.auth()->id(),['basis','months']);
+        $this->budgetColumns=is_array($columns)?array_values(array_intersect(['basis','months'],$columns)):['basis','months'];
         $memberships=self::eligibleMemberships()->sortBy('organization_id');
         $context=session()->get('rka.budget.context.'.auth()->id(),[]);
         $requested=request()->integer('organization') ?: (int)($context['organization']??0);
@@ -74,6 +83,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
         if ($cycle && Cycle::where('organization_id',$membership->organization_id)->whereKey($cycle)->exists()) {
             $this->selectCycle($cycle);
         }
+        if (request()->boolean('review') && $this->cycleId && $this->isFinance($this->membership())) $this->setReviewMode(true);
     }
 
     private function access(): TenantAccess { return app(TenantAccess::class); }
@@ -110,6 +120,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
         $this->cycleId = Cycle::where('organization_id',$id)->orderByDesc('year')->value('id');
         $this->unitFilter = 'all';
         $this->clearContext();
+        $this->restoreScope();
         $this->rememberContext();
     }
 
@@ -119,6 +130,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
         Cycle::where('organization_id',$this->organizationId)->findOrFail($id);
         $this->cycleId = $id;
         $this->clearContext();
+        $this->restoreScope();
         $this->rememberContext();
     }
 
@@ -131,7 +143,8 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     {
         $this->cancelBudgetDraftEdit();
         $this->cancelMonthly();
-        $this->reset('budgetFile','budgetImportPreview','budgetImportUnitId','detailInspection','detailMapping','acceptDetailMixed','budgetImportFormat','budgetDraftSearch','categoryFilter','statusFilter','budgetPage','authorOpen','authorMode');
+        $this->cancelBatch();
+        $this->reset('reviewMode','budgetFile','budgetImportPreview','budgetImportUnitId','detailInspection','detailMapping','acceptDetailMixed','budgetImportFormat','budgetDraftSearch','categoryFilter','statusFilter','budgetPage','authorOpen','authorMode');
         $this->resetValidation();
         $this->resetDetailTable();
     }
@@ -139,19 +152,104 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     public function setBudgetView(string $view): void
     {
         abort_unless(in_array($view,self::VIEWS,true),422);
+        abort_if($this->monthlyEditId || $this->authorOpen || $this->batchSnapshots,422);
+        if ($this->reviewMode) $this->reset('reviewMode','statusFilter');
+        $this->batchSelected=[];
         $this->budgetView = $view;
         session()->put('rka.budget.view.'.auth()->id(),$view);
         $this->cancelMonthly();
         $this->resetDetailTable();
     }
 
+    public function setReviewMode(bool $review): void
+    {
+        abort_unless($this->isFinance($this->membership()) && $this->cycleId,403);
+        abort_if($this->authorOpen || $this->monthlyEditId || $this->batchSnapshots,422);
+        $this->batchSelected=[];
+        $this->reviewMode=$review;
+        $this->statusFilter=$review?'draft':'';
+        $stored=session()->get('rka.budget.view.'.auth()->id(),'monthly');
+        $this->budgetView=$review?'detail':(in_array($stored,self::VIEWS,true)?$stored:'monthly');
+        $this->budgetPage=1;
+        $this->resetDetailTable();
+    }
+
+    private function scopePreferenceKey(): string
+    {
+        return 'rka.budget.scope.'.auth()->id().'.'.$this->organizationId.'.'.$this->cycleId;
+    }
+
+    private function restoreScope(): void
+    {
+        if (!$this->cycleId) return;
+        $stored=session()->get($this->scopePreferenceKey(),[]);
+        $member=$this->membership();
+        $unit=(string)($stored['unit']??'all');
+        if ($this->isFinance($member) && (in_array($unit,['all','unassigned'],true) ||
+            ctype_digit($unit) && Unit::where('organization_id',$this->organizationId)->whereKey((int)$unit)->exists())) {
+            $this->unitFilter=$unit;
+        } else {
+            $this->unitFilter='all';
+        }
+        $category=(string)($stored['category']??'');
+        if ($category!=='' && in_array($category,$this->categoryOptions($this->cycle()),true)) $this->categoryFilter=$category;
+    }
+
+    private function rememberScope(): void
+    {
+        if ($this->cycleId) session()->put($this->scopePreferenceKey(),['unit'=>$this->unitFilter,'category'=>$this->categoryFilter]);
+    }
+
+    private function categoryOptions(Cycle $cycle): array
+    {
+        $profile=BudgetSummaryService::profileFor($cycle)??[];
+        $codes=array_merge($profile['income_categories']??[],$profile['expense_categories']??[]);
+        $member=$this->membership();
+        if (!$this->isFinance($member) && !Unit::where('organization_id',$cycle->organization_id)
+            ->whereKey($member->unit_id??0)->where('active',true)->exists()) return array_values(array_unique($codes));
+        return array_values(array_unique(array_merge($codes,$this->query($cycle,false,false)->distinct()->orderBy('category')->pluck('category')->all())));
+    }
+
+    public function selectBudgetCategory(string $category): void
+    {
+        abort_if($this->monthlyEditId || $this->authorOpen || $this->batchSnapshots,422);
+        abort_unless($category==='' || in_array($category,$this->categoryOptions($this->cycle()),true),422);
+        $this->categoryFilter=$category;
+        $this->updatedCategoryFilter();
+    }
+
+    public function toggleBudgetColumn(string $column): void
+    {
+        abort_if($this->monthlyEditId || $this->authorOpen || $this->batchSnapshots,422);
+        abort_unless(in_array($column,['basis','months'],true),422);
+        $this->budgetColumns=in_array($column,$this->budgetColumns,true)
+            ?array_values(array_diff($this->budgetColumns,[$column]))
+            :array_values(array_unique([...$this->budgetColumns,$column]));
+        session()->put('rka.budget.columns.'.auth()->id(),$this->budgetColumns);
+    }
+
     public function updatedUnitFilter(): void
     {
+        // Preserve the category when working through different units; never retain
+        // an invalid scope or a half-edited row.
+        $category=$this->categoryFilter;
+        $review=$this->reviewMode;
         $this->clearContext();
+        if ($review && $this->cycleId && $this->isFinance($this->membership())) $this->setReviewMode(true);
+        if ($this->cycleId && in_array($category,$this->categoryOptions($this->cycle()),true)) $this->categoryFilter=$category;
+        $this->rememberScope();
     }
-    public function updatedCategoryFilter(): void { $this->budgetPage=1; $this->cancelMonthly(); $this->resetDetailTable(); }
-    public function updatedStatusFilter(): void { $this->budgetPage=1; $this->cancelMonthly(); $this->resetDetailTable(); }
-    public function updatedBudgetDraftSearch(): void { $this->budgetPage=1; $this->cancelMonthly(); $this->resetDetailTable(); }
+
+    public function updatedCategoryFilter(): void
+    {
+        $this->budgetPage=1;
+        $this->cancelMonthly();
+        $this->cancelBatch();
+        $this->resetDetailTable();
+        $this->rememberScope();
+    }
+    public function updatedStatusFilter(): void { $this->budgetPage=1; $this->cancelMonthly(); $this->cancelBatch(); $this->resetDetailTable(); }
+    public function updatedBudgetDraftSearch(): void { $this->budgetPage=1; $this->cancelMonthly(); $this->cancelBatch(); $this->resetDetailTable(); }
 
     private array $detailUnitNames = [];
 
@@ -201,10 +299,10 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
             ])->defaultSort('id')->striped()->paginationPageOptions([10,25,50])->emptyStateHeading('Belum ada anggaran sesuai filter')
             ->recordActions([
                 \Filament\Actions\Action::make('editDraft')->label('Koreksi rincian')->icon('heroicon-o-pencil-square')
-                    ->visible(fn(BudgetLine $record)=>$this->canWriteDetail() && $record->status==='draft')
+                    ->visible(fn(BudgetLine $record)=>!$this->reviewMode && $this->canWriteDetail() && $record->status==='draft')
                     ->action(fn(BudgetLine $record)=>$this->editLine($record->id)),
                 \Filament\Actions\Action::make('duplicateDraft')->label('Duplikat')->icon('heroicon-o-document-duplicate')
-                    ->visible(fn()=>$this->canWriteDetail())->action(fn(BudgetLine $record)=>$this->duplicateLine($record->id)),
+                    ->visible(fn()=>!$this->reviewMode && $this->canWriteDetail())->action(fn(BudgetLine $record)=>$this->duplicateLine($record->id)),
                 \Filament\Actions\Action::make('approveDraft')->label('Setujui')->icon('heroicon-o-check-circle')->color('success')
                     ->visible(fn(BudgetLine $record)=>$this->canWriteDetail() && $this->isFinance($this->membership()) && $record->status==='draft' && !$record->isMaker((int)auth()->id()))
                     ->requiresConfirmation()->modalDescription('Setujui versi anggaran yang sedang ditinjau?')
@@ -224,7 +322,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
         $this->detailUnitNames=[];
     }
 
-    private function query(Cycle $cycle)
+    private function query(Cycle $cycle,bool $applyCategory=true,bool $applyOther=true)
     {
         $member = $this->membership();
         $query = BudgetLine::where('organization_id',$cycle->organization_id)->where('cycle_id',$cycle->id);
@@ -239,17 +337,32 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
                 ->whereKey((int)$this->unitFilter)->exists(),403);
             $query->where('unit_id',(int)$this->unitFilter);
         }
-        if ($this->categoryFilter!=='') $query->where('category',mb_substr($this->categoryFilter,0,80));
-        if (in_array($this->statusFilter,['draft','approved'],true)) $query->where('status',$this->statusFilter);
-        $this->filterBudgetDraftList($query);
+        if ($applyCategory && $this->categoryFilter!=='') $query->where('category',mb_substr($this->categoryFilter,0,80));
+        if ($applyOther) {
+            if ($this->reviewMode) {
+                abort_unless($this->isFinance($member),403);
+                $query->where('status','draft')->independentOf((int)auth()->id());
+            }
+            if (!$this->reviewMode && in_array($this->statusFilter,['draft','approved'],true)) $query->where('status',$this->statusFilter);
+            $this->filterBudgetDraftList($query);
+        }
         return $query;
+    }
+
+    private function pageLines(Cycle $cycle,int $lastPage)
+    {
+        return $this->query($cycle)->orderBy('unit_id')->orderBy('category')->orderBy('metadata->budget_detail->group')
+            ->orderBy('metadata->budget_detail->subgroup')->orderBy('id')
+            ->forPage(min($this->budgetPage,$lastPage),self::PAGE_SIZE)->get();
     }
 
     public function changePage(int $delta): void
     {
+        abort_if($this->monthlyEditId || $this->authorOpen || $this->batchSnapshots,422);
         $last = max(1,(int)ceil($this->query($this->cycle())->count()/self::PAGE_SIZE));
         $this->budgetPage = min($last,max(1,$this->budgetPage+max(-1,min(1,$delta))));
         $this->cancelMonthly();
+        $this->cancelBatch();
     }
 
     public function downloadBudgetExport(bool $detail=false)
@@ -289,6 +402,8 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
 
     public function openAuthor(): void
     {
+        abort_if($this->reviewMode || $this->batchSnapshots,422);
+        $this->batchSelected=[];
         $cycle=$this->cycle();
         $member=$this->membership();
         $unitId=$this->isFinance($member)?(ctype_digit($this->unitFilter)?(int)$this->unitFilter:null):(int)$member->unit_id;
@@ -296,13 +411,45 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
         $this->cancelBudgetDraftEdit();
         $this->cancelMonthly();
         $this->lineUnitId=$unitId;
+        $profile=BudgetSummaryService::profileFor($cycle)??[];
+        $categories=array_merge($profile['income_categories']??[],$profile['expense_categories']??[]);
+        $this->lineCategory=$this->categoryFilter!=='' && ($this->isFinance($member) || in_array($this->categoryFilter,$categories,true))
+            ?$this->categoryFilter:($categories[0]??'');
         $this->budgetImportUnitId=$unitId;
         $this->authorMode='draft';
         $this->authorOpen=true;
     }
 
+    public function addChild(int $id,bool $withinSubgroup=true): void
+    {
+        $line=$this->query($this->cycle())->findOrFail($id);
+        $depth=count(BudgetDetail::path($line->metadata));
+        $this->addChildAt($id,$withinSubgroup?$depth:min(1,$depth));
+    }
+
+    public function addChildAt(int $id,int $depth): void
+    {
+        abort_if($this->monthlyEditId || $this->authorOpen || $this->batchSnapshots || $this->reviewMode,422);
+        $cycle=$this->cycle();
+        $line=$this->query($cycle)->findOrFail($id);
+        $scope=app(BudgetDraftService::class)->scope($cycle,(int)auth()->id(),$line->unit_id===null?null:(int)$line->unit_id);
+        if ($scope['restricted'] && !in_array($line->category,$scope['categories'],true)) {
+            throw ValidationException::withMessages(['lineCategory'=>'Pilih kategori aktif sebelum menambah rincian.']);
+        }
+        $path=BudgetDetail::path($line->metadata);
+        abort_unless($depth>=0 && $depth<=count($path),422);
+        $path=array_slice($path,0,$depth);
+        $this->openAuthor();
+        $this->lineUnitId=$line->unit_id;
+        $this->lineCategory=$line->category;
+        $this->lineGroup=array_shift($path)??'';
+        $this->lineSubgroup=implode(' / ',$path);
+        $this->dispatch('rka-budget-draft-editing');
+    }
+
     public function editLine(int $id): void
     {
+        abort_if($this->reviewMode || $this->batchSnapshots,422);
         $this->query($this->cycle())->findOrFail($id);
         $this->cancelMonthly();
         $this->beginBudgetDraftEdit($id);
@@ -315,14 +462,91 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
         $cycle=$this->cycle();
         $this->query($cycle)->findOrFail($id);
         $line=app(BudgetDraftService::class)->editable($cycle,(int)auth()->id(),$id);
+        $this->startRowEdit($cycle,$line);
+    }
+
+    private function startRowEdit(Cycle $cycle,BudgetLine $line): void
+    {
+        abort_if($this->reviewMode || $this->batchSnapshots,422);
+        $this->batchSelected=[];
         $this->cancelBudgetDraftEdit();
         $this->closeAuthor();
-        $this->monthlyEditId=$id;
+        $this->cancelMonthly();
+        $this->monthlyEditId=$line->id;
         $this->monthlyFingerprint=BudgetDraftService::fingerprint($line);
         $this->monthlyAmounts=BudgetPeriodPlan::read($cycle,$line->period_amounts,$line->amount)
             ?? array_fill_keys(array_keys(BudgetPeriodPlan::months($cycle)),'');
         $this->pasteMonths='';
         $this->resetValidation();
+    }
+
+    public function beginInline(int $id): void
+    {
+        abort_unless($this->budgetView==='monthly',422);
+        $cycle=$this->cycle();
+        $this->query($cycle)->findOrFail($id);
+        $line=app(BudgetDraftService::class)->editable($cycle,(int)auth()->id(),$id);
+        if (BudgetPeriodPlan::hasSchedule($line->period_amounts) &&
+            BudgetPeriodPlan::read($cycle,$line->period_amounts,$line->amount)===null) {
+            throw ValidationException::withMessages(['budgetDraft'=>'Rencana lama tidak valid. Gunakan Koreksi rincian sebelum edit langsung.']);
+        }
+        $this->startRowEdit($cycle,$line);
+        $detail=BudgetDetail::effective($line->metadata,$line->amount);
+        $this->inlineFields=[
+            'lineName'=>$line->name,'lineAccountCode'=>$line->account_code??'',
+            'lineGroup'=>$detail['group'],'lineSubgroup'=>$detail['subgroup'],'lineMeasure'=>$detail['measure'],
+            'lineCalculationMode'=>$detail['quantity']!==''?'quantity_price':'manual',
+            'lineQuantity'=>$detail['quantity'],'lineUnitPrice'=>$detail['unit_price'],'lineAmount'=>$line->amount,
+        ];
+        $this->inlineRow=true;
+    }
+
+    private function inlineInput(array $input,array $amounts): array
+    {
+        $fields=\Illuminate\Support\Facades\Validator::make($input,[
+            'lineName'=>'required|string|max:180','lineAccountCode'=>'nullable|string|max:100',
+            'lineGroup'=>'nullable|string|max:120','lineSubgroup'=>'nullable|string|max:120',
+            'lineMeasure'=>'nullable|string|max:40','lineCalculationMode'=>'required|in:manual,quantity_price',
+            'lineQuantity'=>'nullable|string|max:32','lineUnitPrice'=>'nullable|string|max:32','lineAmount'=>'nullable|string|max:32',
+        ])->validate();
+        $fields=array_map(fn($value)=>(string)($value??''),$fields);
+        $fields+=['lineQuantity'=>'','lineUnitPrice'=>'','lineAmount'=>''];
+        $hasPlan=collect($amounts)->contains(fn($v)=>$v!==null && $v!=='');
+        if ($hasPlan) {
+            $plan=BudgetPeriodPlan::revision($this->cycle(),$amounts);
+            $fields['linePeriods']=$plan['periods'];
+            if ($fields['lineCalculationMode']==='manual') $fields['lineAmount']=$plan['amount'];
+        } else $fields['linePeriods']=[];
+        return $fields;
+    }
+
+    public function calculatedInlineAmount(): ?string
+    {
+        if (!$this->inlineRow) return null;
+        try {
+            // Preview needs only calculation inputs; validate the full row on save.
+            $f=$this->inlineFields;
+            if (($f['lineCalculationMode']??'')==='manual' && collect($this->monthlyAmounts)->contains(fn($v)=>$v!==null && $v!=='')) {
+                return BudgetPeriodPlan::revision($this->cycle(),$this->monthlyAmounts)['amount'];
+            }
+            foreach (['lineCalculationMode','lineAmount','lineQuantity','lineUnitPrice'] as $key) {
+                if (!is_string($f[$key]??null)) return null;
+            }
+            return BudgetDetail::amount($f['lineCalculationMode'],$f['lineAmount'],$f['lineQuantity'],$f['lineUnitPrice']);
+        } catch (ValidationException) { return null; }
+    }
+
+    public function saveInline(): void
+    {
+        abort_unless($this->monthlyEditId && $this->inlineRow,403);
+        $this->resetValidation();
+        $cycle=$this->cycle();
+        $line=$this->query($cycle)->findOrFail($this->monthlyEditId);
+        $input=$this->inlineInput($this->inlineFields,$this->monthlyAmounts)+['lineCategory'=>$line->category];
+        app(BudgetDraftService::class)->update($cycle,(int)auth()->id(),$line->id,$this->monthlyFingerprint,$input);
+        $this->cancelMonthly();
+        if ($this->isFinance($this->membership())) $this->prepareFinancialDraft();
+        Notification::make()->success()->title('Baris anggaran disimpan sebagai draf.')->send();
     }
 
     public function applyMonthPaste(): void
@@ -343,7 +567,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
 
     public function saveMonthly(): void
     {
-        abort_unless($this->monthlyEditId,403);
+        abort_unless($this->monthlyEditId && !$this->inlineRow,403);
         $cycle=$this->cycle();
         $service=app(BudgetDraftService::class);
         $line=$service->editable($cycle,(int)auth()->id(),$this->monthlyEditId);
@@ -367,7 +591,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
 
     public function cancelMonthly(): void
     {
-        $this->reset('monthlyEditId','monthlyFingerprint','monthlyAmounts','pasteMonths');
+        $this->reset('monthlyEditId','monthlyFingerprint','monthlyAmounts','pasteMonths','inlineRow','inlineFields');
         $this->resetValidation('monthlyAmounts');
     }
 
@@ -412,7 +636,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
     {
         $orgs=Organization::whereIn('id',self::eligibleMemberships()->pluck('organization_id'))->orderBy('name')->get();
         $data=['organizations'=>$orgs,'cycles'=>collect(),'units'=>collect(),'org'=>null,'cycleCurrent'=>null,'isFinance'=>false,
-            'canWrite'=>false,'budgetCategories'=>[],'months'=>[],'lines'=>collect(),'summary'=>[],'totalRows'=>0,'lastPage'=>1,'unitNames'=>[]];
+            'canWrite'=>false,'budgetCategories'=>[],'categoryTabs'=>[],'months'=>[],'lines'=>collect(),'summary'=>[],'groupTotals'=>[],'totalRows'=>0,'lastPage'=>1,'unitNames'=>[]];
         if (!$this->organizationId) return $data;
         $member=$this->membership();
         $finance=$this->isFinance($member);
@@ -429,6 +653,7 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
         $profile=BudgetSummaryService::profileFor($cycle)??[];
         $data['budgetCategories']=array_values(array_unique(array_merge($profile['income_categories']??[],$profile['expense_categories']??[])));
         $data['months']=BudgetPeriodPlan::months($cycle);
+        $data['categoryTabs']=$this->categoryOptions($cycle);
         if (!$finance && !$data['units']->where('active',true)->count()) return $data;
         $query=$this->query($cycle);
         $data['totalRows']=$query->count();
@@ -444,10 +669,11 @@ class RkaBudget extends Page implements \Filament\Tables\Contracts\HasTable
                 $data['summary'][$key]=$row;
             }
             uasort($data['summary'],fn($a,$b)=>[$a['unit'],$a['category']]<=>[$b['unit'],$b['category']]);
-        } elseif ($this->budgetView==='monthly') {
-            $data['lines']=$query->orderBy('unit_id')->orderBy('category')->orderBy('metadata->budget_detail->group')
-                ->orderBy('metadata->budget_detail->subgroup')->orderBy('id')
-                ->forPage(min($this->budgetPage,$data['lastPage']),self::PAGE_SIZE)->get();
+        } elseif ($this->budgetView==='monthly' && !$this->batchSnapshots) {
+            $data['lines']=$this->pageLines($cycle,$data['lastPage']);
+            $data['groupTotals']=\App\Services\RkaPlatform\BudgetTableTotals::grouped(
+                $cycle,$this->query($cycle)->select('id','unit_id','category','amount','period_amounts','metadata')->lazyById(250),
+                $data['lines'],in_array('months',$this->budgetColumns,true)||$this->monthlyEditId!==null);
         }
         return $data;
     }
