@@ -205,6 +205,99 @@ class RkaUnifiedBudgetTest extends TestCase
         $this->assertSame(['2037-03'],$line->fresh()->metadata['activity_months']);
     }
 
+    public function test_deep_hierarchy_prefix_totals_and_detail_roundtrip(): void
+    {
+        extract($this->fixture());
+        $one=$this->line($cycle,$maker,$a,['lineName'=>'Listrik aula','lineGroup'=>'Gedung','lineSubgroup'=>'Lantai 3 / Aula / Listrik']);
+        $two=$this->line($cycle,$maker,$a,['lineName'=>'Kursi aula','lineGroup'=>'Gedung','lineSubgroup'=>'Lantai 3 / Aula / Perabot','lineAmount'=>'20','linePeriods'=>['2037-01'=>'20']]);
+        $this->line($cycle,$maker,$a,['lineName'=>'Tangga','lineGroup'=>'Gedung','lineSubgroup'=>'Lantai 2','lineAmount'=>'5','linePeriods'=>['2037-01'=>'5']]);
+        $this->line($cycle,$finance,$b,['lineName'=>'Private','lineGroup'=>'Gedung','lineSubgroup'=>'Lantai 3 / Aula']);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->assertSee('Tambah anak Aula')->assertSee('Tambah anak Listrik')->assertDontSee('Private')
+            ->call('addChildAt',$one->id,3)->assertSet('lineGroup','Gedung')->assertSet('lineSubgroup','Lantai 3 / Aula');
+        $lines=BudgetLine::where('unit_id',$a->id)->get();
+        $totals=BudgetTableTotals::grouped($cycle,$lines,[$one]);
+        $this->assertSame('55.00',$totals[BudgetTableTotals::key($one,['Gedung'])]['amount']);
+        $this->assertSame('50.00',$totals[BudgetTableTotals::key($one,['Gedung','Lantai 3','Aula'])]['amount']);
+        $this->assertSame('30.00',$totals[BudgetTableTotals::key($one,['Gedung','Lantai 3','Aula','Listrik'])]['amount']);
+        $this->assertSame('30.00',$totals[BudgetTableTotals::key($one,['Gedung','Lantai 3','Aula'])]['months']['2037-01']);
+        $file=$this->download(app(BudgetWorkbookExport::class)->download($cycle,$maker->id,null,true));
+        $parsed=app(RkaDetailWorkbook::class)->read($file);
+        $this->assertSame('55.00',$parsed['total']);
+        $names=array_column($parsed['nodes'],'name');
+        $this->assertContains('Lantai 3',$names);
+        $this->assertContains('Aula',$names);
+        $this->assertNotContains('Lantai 3 / Aula / Listrik',$names);
+        $scope=app(BudgetDraftService::class)->scope($cycle,$finance->id,$b->id,true);
+        // Use another empty category scope to check re-imported parent paths.
+        $groupId=$parsed['groups'][0]['id'];
+        $rows=app(\App\Services\RkaPlatform\DetailBudgetFormat::class)->rows($cycle,$scope,$file,[$groupId=>'CAPEX'],false);
+        $this->assertSame('Lantai 3 / Aula / Listrik',collect($rows)->firstWhere('name','Listrik aula')['metadata']['budget_detail']['subgroup']);
+    }
+
+    public function test_batch_edit_paste_is_ordered_atomic_and_preserves_scope_and_provenance(): void
+    {
+        extract($this->fixture());
+        $first=$this->line($cycle,$maker,$a,['lineName'=>'First']);
+        $second=$this->line($cycle,$maker,$a,['lineName'=>'Second','lineCalculationMode'=>'quantity_price','lineQuantity'=>'3','lineUnitPrice'=>'10','lineMeasure'=>'paket']);
+        $second->update(['metadata'=>array_merge($second->metadata,['legacy_entry_id'=>99])]);
+        $private=$this->line($cycle,$finance,$b,['lineName'=>'Private']);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->set('batchSelected',[(string)$second->id,(string)$first->id])->call('beginBatch')
+            ->assertHasNoErrors()->assertSet('batchIds',[$first->id,$second->id])
+            ->assertSee('Tabel edit beberapa baris')->assertSee('Simpan semua baris');
+        $initial=$page->get('batchRows');
+        $page->set('batchPaste','10')->call('applyBatchPaste')->assertHasErrors('batchPaste')->assertSet('batchRows',$initial);
+        $block=implode("\t",['15','20',...array_fill(0,10,'0')])."\r\n".implode("\t",['20','20',...array_fill(0,10,'0')]);
+        $page->set('batchPaste',$block)->call('applyBatchPaste')->assertHasNoErrors()
+            ->assertSet('batchRows.'.$first->id.'.months.2037-01','15.00')
+            ->set('batchRows.'.$first->id.'.fields.lineName','First edited')
+            ->call('saveBatch')->assertHasErrors('batch');
+        $this->assertSame('First',$first->fresh()->name);
+        $this->assertSame('30.00',$first->fresh()->amount);
+        $this->assertSame('30.00',$second->fresh()->amount);
+        $page->set('batchRows.'.$second->id.'.fields.lineQuantity','4')
+            ->call('saveBatch')->assertHasNoErrors()->assertSet('batchIds',[]);
+        $this->assertSame('First edited',$first->fresh()->name);
+        $this->assertSame('35.00',$first->fresh()->amount);
+        $this->assertSame('40.00',$second->fresh()->amount);
+        $this->assertSame(['2037-03'],$second->fresh()->metadata['activity_months']);
+        $this->assertSame(99,$second->fresh()->metadata['legacy_entry_id']);
+        $page->set('batchSelected',[$first->id,$second->id])->call('beginBatch')
+            ->set('batchRows.'.$first->id.'.fields.lineName','Do not persist');
+        $second->update(['name'=>'Independent change']);
+        $page->call('saveBatch')->assertHasErrors('batch')->call('cancelBatch');
+        $this->assertSame('First edited',$first->fresh()->name);
+        $this->assertSame('Independent change',$second->fresh()->name);
+        $page->set('batchSelected',[$private->id])->call('beginBatch')->assertNotFound();
+        app(FinancialApprovalService::class)->approveBudget($second->fresh(),$finance->id);
+        Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->set('batchSelected',[$first->id,$second->id])->call('beginBatch')->assertHasErrors('budgetDraft');
+        $cycle->update(['status'=>'closed']);
+        Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->assertDontSee('Edit beberapa baris')->set('batchSelected',[$first->id])->call('beginBatch')->assertHasErrors('cycle');
+    }
+
+    public function test_review_mode_is_finance_only_and_lists_independent_drafts(): void
+    {
+        extract($this->fixture());
+        $independent=$this->line($cycle,$maker,$a,['lineName'=>'Ready for review']);
+        $own=$this->line($cycle,$finance,$a,['lineName'=>'Own draft']);
+        $history=$this->line($cycle,$maker,$a,['lineName'=>'Previously edited']);
+        $history->update(['metadata'=>array_merge($history->metadata,['draft_makers'=>[$finance->id]])]);
+        $approved=$this->line($cycle,$maker,$a,['lineName'=>'Already approved']);
+        app(FinancialApprovalService::class)->approveBudget($approved,$finance->id);
+        $page=Livewire::actingAs($finance)->test(RkaBudget::class)
+            ->call('setReviewMode',true)->assertSet('budgetView','detail')->assertSet('reviewMode',true)
+            ->assertCanSeeTableRecords([$independent])->assertCanNotSeeTableRecords([$own,$history,$approved])
+            ->assertTableActionHidden('editDraft',$independent)->assertTableActionHidden('duplicateDraft',$independent)
+            ->assertDontSee('Tambah rincian')->assertTableActionVisible('approveDraft',$independent);
+        $page->callTableAction('approveDraft',$independent)->assertHasNoActionErrors();
+        $this->assertSame('approved',$independent->fresh()->status);
+        $page->call('setReviewMode',false)->assertSet('budgetView','monthly')->assertSee('Tambah rincian');
+        Livewire::actingAs($maker)->test(RkaBudget::class)->assertDontSee('Tinjau draf')->call('setReviewMode',true)->assertForbidden();
+    }
+
     public function test_native_detail_table_actions_keep_scope_and_stale_approval_guard(): void
     {
         extract($this->fixture());

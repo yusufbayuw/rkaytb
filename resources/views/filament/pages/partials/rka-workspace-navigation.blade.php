@@ -3,6 +3,9 @@
     <div class="flex flex-wrap gap-2">
         @if($canUseBudgetTable ?? false)
             <x-filament::button tag="a" size="sm" href="{{ \App\Filament\Pages\RkaBudget::getUrl(['organization'=>$organizationId,'cycle'=>$cycleId]) }}" icon="heroicon-o-table-cells">Anggaran</x-filament::button>
+            @if($cycleId && $isFinance)
+                <x-filament::button tag="a" size="sm" color="gray" href="{{ \App\Filament\Pages\RkaBudget::getUrl(['organization'=>$organizationId,'cycle'=>$cycleId,'review'=>1]) }}" icon="heroicon-o-clipboard-document-check">Tinjau draf anggaran</x-filament::button>
+            @endif
         @endif
         @php
             $links=[];

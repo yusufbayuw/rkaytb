@@ -7,18 +7,50 @@ use App\Models\RkaPlatform\{BudgetLine,Cycle};
 /** Presentation totals over the visible rows; incomplete plans are not zero. */
 class BudgetTableTotals
 {
+    public static function key(BudgetLine $line,array $path=[]): string
+    {
+        return json_encode([$line->unit_id,$line->category,...$path],JSON_THROW_ON_ERROR);
+    }
+
     public static function keys(BudgetLine $line): array
     {
-        $detail=$line->metadata['budget_detail']??[];
-        if (!is_array($detail)) $detail=[];
-        $group=is_string($detail['group']??null)?$detail['group']:'';
-        $subgroup=is_string($detail['subgroup']??null)?$detail['subgroup']:'';
-        $base=[$line->unit_id,$line->category];
-        return [
-            'category'=>json_encode($base,JSON_THROW_ON_ERROR),
-            'group'=>json_encode([...$base,$group],JSON_THROW_ON_ERROR),
-            'subgroup'=>json_encode([...$base,$group,$subgroup],JSON_THROW_ON_ERROR),
-        ];
+        $keys=[self::key($line)];
+        $prefix=[];
+        foreach (BudgetDetail::path($line->metadata) as $part) {
+            $prefix[]=$part;
+            $keys[]=self::key($line,$prefix);
+        }
+        return $keys;
+    }
+
+    /** Render only the ancestors of the visible leaves. No financial parent records. */
+    public static function displayRows(iterable $lines): array
+    {
+        $roots=[];
+        foreach ($lines as $line) {
+            $key=self::key($line);
+            if (!isset($roots[$key])) $roots[$key]=['reference'=>$line,'path'=>[],'children'=>[],'lines'=>[]];
+            $current=&$roots[$key];
+            $path=[];
+            foreach (BudgetDetail::path($line->metadata) as $part) {
+                $path[]=$part;
+                $key=self::key($line,$path);
+                if (!isset($current['children'][$key])) {
+                    $current['children'][$key]=['reference'=>$line,'path'=>$path,'children'=>[],'lines'=>[]];
+                }
+                $current=&$current['children'][$key];
+            }
+            $current['lines'][]=$line;
+            unset($current);
+        }
+        $rows=[];
+        $walk=function(array $node) use (&$walk,&$rows) {
+            $rows[]=['type'=>'group','reference'=>$node['reference'],'path'=>$node['path']];
+            foreach ($node['lines'] as $line) $rows[]=['type'=>'line','reference'=>$line,'path'=>$node['path']];
+            foreach ($node['children'] as $child) $walk($child);
+        };
+        foreach ($roots as $root) $walk($root);
+        return $rows;
     }
 
     /** Full filtered subtotals, keeping only the groups that appear on this page. */

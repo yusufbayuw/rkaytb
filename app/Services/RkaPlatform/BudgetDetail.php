@@ -40,6 +40,22 @@ class BudgetDetail
         return $detail;
     }
 
+    /** The Detail workbook already encodes deeper parents in subgroup with ' / '. */
+    public static function path(?array $metadata): array
+    {
+        $detail=$metadata['budget_detail']??[];
+        if (!is_array($detail)) return [];
+        $group=is_string($detail['group']??null)?$detail['group']:'';
+        $subgroup=is_string($detail['subgroup']??null)?$detail['subgroup']:'';
+        $path=$group!==''?[$group]:[];
+        if ($subgroup!=='') {
+            $parts=explode(' / ',$subgroup);
+            // Keep malformed historic labels readable without silently dropping data.
+            $path=array_merge($path,in_array('',array_map('trim',$parts),true)?[$subgroup]:$parts);
+        }
+        return $path;
+    }
+
     /** A formal nominal revision must never display obsolete volume × price as the current amount. */
     public static function effective(?array $metadata, string $amount): array
     {

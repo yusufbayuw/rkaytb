@@ -216,11 +216,45 @@ test('unified budget views edit monthly amounts paste Detail XLSX and export', a
     page.once('dialog', dialog => dialog.accept());
     await page.getByRole('button', { name: 'Impor sebagai draf', exact: true }).click();
     await expect(page.getByText('3 rincian sesuai filter', { exact: false })).toBeVisible();
+    page.once('dialog',dialog=>dialog.accept());
+    await page.getByRole('button',{name:'Tutup formulir',exact:true}).click();
+    await expect(table.getByRole('checkbox',{name:'Pilih draf Anak QA',exact:true})).toBeVisible();
+    await table.getByRole('checkbox',{name:'Pilih draf Anak QA',exact:true}).check();
+    await table.getByRole('checkbox',{name:'Pilih draf Induk langsung QA (Anggaran langsung)',exact:true}).check();
+    await page.getByRole('button',{name:'Edit beberapa baris',exact:true}).click();
+    const batch=page.getByRole('table',{name:'Tabel edit beberapa baris',exact:true});
+    await expect(batch.getByRole('textbox',{name:'Uraian baris 1',exact:true})).toHaveValue('Induk langsung QA (Anggaran langsung)');
+    await expect(batch.getByRole('textbox',{name:'Uraian baris 2',exact:true})).toHaveValue('Anak QA');
+    await page.getByText('Tempel blok bulan dari Excel',{exact:true}).click();
+    await page.getByRole('textbox',{name:'Tempel blok bulan Excel',exact:true}).fill([
+        ['12',...Array(11).fill('0')].join('\t'), ['7.50',...Array(11).fill('0')].join('\t')
+    ].join('\n'));
+    await page.getByRole('button',{name:'Terapkan blok',exact:true}).click();
+    await expect(batch.getByRole('textbox',{name:'Baris 2 Jan '+year,exact:true})).toHaveValue('7.50');
+    await batch.getByRole('textbox',{name:'Uraian baris 2',exact:true}).fill('Anak QA hasil edit');
+    await page.screenshot({path:info.outputPath('anggaran-edit-batch.png'),fullPage:true});
+    await page.getByRole('button',{name:'Simpan semua baris',exact:true}).click();
+    await expect(batch).toHaveCount(0);
+    await expect(table.getByRole('row').filter({has:page.getByText('Anak QA hasil edit',{exact:true})})).toContainText('7,50');
+    await page.reload();
+    await expect(table.getByRole('row').filter({has:page.getByText('Anak QA hasil edit',{exact:true})})).toContainText('7,50');
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Ekspor Detail', exact: true }).click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toMatch(/^detail-\d+-unit-\d+\.xlsx$/);
     await download.saveAs(info.outputPath('detail-export.xlsx'));
+    await switchUser(page,'grid-reviewer@example.test');
+    await page.goto('/admin/rka-budget');
+    await page.getByRole('combobox',{name:'Siklus RKA',exact:true}).selectOption({label:name+' — '+year});
+    await page.getByRole('button',{name:'Tinjau draf',exact:true}).click();
+    const reviewTable=page.locator('[aria-label="Tabel rincian anggaran"] .fi-ta-table');
+    await expect(reviewTable).toBeVisible();
+    await expect(reviewTable.getByText('Anak QA hasil edit',{exact:true})).toBeVisible();
+    await expect(reviewTable.getByText('Draf pemeriksa sendiri',{exact:true})).toHaveCount(0);
+    await expect(reviewTable.getByText('Koreksi rincian',{exact:true})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Tambah rincian',exact:true})).toHaveCount(0);
+    await page.getByRole('button',{name:'Susun anggaran',exact:true}).click();
+    await expect(table.getByText('Draf pemeriksa sendiri',{exact:true})).toBeVisible();
 });
 
 test('workspace switches organizations and live advanced form options', async ({ page }, info) => {

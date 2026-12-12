@@ -1,7 +1,7 @@
 @php
     $showBasis=in_array('basis',$budgetColumns,true) || $inlineRow;
     $showMonths=in_array('months',$budgetColumns,true) || $monthlyEditId!==null;
-    $groups=$lines->groupBy(fn($line)=>json_encode([$line->unit_id,$line->category]));
+    $displayRows=\App\Services\RkaPlatform\BudgetTableTotals::displayRows($lines);
 @endphp
 <div class="overflow-auto max-w-full rounded-lg border dark:border-gray-700" style="max-height:65vh" tabindex="0" aria-label="Tabel anggaran dapat digeser">
     <table class="w-full text-sm whitespace-nowrap" aria-label="Tabel anggaran bulanan">
@@ -19,23 +19,20 @@
             </tr>
         </thead>
         <tbody>
-            @forelse($groups as $categoryLines)
+            @forelse($displayRows as $displayRow)
                 @php
-                    $first=$categoryLines->first();
-                    $keys=\App\Services\RkaPlatform\BudgetTableTotals::keys($first);
+                    $line=$displayRow['reference'];
+                    $path=$displayRow['path'];
+                    $depth=count($path);
                 @endphp
-                @include('filament.pages.partials.rka-budget-subtotal-row',['level'=>'category','heading'=>($unitNames[$first->unit_id]??'Tanpa unit').' · '.$first->category,'reference'=>$first,'subtotal'=>$groupTotals[$keys['category']]])
-                @foreach($categoryLines->groupBy(fn($line)=>\App\Services\RkaPlatform\BudgetDetail::effective($line->metadata,$line->amount)['group']) as $group=>$groupLines)
-                    @if((string)$group!=='')
-                        @php $reference=$groupLines->first(); $keys=\App\Services\RkaPlatform\BudgetTableTotals::keys($reference); @endphp
-                        @include('filament.pages.partials.rka-budget-subtotal-row',['level'=>'group','heading'=>$group,'reference'=>$reference,'subtotal'=>$groupTotals[$keys['group']]])
-                    @endif
-                    @foreach($groupLines->groupBy(fn($line)=>\App\Services\RkaPlatform\BudgetDetail::effective($line->metadata,$line->amount)['subgroup']) as $subgroup=>$subgroupLines)
-                        @if((string)$subgroup!=='')
-                            @php $reference=$subgroupLines->first(); $keys=\App\Services\RkaPlatform\BudgetTableTotals::keys($reference); @endphp
-                            @include('filament.pages.partials.rka-budget-subtotal-row',['level'=>'subgroup','heading'=>$subgroup,'reference'=>$reference,'subtotal'=>$groupTotals[$keys['subgroup']]])
-                        @endif
-                        @foreach($subgroupLines as $line)
+                @if($displayRow['type']==='group')
+                    @include('filament.pages.partials.rka-budget-subtotal-row',[
+                        'level'=>$depth===0?'category':'group',
+                        'heading'=>$depth?end($path):($unitNames[$line->unit_id]??'Tanpa unit').' · '.$line->category,
+                        'reference'=>$line,'depth'=>$depth,
+                        'subtotal'=>$groupTotals[\App\Services\RkaPlatform\BudgetTableTotals::key($line,$path)]
+                    ])
+                @else
                             @php
                                 $detail=\App\Services\RkaPlatform\BudgetDetail::effective($line->metadata,$line->amount);
                                 $periods=\App\Services\RkaPlatform\BudgetPeriodPlan::read($cycleCurrent,$line->period_amounts,$line->amount);
@@ -45,7 +42,7 @@
                                 $hasPlan=$editingRow && collect($monthlyAmounts)->contains(fn($v)=>$v!==null && $v!=='');
                             @endphp
                             <tr wire:key="budget-grid-line-{{ $line->id }}" class="border-b dark:border-gray-700 {{ $editing?'bg-primary-50/50 dark:bg-gray-800':'' }}">
-                                <td class="sticky left-0 z-10 bg-white dark:bg-gray-900 p-2 ps-7 whitespace-normal align-top" style="min-width:220px;max-width:250px">
+                                <td class="sticky left-0 z-10 bg-white dark:bg-gray-900 p-2 whitespace-normal align-top" style="min-width:220px;max-width:250px;padding-inline-start:{{ min(64,16+8*$depth) }}px">
                                     @if($editingRow)
                                         <div class="space-y-2">
                                             <label class="block text-xs">Uraian
@@ -69,7 +66,12 @@
                                             </div>
                                         </div>
                                     @else
-                                        <span class="font-medium">{{ $line->name }}</span>
+                                        <div class="flex items-start gap-2">
+                                            @if($canWrite && $line->status==='draft' && !$monthlyEditId && !$authorOpen)
+                                                <x-filament::input.checkbox wire:model="batchSelected" value="{{ $line->id }}" aria-label="Pilih draf {{ $line->name }}"/>
+                                            @endif
+                                            <span class="font-medium">{{ $line->name }}</span>
+                                        </div>
                                         @if($line->account_code)<p class="text-xs text-gray-500">{{ $line->account_code }}</p>@endif
                                         @if(!$periods)<p class="text-xs text-gray-500">Rencana bulan belum lengkap</p>@endif
                                         @if($canWrite)
@@ -152,9 +154,7 @@
                                     @endforeach
                                 @endif
                             </tr>
-                        @endforeach
-                    @endforeach
-                @endforeach
+                @endif
             @empty
                 <tr><td colspan="{{ 3+($showBasis?4:0)+($showMonths?count($months):0) }}" class="p-6 text-center text-gray-500">Belum ada anggaran sesuai filter.</td></tr>
             @endforelse

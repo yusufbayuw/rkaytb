@@ -60,8 +60,7 @@ class BudgetWorkbookExport
             if ($detail) {
                 if ($periods===null) $this->fail('Rincian #'.$line->id.' belum memiliki rencana 12 bulan lengkap. Gunakan Ekspor Anggaran.');
                 $parent=$node(1,$line->category);
-                if ($d['group']!=='') $parent=$node($parent,$d['group']);
-                if ($d['subgroup']!=='') $parent=$node($parent,$d['subgroup']);
+                foreach (BudgetDetail::path($line->metadata) as $part) $parent=$node($parent,$part);
                 $tree[]=[$next++,$parent,$line->account_code??'',$line->name,...array_values($periods)];
             }
         }

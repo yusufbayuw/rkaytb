@@ -266,6 +266,9 @@ class BrowserTestSeeder extends Seeder
         $gridUnit=OrganizationUnit::create(['organization_id'=>$gridOrg->id,'code'=>'GRID','name'=>'Unit Tabel Uji']);
         $gridMaker=User::create(['name'=>'Penyusun Tabel Uji','email'=>'grid-maker@example.test','password'=>$password]);
         Membership::create(['organization_id'=>$gridOrg->id,'user_id'=>$gridMaker->id,'unit_id'=>$gridUnit->id,'roles'=>['unit_manager'],'active'=>true]);
+        $gridReviewer=User::create(['name'=>'Pemeriksa Tabel Uji','email'=>'grid-reviewer@example.test','password'=>$password]);
+        $reviewUnit=OrganizationUnit::create(['organization_id'=>$gridOrg->id,'code'=>'CHECK','name'=>'Unit Pemeriksa Uji']);
+        Membership::create(['organization_id'=>$gridOrg->id,'user_id'=>$gridReviewer->id,'roles'=>['finance'],'active'=>true]);
         foreach (['desktop-0','desktop-1','mobile-0','mobile-1'] as $i=>$fixture) {
             $year=2050+$i;
             $cycle=Cycle::create(['organization_id'=>$gridOrg->id,'name'=>'Tabel '.$fixture,'year'=>$year,
@@ -275,6 +278,10 @@ class BrowserTestSeeder extends Seeder
                 'lineUnitId'=>$gridUnit->id,'lineName'=>'Internet contoh','lineCategory'=>'COST','lineGroup'=>'Layanan IT',
                 'lineAccountCode'=>'0042','lineCalculationMode'=>'manual','lineAmount'=>'30.00',
                 'linePeriods'=>[$year.'-01'=>'10',$year.'-02'=>'20'],
+            ]);
+            app(\App\Services\RkaPlatform\BudgetDraftService::class)->create($cycle,$gridReviewer->id,[
+                'lineUnitId'=>$reviewUnit->id,'lineName'=>'Draf pemeriksa sendiri','lineCategory'=>'COST',
+                'lineCalculationMode'=>'manual','lineAmount'=>'5.00',
             ]);
         }
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));

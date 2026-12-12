@@ -87,7 +87,7 @@ trait InteractsWithBudgetDrafts
         return $schema->components([
             \Filament\Forms\Components\TextInput::make('lineAccountCode')->label('Kode akun'),
             \Filament\Forms\Components\TextInput::make('lineGroup')->label('Kelompok'),
-            \Filament\Forms\Components\TextInput::make('lineSubgroup')->label('Subkelompok'),
+            \Filament\Forms\Components\TextInput::make('lineSubgroup')->label('Subkelompok')->helperText('Pisahkan tingkat tambahan dengan / (spasi di kedua sisi), misalnya Gedung / Lantai 3.'),
         ])->columns(3)->hidden(fn()=>!$this->nativeBudgetAllowed());
     }
 
