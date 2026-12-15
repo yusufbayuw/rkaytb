@@ -329,6 +329,69 @@ class RkaUnifiedBudgetTest extends TestCase
         $this->assertSame(4,BudgetLine::count());
     }
 
+    public function test_sheet_localized_numbers_and_extension_preserve_scope_and_atomic_save(): void
+    {
+        extract($this->fixture());
+        $one=$this->line($cycle,$maker,$a,['lineName'=>'Source']);
+        $other=$this->line($cycle,$finance,$b,['lineName'=>'Private']);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)->call('beginSheet')
+            ->call('extendSheet',(string)$one->id,2)->assertHasNoErrors()
+            ->assertSet('batchIds',[$one->id,'new-1','new-2'])
+            ->assertSet('batchSnapshots.new-1.unit',$a->id)
+            ->assertSet('batchSnapshots.new-2.category','COST')
+            ->assertSet('batchRows.new-2.fields.lineSubgroup','IT')
+            ->set('batchRows.new-1.fields.lineName','Nominal Indonesia')
+            ->set('batchRows.new-1.fields.lineAccountCode','000123')
+            ->set('batchRows.new-1.months.2037-01','1.500.000,50')
+            ->set('batchRows.new-1.months.2037-02','2.000')
+            ->set('batchRows.new-2.fields.lineName','Volume Indonesia')
+            ->set('batchRows.new-2.fields.lineCalculationMode','quantity_price')
+            ->set('batchRows.new-2.fields.lineQuantity','2,5')
+            ->set('batchRows.new-2.fields.lineUnitPrice','1.200,50')
+            ->set('batchRows.new-2.months.2037-01','3.001,25')
+            ->set('batchRows.'.$one->id.'.months.2037-01','1,2,3')
+            ->call('saveBatch')->assertHasErrors('batch');
+        $this->assertSame(2,BudgetLine::count());
+        $page->set('batchRows.'.$one->id.'.months.2037-01','10,00')
+            ->call('saveBatch')->assertHasNoErrors()->assertSet('sheetMode',false);
+        $local=BudgetLine::where('name','Nominal Indonesia')->sole();
+        $this->assertSame('1502000.50',$local->amount);
+        $this->assertSame('000123',$local->account_code);
+        $this->assertSame($a->id,$local->unit_id);
+        $calc=BudgetLine::where('name','Volume Indonesia')->sole();
+        $this->assertSame('3001.25',$calc->amount);
+        $this->assertSame('2.5000',$calc->metadata['budget_detail']['quantity']);
+        $this->assertSame('1200.5000',$calc->metadata['budget_detail']['unit_price']);
+        $this->assertSame('Private',$other->fresh()->name);
+        $this->assertSame('30.00',$one->fresh()->amount);
+        $this->assertSame('1500.00',\App\Support\RkaDecimal::sheetInput('1.500','amount'));
+        $this->assertSame('1.5000',\App\Support\RkaDecimal::sheetInput('1.500','volume',4));
+        try {
+            \App\Support\RkaDecimal::input('1.500.000,50','amount');
+            $this->fail('Strict API/import parser must not change.');
+        } catch (ValidationException) { $this->assertTrue(true); }
+    }
+
+    public function test_sheet_page_size_preference_and_extension_limit(): void
+    {
+        extract($this->fixture());
+        $one=$this->line($cycle,$maker,$a);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->assertSet('budgetPageSize',50)->call('setBudgetPageSize',100)
+            ->assertSet('budgetPageSize',100)->assertSet('budgetPage',1);
+        $page=Livewire::actingAs($maker)->test(RkaBudget::class)
+            ->assertSet('budgetPageSize',100)->call('beginSheet')
+            ->call('extendSheet',(string)$one->id,99)->assertHasNoErrors();
+        $this->assertCount(100,$page->get('batchIds'));
+        $page->call('extendSheet',(string)$one->id,1)->assertHasErrors('batch');
+        $this->assertCount(100,$page->get('batchIds'));
+        $this->assertSame(1,BudgetLine::count());
+        $page->call('cancelBatch')->assertSet('sheetMode',false)
+            ->call('setBudgetPageSize',25)->assertSet('budgetPageSize',25);
+        Livewire::actingAs($maker)->test(RkaBudget::class)->assertSet('budgetPageSize',25)
+            ->call('setBudgetPageSize',500)->assertStatus(422);
+    }
+
     public function test_duplicate_complete_group_only_prepares_new_drafts_and_preserves_activity(): void
     {
         extract($this->fixture());

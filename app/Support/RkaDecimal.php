@@ -15,6 +15,24 @@ class RkaDecimal
         return bcadd($value, '0', $scale);
     }
 
+    /** Human-entered spreadsheet numbers; the strict import/API parser is unchanged. */
+    public static function sheetInput(mixed $value,string $field,int $scale=2): string
+    {
+        if (!is_string($value) && !is_int($value) && $value!==null) {
+            throw ValidationException::withMessages([$field=>'Nominal spreadsheet tidak valid.']);
+        }
+        $value=trim((string)$value);
+        if ($value==='') return '';
+        if (strlen($value)>32) throw ValidationException::withMessages([$field=>'Nominal spreadsheet terlalu panjang.']);
+        if (preg_match('/^(?:\d+|\d{1,3}(?:\.\d{3})+),\d{1,'.$scale.'}$/D',$value)) {
+            $value=str_replace(',','.',str_replace('.','',$value));
+        } elseif (!preg_match('/^\d{1,15}(?:\.\d{1,'.$scale.'})?$/D',$value)
+            && preg_match('/^\d{1,3}(?:\.\d{3})+$/D',$value)) {
+            $value=str_replace('.','',$value);
+        }
+        return self::input($value,$field,$scale);
+    }
+
     public static function stored(mixed $value): string
     {
         $value = trim((string) $value);

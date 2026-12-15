@@ -38,7 +38,7 @@
         @if(!$cycleCurrent)
             <div class="rounded-xl border p-5 text-sm">Buat organisasi dan siklus anggaran terlebih dahulu melalui Workspace RKA.</div>
         @else
-            <div wire:loading.attr="inert" wire:target="selectOrganization,selectCycle,unitFilter,selectBudgetCategory,toggleBudgetColumn,changePage,budgetDraftSearch,statusFilter,beginSheet,beginBatch,duplicateSheetGroup">
+            <div wire:loading.attr="inert" wire:target="selectOrganization,selectCycle,unitFilter,selectBudgetCategory,toggleBudgetColumn,changePage,setBudgetPageSize,budgetDraftSearch,statusFilter,beginSheet,beginBatch,duplicateSheetGroup">
                 <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 space-y-4">
                     @if($isFinance)
                         <div class="flex flex-wrap items-center gap-2">
@@ -48,26 +48,26 @@
                         </div>
                     @endif
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        @unless($reviewMode)<div class="flex flex-wrap gap-1" role="group" aria-label="Tampilan anggaran">
+                        @unless($reviewMode || $batchSnapshots)<div class="flex flex-wrap gap-1" role="group" aria-label="Tampilan anggaran">
                             @foreach(['monthly'=>'Bulanan','detail'=>'Rincian','summary'=>'Ringkasan'] as $mode=>$label)
                                 <x-filament::button type="button" :color="$budgetView===$mode?'primary':'gray'" :outlined="$budgetView!==$mode" :disabled="$monthlyEditId!==null || $authorOpen || (bool)$batchSnapshots"
                                     aria-pressed="{{ $budgetView===$mode?'true':'false' }}" wire:click="setBudgetView('{{ $mode }}')">{{ $label }}</x-filament::button>
                             @endforeach
                         </div>@endunless
                         <div class="flex flex-wrap gap-2">
-                            @if(!$isFinance || ctype_digit($unitFilter))
+                            @if(!$batchSnapshots && (!$isFinance || ctype_digit($unitFilter)))
                                 <x-filament::button type="button" color="gray" icon="heroicon-o-arrow-down-tray" wire:click="downloadBudgetExport(false)" wire:loading.attr="disabled" wire:target="downloadBudgetExport">Ekspor Anggaran</x-filament::button>
                                 @if(\App\Services\RkaPlatform\DetailBudgetFormat::calendarYear($cycleCurrent))
                                     <x-filament::button type="button" color="gray" wire:click="downloadBudgetExport(true)" wire:loading.attr="disabled" wire:target="downloadBudgetExport">Ekspor Detail</x-filament::button>
                                 @endif
                             @endif
-                            @if(!$reviewMode && $canWrite && ($isFinance || $units->where('active',true)->isNotEmpty()))
-                                <x-filament::button type="button" icon="heroicon-o-plus" wire:click="openAuthor" :disabled="$monthlyEditId!==null || $authorOpen || (bool)$batchSnapshots">Tambah rincian</x-filament::button>
-                                @if($budgetView==='monthly' && !$batchSnapshots && !$monthlyEditId && !$authorOpen)
-                                    <x-filament::button type="button" icon="heroicon-o-table-cells" wire:click="beginSheet">Mode spreadsheet</x-filament::button>
+                            @if(!$batchSnapshots && !$reviewMode && $canWrite && ($isFinance || $units->where('active',true)->isNotEmpty()))
+                                @if($budgetView==='monthly' && !$monthlyEditId && !$authorOpen)
+                                    <x-filament::button type="button" icon="heroicon-o-pencil-square" wire:click="beginSheet">Edit anggaran</x-filament::button>
                                 @endif
+                                <x-filament::button type="button" :color="$budgetView==='monthly'?'gray':'primary'" icon="heroicon-o-plus" wire:click="openAuthor" :disabled="$monthlyEditId!==null || $authorOpen || (bool)$batchSnapshots">Tambah rincian</x-filament::button>
                                 @if($budgetView==='monthly' && !$batchSnapshots && !$monthlyEditId && !$authorOpen && $lines->where('status','draft')->count())
-                                    <x-filament::button type="button" color="gray" icon="heroicon-o-pencil-square" wire:click="beginBatch">Edit beberapa baris</x-filament::button>
+                                    <x-filament::button type="button" color="gray" icon="heroicon-o-pencil-square" wire:click="beginBatch" x-data x-show="$wire.batchSelected.length>0">Edit beberapa baris</x-filament::button>
                                 @endif
                                 @if($budgetCategories)
                                     <x-filament::button type="button" color="gray" icon="heroicon-o-arrow-up-tray" wire:click="openImport" :disabled="$monthlyEditId!==null || $authorOpen || (bool)$batchSnapshots">Impor XLSX</x-filament::button>
@@ -115,7 +115,16 @@
                             </div>
                         @endif
                     </div>
-                    <p class="text-sm text-gray-500">{{ $totalRows }} rincian sesuai filter · {{ $org->currency }}</p>
+                    <div class="flex flex-wrap justify-between items-center gap-2">
+                        <p class="text-sm text-gray-500">{{ $totalRows }} rincian sesuai filter · {{ $org->currency }}</p>
+                        @if($budgetView==='monthly' && !$batchSnapshots)
+                            <label class="text-sm flex items-center gap-2">Baris per halaman
+                                <x-filament::input.wrapper><x-filament::input.select aria-label="Baris per halaman" wire:change="setBudgetPageSize($event.target.value)" :disabled="$monthlyEditId!==null || $authorOpen">
+                                    @foreach([25,50,100] as $size)<option value="{{ $size }}" @selected($budgetPageSize===$size)>{{ $size }}</option>@endforeach
+                                </x-filament::input.select></x-filament::input.wrapper>
+                            </label>
+                        @endif
+                    </div>
                     @if($authorOpen && $canWrite)
                         <div class="rounded-lg border p-4 space-y-3" id="rka-author" x-data x-on:rka-budget-draft-editing.window="$nextTick(() => document.getElementById('rka-author')?.scrollIntoView({block:'nearest'}))">
                             <div class="flex justify-end">

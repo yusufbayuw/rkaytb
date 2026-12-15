@@ -275,7 +275,9 @@ test('spreadsheet keyboard paste undo create and copy groups', async ({ page }, 
     const tabs=page.getByRole('navigation',{name:'Kategori anggaran',exact:true});
     await tabs.getByRole('button',{name:'COST',exact:true}).click();
     await expect(tabs.getByRole('button',{name:'COST',exact:true})).toHaveAttribute('aria-current','true');
-    await page.getByRole('button',{name:'Mode spreadsheet',exact:true}).click();
+    await page.getByRole('combobox',{name:'Baris per halaman',exact:true}).selectOption('100');
+    await expect(page.getByRole('combobox',{name:'Baris per halaman',exact:true})).toHaveValue('100');
+    await page.getByRole('button',{name:'Edit anggaran',exact:true}).click();
     const sheet=page.getByRole('table',{name:'Tabel edit beberapa baris',exact:true});
     await expect(sheet).toBeVisible();
     const name1=sheet.getByRole('textbox',{name:'Uraian baris 1',exact:true});
@@ -314,9 +316,17 @@ test('spreadsheet keyboard paste undo create and copy groups', async ({ page }, 
     await expect(feb1).toHaveValue('3');
     await expect(jan2).toHaveValue('5');
     await expect(sheet.locator('[aria-label="Jumlah bulan baris 1"]')).toHaveText('7,00');
-    await paste(jan2,'1\t2\n3\t4');
+    await paste(sheet.getByRole('textbox',{name:'Baris 2 Des '+year,exact:true}),'1\t2\n3\t4');
     await expect(page.getByRole('status').filter({hasText:'Tidak ada sel diubah'})).toBeVisible();
     await expect(jan2).toHaveValue('5');
+    await expect(sheet.getByLabel('Total baris 1',{exact:true})).toHaveText('7,00');
+    const guarded=await page.evaluate(()=>{
+        const e=new Event('beforeunload',{cancelable:true});
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+    });
+    expect(guarded).toBe(true);
+    await expect(page.getByText('Perubahan belum disimpan ·',{exact:true})).toBeVisible();
     await jan1.focus();
     await page.getByRole('button',{name:'Salin bulan ke kanan',exact:true}).click();
     await expect(feb1).toHaveValue('4');
@@ -332,10 +342,13 @@ test('spreadsheet keyboard paste undo create and copy groups', async ({ page }, 
     await expect(page.getByRole('button',{name:'Keluar layar penuh',exact:true})).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button',{name:'Layar penuh',exact:true})).toBeVisible();
-    await page.getByRole('button',{name:'Tambah anak baris 1',exact:true}).click();
+    await paste(name2,'ATK spreadsheet\t0002\nNew spreadsheet line\t0003');
+    await expect(sheet.getByRole('textbox',{name:'Uraian baris 3',exact:true})).toHaveValue('New spreadsheet line');
     await expect(sheet.getByRole('textbox',{name:'Kelompok baris 3',exact:true})).toHaveValue('Sheet Operasional');
-    await sheet.getByRole('textbox',{name:'Uraian baris 3',exact:true}).fill('New spreadsheet line');
-    await sheet.getByRole('textbox',{name:'Baris 3 Jan '+year,exact:true}).fill('9.50');
+    await expect(sheet.getByRole('textbox',{name:'Kode akun baris 3',exact:true})).toHaveValue('0003');
+    await sheet.getByRole('textbox',{name:'Baris 3 Jan '+year,exact:true}).fill('1.500.000,50');
+    await expect(sheet.getByLabel('Total baris 3',{exact:true})).toHaveText('1.500.000,50');
+    await expect(page.getByText('Unit Tabel Uji · COST / Sheet Operasional',{exact:true}).locator('..')).toContainText('1.500.018,50');
     await page.getByRole('button',{name:'Tambah baris',exact:true}).click();
     await expect(sheet.getByRole('textbox',{name:'Uraian baris 4',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Buang baris baru 4',exact:true}).click();
@@ -346,7 +359,8 @@ test('spreadsheet keyboard paste undo create and copy groups', async ({ page }, 
     await page.reload();
     await expect(grid.getByRole('row').filter({has:page.getByText('Internet spreadsheet',{exact:true})})).toContainText('7,00');
     await expect(grid.getByRole('row').filter({has:page.getByText('ATK spreadsheet',{exact:true})})).toContainText('11,00');
-    await expect(grid.getByRole('row').filter({has:page.getByText('New spreadsheet line',{exact:true})})).toContainText('9,50');
+    await expect(grid.getByRole('row').filter({has:page.getByText('New spreadsheet line',{exact:true})})).toContainText('1.500.000,50');
+    await expect(page.getByRole('combobox',{name:'Baris per halaman',exact:true})).toHaveValue('100');
     page.once('dialog',dialog=>dialog.accept());
     await grid.getByRole('button',{name:'Duplikat kelompok Sheet Operasional',exact:true}).click();
     await expect(sheet.getByRole('textbox',{name:'Kelompok baris 3',exact:true})).toHaveValue('Sheet Operasional (Salinan)');

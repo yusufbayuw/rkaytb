@@ -24,7 +24,7 @@ trait InteractsWithBudgetBatch
     public bool $sheetMode=false;
     #[Locked]
     public int $sheetSequence=0;
-    private const SHEET_LIMIT=50;
+    private const SHEET_LIMIT=100;
 
     private function assertCanOpenSheet(): void
     {
@@ -34,7 +34,7 @@ trait InteractsWithBudgetBatch
 
     private function visibleSheetLines(Cycle $cycle)
     {
-        $last=max(1,(int)ceil($this->query($cycle)->count()/self::PAGE_SIZE));
+        $last=max(1,(int)ceil($this->query($cycle)->count()/$this->budgetPageSize));
         return collect(BudgetTableTotals::displayRows($this->pageLines($cycle,$last)))
             ->where('type','line')->pluck('reference');
     }
@@ -101,9 +101,9 @@ trait InteractsWithBudgetBatch
             $source=$this->batchSnapshots[$reference];
             $unit=$source['unit'];
             $category=$source['category'];
-            $fields=Validator::make($this->batchRows[$reference]['fields'],[
-                'lineGroup'=>'nullable|string|max:120','lineSubgroup'=>'nullable|string|max:120',
-            ])->validate();
+            $fields=Validator::make(['fields'=>$this->batchRows[$reference]['fields']??null],[
+                'fields'=>'required|array','fields.lineGroup'=>'nullable|string|max:120','fields.lineSubgroup'=>'nullable|string|max:120',
+            ])->validate()['fields'];
             $group=trim($fields['lineGroup']??'');
             $subgroup=trim($fields['lineSubgroup']??'');
         } else {
@@ -141,6 +141,19 @@ trait InteractsWithBudgetBatch
         $this->appendNewSheetRow($this->newSheetScope($reference));
     }
 
+    /** Reserve unsaved rows for a rectangular paste, using server-resolved source scope. */
+    public function extendSheet(string $reference,int $count): bool
+    {
+        abort_unless($this->sheetMode && $this->batchSnapshots && !$this->reviewMode,403);
+        if ($count<1 || count($this->batchIds)+$count>self::SHEET_LIMIT) {
+            throw ValidationException::withMessages(['batch'=>'Maksimal 100 baris dalam satu sesi edit.']);
+        }
+        $scope=$this->newSheetScope($reference);
+        $this->resetValidation();
+        for ($i=0;$i<$count;$i++) $this->appendNewSheetRow($scope);
+        return true;
+    }
+
     public function discardSheetRow(string $id): void
     {
         abort_unless($this->sheetMode && isset($this->batchSnapshots[$id]) && $this->batchSnapshots[$id]['hash']===null,403);
@@ -170,7 +183,7 @@ trait InteractsWithBudgetBatch
             if (count($p)>=$depth && array_slice($p,0,$depth-1)===array_slice($prefix,0,$depth-1)) $siblings[$p[$depth-1]]=true;
             if (array_slice($p,0,$depth)!==$prefix) continue;
             $sources[]=$line;
-            if (count($sources)>self::SHEET_LIMIT) throw ValidationException::withMessages(['batch'=>'Kelompok melebihi 50 rincian. Gunakan ekspor/impor untuk kelompok yang lebih besar.']);
+            if (count($sources)>self::SHEET_LIMIT) throw ValidationException::withMessages(['batch'=>'Kelompok melebihi 100 rincian. Gunakan ekspor/impor untuk kelompok yang lebih besar.']);
         }
         abort_unless($sources,404);
         $label=end($prefix);
@@ -231,9 +244,9 @@ trait InteractsWithBudgetBatch
             }
             foreach ($months as $i=>$month) {
                 try {
-                    $plans[$id][$month]=trim($values[$i])===''?'0.00':RkaDecimal::input(trim($values[$i]),'batchPaste');
+                    $plans[$id][$month]=trim($values[$i])===''?'0.00':RkaDecimal::sheetInput(trim($values[$i]),'batchPaste');
                 } catch (ValidationException) {
-                    throw ValidationException::withMessages(['batchPaste'=>'Nominal baris '.($index+1).', bulan '.$month.' tidak valid. Gunakan angka tanpa pemisah ribuan.']);
+                    throw ValidationException::withMessages(['batchPaste'=>'Nominal baris '.($index+1).', bulan '.$month.' tidak valid. Gunakan angka biasa atau format Indonesia.']);
                 }
             }
         }
@@ -259,7 +272,12 @@ trait InteractsWithBudgetBatch
                 $fields=$row['fields'];
                 if (!$this->sheetMode) $fields=array_replace($fields,['lineGroup'=>$this->batchSnapshots[$id]['group'],
                     'lineSubgroup'=>$this->batchSnapshots[$id]['subgroup']]);
-                $inputs[$id]=$this->inlineInput($fields,$row['months']);
+                foreach (['lineAmount'=>2,'lineQuantity'=>4,'lineUnitPrice'=>4] as $key=>$scale) {
+                    if (array_key_exists($key,$fields)) $fields[$key]=RkaDecimal::sheetInput($fields[$key],$key,$scale);
+                }
+                $amounts=[];
+                foreach ($row['months'] as $month=>$value) $amounts[$month]=RkaDecimal::sheetInput($value,'linePeriods');
+                $inputs[$id]=$this->inlineInput($fields,$amounts);
             } catch (ValidationException $e) {
                 throw ValidationException::withMessages(['batch'=>'Baris '.($i+1).' — '.collect($e->errors())->flatten()->first()]);
             }
